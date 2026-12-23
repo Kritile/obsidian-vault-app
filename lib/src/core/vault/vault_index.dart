@@ -1,6 +1,7 @@
 import '../markdown/obsidian_parser.dart';
 import '../markdown/work_entry_codec.dart';
 import 'vault_models.dart';
+import 'workspace_navigation.dart';
 import '../../shared/app_log.dart';
 
 class VaultIndex {
@@ -9,6 +10,8 @@ class VaultIndex {
   final WorkEntryCodec _workCodec;
   final List<ParsedNote> notes = [];
   final List<VaultDocument> documents = [];
+  final Map<String, ParsedNote> _notesByPath = {};
+  VaultLinkCatalog _linkCatalog = VaultLinkCatalog([], []);
 
   void rebuild(Iterable<VaultDocument> documents) {
     final previous = {for (final note in notes) note.document.path: note};
@@ -26,6 +29,10 @@ class VaultIndex {
       );
     this.documents.sort((a, b) => a.path.compareTo(b.path));
     notes.sort((a, b) => a.document.path.compareTo(b.document.path));
+    _notesByPath
+      ..clear()
+      ..addEntries(notes.map((note) => MapEntry(note.document.path, note)));
+    _linkCatalog = VaultLinkCatalog(notes, this.documents);
     AppLog.info(
       'Index',
       'Индекс перестроен: ${this.documents.length} файлов, ${notes.length} заметок/баз',
@@ -102,34 +109,11 @@ class VaultIndex {
     return result;
   }
 
-  ParsedNote? byPath(String path) =>
-      notes.where((note) => note.document.path == path).firstOrNull;
+  ParsedNote? byPath(String path) => _notesByPath[path];
 
   ParsedNote? resolveLink(String target, {required String fromPath}) {
-    var clean = target.split('#').first.trim().replaceAll('\\', '/');
-    if (clean.isEmpty) return byPath(fromPath);
-    if (!clean.toLowerCase().endsWith('.md')) clean = '$clean.md';
-    final folder = fromPath.contains('/')
-        ? fromPath.substring(0, fromPath.lastIndexOf('/'))
-        : '';
-    final candidates = <ParsedNote>{};
-    for (final note in notes) {
-      final path = note.document.path;
-      final basename = path.split('/').last;
-      if (path == clean ||
-          path == (folder.isEmpty ? clean : '$folder/$clean') ||
-          basename.toLowerCase() == clean.split('/').last.toLowerCase() ||
-          note.title.toLowerCase() ==
-              clean.replaceFirst(RegExp(r'\.md$'), '').toLowerCase() ||
-          note.aliases.any(
-            (alias) =>
-                alias.toLowerCase() ==
-                clean.replaceFirst(RegExp(r'\.md$'), '').toLowerCase(),
-          )) {
-        candidates.add(note);
-      }
-    }
-    return candidates.length == 1 ? candidates.single : null;
+    final resolved = _linkCatalog.resolve(target, fromPath: fromPath);
+    return resolved.path == null ? null : byPath(resolved.path!);
   }
 
   List<ParsedNote> backlinks(ParsedNote target) => notes
@@ -194,8 +178,4 @@ class VaultIndex {
     ).firstMatch(body);
     return match?.group(1) ?? '';
   }
-}
-
-extension _FirstOrNull<T> on Iterable<T> {
-  T? get firstOrNull => isEmpty ? null : first;
 }

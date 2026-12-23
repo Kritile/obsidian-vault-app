@@ -1,11 +1,21 @@
+import 'dart:async';
+
 import '../features/life_hub/life_log_screen.dart';
 import '../features/life_hub/collections_hub_screen.dart';
 import '../features/life_analytics/life_analytics_screen.dart';
 import '../features/watch/watch_bridge_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/vault/workspace_navigation.dart';
+import '../features/command_center/command_palette.dart';
+import '../features/command_center/vault_diagnostics_screen.dart';
 import '../features/daily/daily_screen.dart';
+import '../features/daily/create_daily_note_screen.dart';
+import '../features/daily/training_form_screen.dart';
+import '../features/life_hub/music_library_screen.dart';
+import '../features/projects/project_forms.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/projects/projects_screen.dart';
 import '../features/quick_capture/capture_bridge.dart';
@@ -129,13 +139,101 @@ class _AppShellState extends ConsumerState<AppShell>
   Future<void> _showQuickActions() async {
     if (_openingCapture || _openingNotification) return;
     _openingCapture = true;
+    var commands = false;
     try {
-      await showQuickActions(context, ref, _captureBridge);
+      commands = await showQuickActions(context, ref, _captureBridge);
+    } finally {
+      _openingCapture = false;
+      if (!commands) {
+        _scheduleExternalCapture();
+        if (mounted) _openNotificationTask();
+      }
+    }
+    if (commands && mounted) await _openCommandCenter();
+  }
+
+  Future<void> _openCommandCenter() async {
+    if (!mounted || _openingCapture || _openingNotification) return;
+    final vault = ref.read(vaultControllerProvider);
+    final session = ref.read(sessionControllerProvider);
+    if (!vault.ready || session.locked) return;
+    final store = vault.store;
+    final profileId = session.activeProfileId;
+    bool available() => mounted && vault.ready && identical(vault.store, store) &&
+        !session.locked && session.activeProfileId == profileId;
+    _openingCapture = true;
+    try {
+      final WorkspacePins pins;
+      try {
+        pins = WorkspacePins.decode(await store.read(workspacePinsKey));
+      } catch (_) {
+        return;
+      }
+      if (!available() || !mounted) return;
+      final navigation = WorkspaceNavigation(vault.index.notes, vault.index.documents);
+      final result = await showCommandPalette(
+        context, navigation: navigation, pins: pins,
+        onPinsChanged: (next) async {
+          if (!available()) return false;
+          try {
+            await store.write(workspacePinsKey, next.encode());
+            return available();
+          } catch (_) {
+            return false;
+          }
+        },
+      );
+      if (!available() || !mounted || result == null) return;
+      final path = result.notePath;
+      if (path != null) {
+        final note = vault.index.byPath(path);
+        if (note != null) {
+          await _openWorkspaceRoute(NoteScreen(note: note));
+        }
+        return;
+      }
+      switch (result.command) {
+        case WorkspaceCommand.note:
+          await showQuickNote(context);
+        case WorkspaceCommand.task:
+          final projects = vault.index.projects
+              .map((note) => note.frontmatter['project']?.toString() ?? note.title)
+              .toList(growable: false);
+          await _openWorkspaceRoute(CreateTaskScreen(projects: projects));
+        case WorkspaceCommand.daily:
+          await _openWorkspaceRoute(CreateDailyNoteScreen(date: DateTime.now()));
+        case WorkspaceCommand.training:
+          await _openWorkspaceRoute(TrainingFormScreen(date: DateTime.now()));
+        case WorkspaceCommand.collections:
+          await _openWorkspaceRoute(const CollectionsHubScreen());
+        case WorkspaceCommand.lifeLog:
+          await _openWorkspaceRoute(const LifeLogScreen());
+        case WorkspaceCommand.analytics:
+          await _openWorkspaceRoute(const LifeAnalyticsScreen());
+        case WorkspaceCommand.music:
+          await _openWorkspaceRoute(const MusicLibraryScreen());
+        case WorkspaceCommand.watch:
+          await _openWorkspaceRoute(const WatchBridgeScreen());
+        case WorkspaceCommand.scan:
+          await openQrScanner(context, ref, _captureBridge);
+        case WorkspaceCommand.sync:
+          _selectScreen(6);
+        case WorkspaceCommand.diagnostics:
+          await _openWorkspaceRoute(const VaultDiagnosticsScreen());
+        case WorkspaceCommand.settings:
+          _selectScreen(7);
+        case null:
+          break;
+      }
     } finally {
       _openingCapture = false;
       _scheduleExternalCapture();
       if (mounted) _openNotificationTask();
     }
+  }
+
+  Future<void> _openWorkspaceRoute(Widget screen) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
   }
 
   @override
@@ -195,7 +293,7 @@ class _AppShellState extends ConsumerState<AppShell>
       const ReportsScreen(),
       const SyncScreen(),
       const SettingsScreen(),
-      _MoreScreen(onSelect: _selectScreen),
+      _MoreScreen(onSelect: _selectScreen, onOpenCommands: _openCommandCenter),
     ];
     final motion = ref.watch(settingsControllerProvider).motionPreference;
     final tabDuration = motionDuration(
@@ -223,7 +321,14 @@ class _AppShellState extends ConsumerState<AppShell>
         ),
       ),
     );
-    return Scaffold(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => unawaited(_openCommandCenter()),
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => unawaited(_openCommandCenter()),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
       floatingActionButton: FloatingActionButton(
         heroTag: 'vellum-quick-capture',
         tooltip: 'Быстрые действия',
@@ -238,9 +343,13 @@ class _AppShellState extends ConsumerState<AppShell>
                 selectedIndex: visibleIndex.clamp(0, 7),
                 onDestinationSelected: _selectScreen,
                 extended: MediaQuery.sizeOf(context).width >= 1180,
-                leading: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: CircleAvatar(child: Icon(Icons.auto_awesome_mosaic)),
+                leading: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: IconButton.filledTonal(
+                    tooltip: 'Командный центр (Ctrl+K)',
+                    icon: const Icon(Icons.search),
+                    onPressed: _openCommandCenter,
+                  ),
                 ),
                 destinations: _destinations
                     .map(
@@ -284,6 +393,8 @@ class _AppShellState extends ConsumerState<AppShell>
                 ),
               ],
             ),
+        ),
+      ),
     );
   }
 
@@ -315,8 +426,9 @@ class _TabEntrance extends StatelessWidget {
 }
 
 class _MoreScreen extends StatelessWidget {
-  const _MoreScreen({required this.onSelect});
+  const _MoreScreen({required this.onSelect, required this.onOpenCommands});
   final ValueChanged<int> onSelect;
+  final VoidCallback onOpenCommands;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -337,6 +449,20 @@ class _MoreScreen extends StatelessWidget {
                 ? 2.4
                 : 1.15,
             children: [
+              _MoreCard(
+                icon: Icons.search,
+                title: 'Командный центр',
+                subtitle: 'Поиск, избранное и команды',
+                onTap: onOpenCommands,
+              ),
+              _MoreCard(
+                icon: Icons.health_and_safety_outlined,
+                title: 'Диагностика Vault',
+                subtitle: 'Ссылки, файлы и синхронизация',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const VaultDiagnosticsScreen()),
+                ),
+              ),
               _MoreCard(
                 icon: Icons.timeline,
                 title: 'Лог жизни',
@@ -430,19 +556,27 @@ class _MoreCard extends StatelessWidget {
     child: InkWell(
       borderRadius: BorderRadius.circular(20),
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+      child: LayoutBuilder(builder: (context, constraints) {
+        final compact = constraints.maxHeight < 120;
+        final labels = Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 32),
-            const SizedBox(height: 10),
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            Text(title, maxLines: compact ? 1 : 2, overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium),
             Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
           ],
-        ),
-      ),
+        );
+        return Padding(
+          padding: EdgeInsets.all(compact ? 10 : 16),
+          child: compact
+            ? Row(children: [Icon(icon, size: 26), const SizedBox(width: 8),
+                Expanded(child: labels)])
+            : Column(crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [Icon(icon, size: 32), const SizedBox(height: 10), labels]),
+        );
+      }),
     ),
   );
 }
