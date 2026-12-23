@@ -148,7 +148,7 @@ class EncryptedCachedRepository
   Future<T> _serializeWrite<T>(String path, Future<T> Function() action) {
     final prior = _writeTails[path] ?? Future<void>.value();
     final work = prior.then((_) => action());
-    final tail = work.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    final tail = work.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     _writeTails[path] = tail;
     // The returned future preserves failures for its caller; the tail only
     // releases the path for later writes.

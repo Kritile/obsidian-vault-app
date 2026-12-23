@@ -169,8 +169,9 @@ class SyncEngine {
 
   Future<SyncResult> synchronizeFile(String path) {
     if (_closed) return Future.error(_closedError());
-    if (isInternalVaultStoreKey(path))
+    if (isInternalVaultStoreKey(path)) {
       return Future.error(ArgumentError('Internal vault key'));
+    }
     final pending = _pendingFiles[path];
     if (pending != null) return pending.future;
     _outbox[path] = SyncQueueEntry(
@@ -210,8 +211,9 @@ class SyncEngine {
 
   Future<SyncResult> synchronizeDelete(String path) {
     if (_closed) return Future.error(_closedError());
-    if (isInternalVaultStoreKey(path))
+    if (isInternalVaultStoreKey(path)) {
       return Future.error(ArgumentError('Internal vault key'));
+    }
     final pending = _pendingFiles[path];
     if (pending != null) return pending.future;
     _outbox[path] = SyncQueueEntry(

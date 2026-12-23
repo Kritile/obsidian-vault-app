@@ -92,8 +92,9 @@ class SyncController extends ChangeNotifier {
     final sequence = ++_attachmentPolicyReadSequence;
     final policy = await engine.readAttachmentPolicy();
     if (!identical(_engine, engine) ||
-        sequence != _attachmentPolicyReadSequence)
+        sequence != _attachmentPolicyReadSequence) {
       return;
+    }
     currentAttachmentPolicy = policy;
     attachmentPolicyRevision++;
     notifyListeners();

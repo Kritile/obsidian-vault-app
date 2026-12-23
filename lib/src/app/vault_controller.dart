@@ -461,8 +461,9 @@ class VaultController extends ChangeNotifier {
         }
         for (final key in await oldStore.keys()) {
           if (!key.startsWith('__draft_v1__:') &&
-              !isLocalVaultPreferenceKey(key))
+              !isLocalVaultPreferenceKey(key)) {
             continue;
+          }
           final bytes = await oldStore.read(key);
           if (bytes != null) await stagingStore.write(key, bytes);
         }

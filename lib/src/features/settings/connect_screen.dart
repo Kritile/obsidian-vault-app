@@ -130,8 +130,9 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                       onChanged: controller.busy
                           ? null
                           : (value) {
-                              if (value != null)
+                              if (value != null) {
                                 setState(() => _offlineMode = value);
+                              }
                             },
                     ),
                     const SizedBox(height: 6),

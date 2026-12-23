@@ -82,11 +82,14 @@ class VaultWatchBridge implements WatchBridgeBackend {
     required SyncController sync,
     required TaskController tasks,
     required bool Function() sessionAvailable,
-  }) : _vault = vault,
-       _sync = sync,
-       _tasks = tasks,
-       _sessionAvailable = sessionAvailable,
-       _store = vault.store;
+  }) : this._(vault, sync, tasks, sessionAvailable);
+
+  VaultWatchBridge._(
+    this._vault,
+    this._sync,
+    this._tasks,
+    this._sessionAvailable,
+  ) : _store = _vault.store;
   final VaultController _vault;
   final SyncController _sync;
   final TaskController _tasks;
