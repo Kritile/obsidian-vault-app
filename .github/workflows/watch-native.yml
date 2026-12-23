@@ -15,9 +15,8 @@ on:
 permissions:
   contents: read
 
-# This workflow deliberately isn't called from the release workflow. The
-# official Zeus CDN must be reachable and a failure cannot masquerade as a
-# successful watch build or prevent the already-tested Flutter release.
+# Separate fast diagnostic for watch changes. The release workflow rebuilds
+# the exact tagged commit independently and requires a real .zab artifact.
 jobs:
   native:
     runs-on: ubuntu-latest

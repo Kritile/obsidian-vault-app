@@ -156,24 +156,26 @@ class DashboardScreen extends ConsumerWidget {
                     ),
                   ),
                 ),
-                FilledButton.tonalIcon(
-                  icon: const Icon(Icons.insights_outlined),
-                  label: const Text('Аналитика жизни'),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const LifeAnalyticsScreen(),
+                if (!narrow)
+                  FilledButton.tonalIcon(
+                    icon: const Icon(Icons.insights_outlined),
+                    label: const Text('Аналитика жизни'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const LifeAnalyticsScreen(),
+                      ),
                     ),
                   ),
-                ),
-                FilledButton.tonalIcon(
-                  icon: const Icon(Icons.watch_outlined),
-                  label: const Text('Vellum Watch'),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const WatchBridgeScreen(),
+                if (!narrow)
+                  FilledButton.tonalIcon(
+                    icon: const Icon(Icons.watch_outlined),
+                    label: const Text('Vellum Watch'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const WatchBridgeScreen(),
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
             const SizedBox(height: 8),

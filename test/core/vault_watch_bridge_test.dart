@@ -104,6 +104,21 @@ Preserve my manual diary text.
       expect(daily.frontmatter['sleep'], 7.25);
       expect(daily.frontmatter['calories'], 999);
 
+      // A watch import must also initialize the normal localized daily
+      // template when there is no existing note for a day.
+      await bridge.applyHealth(
+        'watch-test',
+        WatchHealthSample.parse({
+          'id': 'h3',
+          'date': '2026-12-24',
+          'observedAt': '2026-12-24T10:00:00Z',
+          'steps': 321,
+        }),
+      );
+      final created = await vault.read('Daily/24 December 2026.md');
+      expect(created, isNotNull);
+      expect(vault.parser.parse(created!).frontmatter['step'], 321);
+
       final operation = WatchOperation.parse({
         'id': 'evt1',
         'kind': 'event.add',

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 
 import '../../app/sync_controller.dart';
@@ -388,6 +389,9 @@ class VaultWatchBridge implements WatchBridgeBackend {
   }
 
   Future<String> _dailyPath(DateTime day) async {
+    // Bridge imports may run without the app's normal main() initialization.
+    // The local data loader initializes every bundled locale synchronously.
+    await initializeDateFormatting('en');
     final dayString = lifeDay(day);
     final canonical =
         'Daily/${DateFormat('dd MMMM yyyy', 'en').format(day)}.md';

@@ -245,7 +245,7 @@ class SyncController extends ChangeNotifier {
       final previous = await _vault.read(path);
       await _vault.saveLocal(path, source);
       if (previous != null && previous.text != source) {
-        unawaited(_captureLife('edit', path));
+        await _captureLife('edit', path);
       }
       await onVaultChanged?.call();
       final engine = _engine;
@@ -319,7 +319,7 @@ class SyncController extends ChangeNotifier {
       final changed = await _vault.moveNote(from, to);
       final destination = to.toLowerCase().endsWith('.md') ? to : '$to.md';
       if (from.startsWith('Archive/') != destination.startsWith('Archive/')) {
-        unawaited(_captureLife('archive', destination, oldPath: from));
+        await _captureLife('archive', destination, oldPath: from);
       }
       await onVaultChanged?.call();
       final engine = _engine;
