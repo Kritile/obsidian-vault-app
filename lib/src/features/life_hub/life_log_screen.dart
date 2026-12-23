@@ -589,8 +589,9 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
         ),
       ),
     );
-    if (n != null && context.mounted)
+    if (n != null && context.mounted) {
       await showCollectionAction(context, ref, s, n);
+    }
     return;
   }
   final title = TextEditingController(), body = TextEditingController();
@@ -628,7 +629,7 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
                           lastDate: DateTime.now(),
                           initialDate: at,
                         );
-                        if (d != null)
+                        if (d != null) {
                           set(
                             () => at = DateTime(
                               d.year,
@@ -638,6 +639,7 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
                               at.minute,
                             ),
                           );
+                        }
                       },
                     ),
                   TextField(

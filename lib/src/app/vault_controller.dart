@@ -223,8 +223,9 @@ class VaultController extends ChangeNotifier {
         path.startsWith('Resources/Лог жизни/') ||
         path.startsWith('Resources/Журнал действий/') ||
         path.startsWith('$musicFolder/Статусы/') ||
-        path == careJournalPath)
+        path == careJournalPath) {
       return null;
+    }
     final settings = await store.read('__vellum_life_log_settings_v1__');
     var excludes = <String>[];
     if (settings != null) {
@@ -239,8 +240,9 @@ class VaultController extends ChangeNotifier {
     final wasArchive = oldPath.startsWith('Archive/');
     if (type == 'archive') {
       if (isArchive == wasArchive ||
-          lifeExcluded(isArchive ? oldPath : path, excludes))
+          lifeExcluded(isArchive ? oldPath : path, excludes)) {
         return null;
+      }
     } else if (lifeExcluded(path, excludes)) {
       return null;
     }
@@ -270,8 +272,9 @@ class VaultController extends ChangeNotifier {
               row['path'] == path &&
               at != null &&
               !now.isBefore(at) &&
-              now.difference(at) < const Duration(minutes: 5))
+              now.difference(at) < const Duration(minutes: 5)) {
             return null;
+          }
         } catch (_) {}
       }
     }
@@ -288,8 +291,9 @@ class VaultController extends ChangeNotifier {
       'device': device,
     });
     final end = source.lastIndexOf('\n```');
-    if (source.isNotEmpty && end < 0)
+    if (source.isNotEmpty && end < 0) {
       throw StateError('Некорректный технический журнал');
+    }
     final updated = source.isEmpty
         ? '# События устройства\n\n```jsonl\n$line\n```\n'
         : '${source.substring(0, end)}\n$line${source.substring(end)}';

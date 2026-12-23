@@ -190,8 +190,9 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                                               ),
                                             );
                                       } finally {
-                                        if (mounted)
+                                        if (mounted) {
                                           setState(() => saving = false);
+                                        }
                                       }
                                     },
                               icon: Icon(
@@ -239,10 +240,11 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                           child: InkWell(
                             borderRadius: BorderRadius.circular(20),
                             onTap: () => setState(() {
-                              if (mode == 'Исполнители')
+                              if (mode == 'Исполнители') {
                                 artist = key;
-                              else
+                              } else {
                                 album = key;
+                              }
                               mode = 'Треки';
                             }),
                             child: Padding(

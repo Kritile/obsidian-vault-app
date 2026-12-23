@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import '../../lib/src/core/vault/life_hub.dart';
-import '../../lib/src/core/vault/vault_models.dart';
+import 'package:pavel_vault/src/core/vault/life_hub.dart';
+import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 VaultDocument doc(String path, String content) => VaultDocument(
   path: path,

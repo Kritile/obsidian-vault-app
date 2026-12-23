@@ -24,7 +24,7 @@ class _QrPainter extends CustomPainter {
     paint.color = Colors.black;
     for (var r = 0; r < image.moduleCount; r++) {
       for (var c = 0; c < image.moduleCount; c++) {
-        if (image.isDark(r, c))
+        if (image.isDark(r, c)) {
           canvas.drawRect(
             Rect.fromLTWH(
               (c + 4) * side,
@@ -34,6 +34,7 @@ class _QrPainter extends CustomPainter {
             ),
             paint,
           );
+        }
       }
     }
   }
@@ -126,10 +127,11 @@ Future<void> showLabels(
                 TextButton(
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: uri));
-                    if (context.mounted)
+                    if (context.mounted) {
                       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                         const SnackBar(content: Text('Ссылка скопирована')),
                       );
+                    }
                   },
                   child: const Text('Скопировать URI'),
                 ),
@@ -141,7 +143,7 @@ Future<void> showLabels(
                           notes,
                           notes.map((n) => _uri(ref, vault, n)).toList(),
                         );
-                        if (context.mounted && paths.isNotEmpty)
+                        if (context.mounted && paths.isNotEmpty) {
                           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                             SnackBar(
                               content: Text(
@@ -149,6 +151,7 @@ Future<void> showLabels(
                               ),
                             ),
                           );
+                        }
                       },
                 child: const Text('Экспорт A4'),
               ),
@@ -195,11 +198,13 @@ Future<List<String>> exportLabelsSvg(
         '<g transform="translate($x $y)"><rect x=".1" y=".1" width="59.8" height="33.8" fill="white" stroke="#333" stroke-width=".2"/>',
       );
       for (var r = 0; r < image.moduleCount; r++) {
-        for (var c = 0; c < image.moduleCount; c++)
-          if (image.isDark(r, c))
+        for (var c = 0; c < image.moduleCount; c++) {
+          if (image.isDark(r, c)) {
             b.write(
               '<rect x="${1.5 + (c + 4) * s}" y="${3.5 + (r + 4) * s}" width="$s" height="$s" fill="black"/>',
             );
+          }
+        }
       }
       final id = _labelId(n),
           sp = _species(n),

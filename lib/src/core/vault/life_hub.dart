@@ -172,7 +172,7 @@ const careActions = <String>[
 
 String lifeText(Object? value) => switch (value) {
   null => '',
-  List values => values.map(lifeText).join(', '),
+  final List values => values.map(lifeText).join(', '),
   _ => value.toString(),
 };
 
@@ -232,8 +232,9 @@ DateTime? _date(Object? x) {
   final date = DateTime.tryParse(input.replaceFirst(' ', 'T'));
   if (date == null) return null;
   final rawDay = input.substring(0, 10);
-  if (!input.contains('T') && !input.contains(' ') && lifeDay(date) != rawDay)
+  if (!input.contains('T') && !input.contains(' ') && lifeDay(date) != rawDay) {
     return null;
+  }
   return date.toLocal();
 }
 
@@ -281,8 +282,9 @@ bool lifeExcluded(String path, [Iterable<String> extra = const []]) {
       RegExp(
         r'(^|/)(creditinals|credentials|secrets)(/|$)',
         caseSensitive: false,
-      ).hasMatch(path))
+      ).hasMatch(path)) {
     return true;
+  }
   return extra.any((p) {
     final prefix = p.trim().toLowerCase().replaceFirst(RegExp(r'/+$'), '');
     return prefix.isNotEmpty &&
@@ -339,8 +341,9 @@ int _journalStart(List<String> lines) {
         a![0] == 'Дата' &&
         a[2] == 'Событие' &&
         b?.length == 5 &&
-        b!.every((x) => RegExp(r'^:?-{3,}:?$').hasMatch(x)))
+        b!.every((x) => RegExp(r'^:?-{3,}:?$').hasMatch(x))) {
       return i;
+    }
   }
   return -1;
 }
@@ -387,13 +390,16 @@ String appendCareJournal(
 }) {
   if (!careActions.contains(action) ||
       RegExp(r'[\[\]|\r\n]').hasMatch(path) ||
-      RegExp(r'[\[\]|\r\n]').hasMatch(id))
+      RegExp(r'[\[\]|\r\n]').hasMatch(id)) {
     throw ArgumentError('Некорректная запись ухода');
+  }
   final lines = source.split(RegExp(r'\r?\n'));
   final start = _journalStart(lines);
   if (start < 0) throw StateError('Исходная таблица ухода не найдена');
   var end = start + 2;
-  while (end < lines.length && lifeTableCells(lines[end])?.length == 5) end++;
+  while (end < lines.length && lifeTableCells(lines[end])?.length == 5) {
+    end++;
+  }
   final link = '[[${path.replaceFirst(RegExp(r'\.md$'), '')}\\|$id]]';
   lines.insert(
     end,
@@ -419,8 +425,9 @@ List<LifeEvent> lifeHistory(
           'collection-dashboard',
           'home-dashboard',
           'project-management',
-        ].contains(type))
+        ].contains(type)) {
       continue;
+    }
     final title = lifeTitle(n);
     if (p.startsWith('$lifeTechnicalFolder/')) {
       for (final l in n.body.split('\n').where((x) => x.startsWith('{'))) {
@@ -434,8 +441,9 @@ List<LifeEvent> lifeHistory(
               lifeExcluded(
                 target.startsWith('Archive/') ? old : target,
                 excluded,
-              ))
+              )) {
             continue;
+          }
           add(
             _event(
               kind,
@@ -655,8 +663,9 @@ List<MusicTrack> loadMusicLibrary(
   )) {
     final id = lifeText(n.frontmatter['track_id']);
     final old = map[id];
-    if (old != null)
+    if (old != null) {
       map[id] = old.withStatus(n.frontmatter['downloaded'] == true);
+    }
   }
   return map.values.toList()..sort(
     (a, b) => a.artist.toLowerCase().compareTo(b.artist.toLowerCase()) != 0

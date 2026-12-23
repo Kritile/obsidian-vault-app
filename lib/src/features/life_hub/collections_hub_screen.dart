@@ -4,7 +4,6 @@ import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
 import '../../core/vault/vault_models.dart';
 import '../../shared/app_motion.dart';
-import '../../shared/page_scaffold.dart';
 import '../../shared/cached_vault_image.dart';
 import '../vault/note_screen.dart';
 import 'label_dialog.dart';
@@ -37,16 +36,17 @@ Future<void> openLifeNote(
   final idx = ref.read(vaultControllerProvider).index;
   final note =
       idx.byPath(path) ?? idx.resolveLink(path, fromPath: 'Onboarding.md');
-  if (note != null)
+  if (note != null) {
     await Navigator.of(
       context,
     ).push(MaterialPageRoute(builder: (_) => NoteScreen(note: note)));
-  else if (context.mounted)
+  } else if (context.mounted) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       const SnackBar(
         content: Text('Карточка недоступна офлайн или перемещена'),
       ),
     );
+  }
 }
 
 String _id(ParsedNote n) => lifeText(n.frontmatter['id']);
@@ -387,8 +387,9 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                               lastDate: DateTime.now(),
                               initialDateRange: journalRange,
                             );
-                            if (r != null && mounted)
+                            if (r != null && mounted) {
                               setState(() => journalRange = r);
+                            }
                           },
                         ),
                         if (journalRange != null)
@@ -473,11 +474,12 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                             ).replaceAll('[[', '').replaceAll(']]', ''),
                             fromPath: n.document.path,
                           );
-                          if (species != null)
+                          if (species != null) {
                             photo = lifeText(
                               species.frontmatter['reference_image'] ??
                                   species.frontmatter['photo'],
                             );
+                          }
                         }
                         final cs = Theme.of(context).colorScheme;
                         return TweenAnimationBuilder<double>(
@@ -685,7 +687,7 @@ Future<void> showCollectionAction(
                     lastDate: DateTime.now(),
                     initialDate: date,
                   );
-                  if (d != null)
+                  if (d != null) {
                     setState(
                       () => date = DateTime(
                         d.year,
@@ -695,6 +697,7 @@ Future<void> showCollectionAction(
                         date.minute,
                       ),
                     );
+                  }
                 },
               ),
               if (s.key == 'arachnids')
@@ -732,8 +735,9 @@ Future<void> showCollectionAction(
           sync = ref.read(syncControllerProvider);
       if (s.key == 'arachnids') {
         final old = await vault.read(careJournalPath);
-        if (old == null)
+        if (old == null) {
           throw StateError('Журнал ухода ещё не синхронизирован');
+        }
         await sync.saveNote(
           careJournalPath,
           appendCareJournal(
@@ -770,10 +774,11 @@ Future<void> showCollectionAction(
         );
       }
     } catch (e) {
-      if (context.mounted)
+      if (context.mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Не удалось записать: $e')));
+      }
     }
   }
   memo.dispose();

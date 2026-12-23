@@ -300,11 +300,13 @@ class SyncEngine {
         if (destination == null && old != null) {
           throw WebDavPreconditionFailed(from);
         }
-        verified = destination ??
-            await _checkedUpload(document, expectedHash: null);
+        verified =
+            destination ?? await _checkedUpload(document, expectedHash: null);
       } else {
         final remoteHash = await _hash(await _remote.download(from));
-        if (old == null || remoteHash != old.hash || remoteHash != localHash ||
+        if (old == null ||
+            remoteHash != old.hash ||
+            remoteHash != localHash ||
             destination != null) {
           throw WebDavPreconditionFailed(from);
         }
@@ -449,7 +451,7 @@ class SyncEngine {
           ? <String, VaultDocument>{}
           : {for (final file in await localRepo.list()) file.path: file};
       final metadata = localRepo is MetadataVaultRepository
-          ? await localRepo.listMetadata()
+          ? await (localRepo as MetadataVaultRepository).listMetadata()
           : [
               for (final file in snapshots.values)
                 VaultFileMetadata(
@@ -488,7 +490,11 @@ class SyncEngine {
           await _saveState(state);
           checkpoint = 0;
         }
-        _progress('Проверка $path', completed: processed++, total: paths.length);
+        _progress(
+          'Проверка $path',
+          completed: processed++,
+          total: paths.length,
+        );
         if (pendingPaths.contains(path)) continue;
         final old = state[path];
         final localFile = local[path];
@@ -513,17 +519,25 @@ class SyncEngine {
             continue;
           }
           if (old != null) {
-            conflicts.add(SyncConflict(
-              path: path,
-              local: document.bytes,
-              remote: Uint8List(0),
-              base: await _baseline(path, old),
-            ));
+            conflicts.add(
+              SyncConflict(
+                path: path,
+                local: document.bytes,
+                remote: Uint8List(0),
+                base: await _baseline(path, old),
+              ),
+            );
             continue;
           }
           try {
             final entry = await _checkedUpload(document, expectedHash: null);
-            await _record(path, document.bytes, entry.etag, state, entry: entry);
+            await _record(
+              path,
+              document.bytes,
+              entry.etag,
+              state,
+              entry: entry,
+            );
             uploaded++;
             checkpoint++;
           } on WebDavPreconditionFailed {
@@ -536,22 +550,26 @@ class SyncEngine {
         // before any remote write. Mail.ru ignores conditional requests.
         final bytes = await _remote.download(path);
         final remoteHash = await _hash(bytes);
-        if (document == null || (old != null && localHash == old.hash &&
-            remoteHash != localHash)) {
+        if (document == null ||
+            (old != null && localHash == old.hash && remoteHash != localHash)) {
           // A missing/unreadable cache is repaired, never propagated as delete.
           // Recheck local state after GET to avoid overwriting a concurrent edit.
           if (_outbox[path]?.kind == SyncOperationKind.delete ||
-              _outbox[path]?.kind == SyncOperationKind.move) continue;
+              _outbox[path]?.kind == SyncOperationKind.move) {
+            continue;
+          }
           final latest = await _local.read(path);
           final latestHash = latest == null ? null : await _hash(latest.bytes);
           if (latestHash != localHash) {
             if (latest != null) {
-              conflicts.add(SyncConflict(
-                path: path,
-                local: latest.bytes,
-                remote: bytes,
-                base: await _baseline(path, old),
-              ));
+              conflicts.add(
+                SyncConflict(
+                  path: path,
+                  local: latest.bytes,
+                  remote: bytes,
+                  base: await _baseline(path, old),
+                ),
+              );
             }
             continue;
           }
@@ -563,20 +581,31 @@ class SyncEngine {
           checkpoint++;
         } else if (old != null && remoteHash == old.hash) {
           try {
-            final entry = await _checkedUpload(document, expectedHash: old.hash);
-            await _record(path, document.bytes, entry.etag, state, entry: entry);
+            final entry = await _checkedUpload(
+              document,
+              expectedHash: old.hash,
+            );
+            await _record(
+              path,
+              document.bytes,
+              entry.etag,
+              state,
+              entry: entry,
+            );
             uploaded++;
             checkpoint++;
           } on WebDavPreconditionFailed {
             conflicts.add(await _conflict(path, document.bytes));
           }
         } else {
-          conflicts.add(SyncConflict(
-            path: path,
-            local: document.bytes,
-            remote: bytes,
-            base: await _baseline(path, old),
-          ));
+          conflicts.add(
+            SyncConflict(
+              path: path,
+              local: document.bytes,
+              remote: bytes,
+              base: await _baseline(path, old),
+            ),
+          );
         }
       }
       _progress(
@@ -617,7 +646,9 @@ class SyncEngine {
     var downloadBytes = 0;
     for (final entry in remote.entries) {
       final known = state[entry.key];
-      if (local[entry.key] == null || known == null || !known.matches(entry.value)) {
+      if (local[entry.key] == null ||
+          known == null ||
+          !known.matches(entry.value)) {
         downloadBytes += entry.value.size > 0 ? entry.value.size : 0;
       }
     }
@@ -626,7 +657,9 @@ class SyncEngine {
         : 64 * 1024 * 1024;
     final requiredLocal = downloadBytes + reserve;
     final availableLocal = await _capacity.availableBytes(_store.rootPath);
-    if (downloadBytes > 0 && availableLocal != null && availableLocal < requiredLocal) {
+    if (downloadBytes > 0 &&
+        availableLocal != null &&
+        availableLocal < requiredLocal) {
       throw InsufficientSpaceException(
         requiredBytes: requiredLocal,
         availableBytes: availableLocal,
@@ -762,7 +795,9 @@ class SyncEngine {
         );
         final entry = await _checkedUpload(
           document,
-          expectedHash: currentRemote == null ? null : await _hash(currentRemote),
+          expectedHash: currentRemote == null
+              ? null
+              : await _hash(currentRemote),
         );
         await _local.write(document);
         await _record(conflict.path, bytes, entry.etag, state, entry: entry);
@@ -939,7 +974,9 @@ class _SyncRecord {
   bool matches(WebDavEntry entry) {
     if (etag != null && entry.etag != null) return etag == entry.etag;
     if (etag != null || entry.etag != null) return false;
-    return entry.sizeKnown && size != null && size! >= 0 &&
+    return entry.sizeKnown &&
+        size != null &&
+        size! >= 0 &&
         size == entry.size &&
         modifiedAt != null &&
         modifiedAt!.millisecondsSinceEpoch != 0 &&
