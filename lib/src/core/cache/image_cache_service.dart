@@ -10,7 +10,14 @@ import 'package:path/path.dart' as p;
 
 import '../crypto/encrypted_object_store.dart';
 import '../vault/encrypted_cached_repository.dart';
+import '../vault/vault_models.dart';
 import '../../shared/app_log.dart';
+
+class VaultImageResult {
+  const VaultImageResult(this.bytes, {this.deferredPath});
+  final Uint8List? bytes;
+  final String? deferredPath;
+}
 
 class ImageCacheService {
   ImageCacheService({
@@ -52,19 +59,39 @@ class ImageCacheService {
 
   int get sizeBytes => _entries.values.fold(0, (sum, item) => sum + item.size);
 
-  Future<Uint8List?> load(String source, {String? notePath}) async {
+  Future<Uint8List?> load(String source, {String? notePath}) async =>
+      (await loadWithDeferred(source, notePath: notePath)).bytes;
+
+  /// Load cached content, or return the exact path of an online-only file
+  /// without increasing network traffic until the user chooses to fetch it.
+  Future<VaultImageResult> loadWithDeferred(
+    String source, {
+    String? notePath,
+  }) async {
     final normalized = _normalizeReference(source);
     final uri = Uri.tryParse(normalized);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-      return _loadNetwork(uri);
+      return VaultImageResult(await _loadNetwork(uri));
     }
     final path = _resolveVaultPath(normalized, notePath);
     final document = await _vault.read(path);
-    if (document != null) return document.bytes;
-    final byName = (await _vault.listMetadata())
+    if (document != null) return VaultImageResult(document.bytes);
+    final metadata = await _findVaultMetadata(path);
+    if (metadata == null) return const VaultImageResult(null);
+    if (metadata.remoteOnly) {
+      return VaultImageResult(null, deferredPath: metadata.path);
+    }
+    return VaultImageResult((await _vault.read(metadata.path))?.bytes);
+  }
+
+  Future<VaultFileMetadata?> _findVaultMetadata(String path) async {
+    final metadata = await _vault.listMetadata();
+    final exact = metadata.where((item) => item.path == path).firstOrNull;
+    if (exact != null) return exact;
+    final byName = metadata
         .where((item) => p.basename(item.path) == p.basename(path))
-        .firstOrNull;
-    return byName == null ? null : (await _vault.read(byName.path))?.bytes;
+        .toList();
+    return byName.length == 1 ? byName.single : null;
   }
 
   Future<Uint8List?> _loadNetwork(Uri uri) async {

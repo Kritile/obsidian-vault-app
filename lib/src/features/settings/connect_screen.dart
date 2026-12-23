@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/sync/webdav_client.dart';
+import '../../core/sync/attachment_policy.dart';
 
 class ConnectScreen extends ConsumerStatefulWidget {
   const ConnectScreen({super.key});
@@ -17,6 +18,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   final _pin = TextEditingController();
   String? _validationError;
   String? _securityWarning;
+  var _offlineMode = AttachmentOfflineMode.full;
 
   Future<void> _connect() async {
     final uri = WebDavPathCodec.parseBaseUrl(_url.text);
@@ -35,6 +37,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
           username: _username.text,
           password: _password.text,
           pin: _pin.text,
+          offlineMode: _offlineMode,
         );
   }
 
@@ -106,6 +109,35 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                         helperText:
                             'Не менее 4 цифр; fallback для разблокировки',
                       ),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<AttachmentOfflineMode>(
+                      isExpanded: true,
+                      initialValue: _offlineMode,
+                      decoration: const InputDecoration(
+                        labelText: 'Первичная загрузка',
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: AttachmentOfflineMode.full,
+                          child: Text('Все вложения офлайн'),
+                        ),
+                        DropdownMenuItem(
+                          value: AttachmentOfflineMode.onDemand,
+                          child: Text('Вложения по запросу'),
+                        ),
+                      ],
+                      onChanged: controller.busy
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                setState(() => _offlineMode = value);
+                              }
+                            },
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Заметки загружаются всегда. Режим можно изменить позже.',
                     ),
                     if (_validationError != null ||
                         controller.error != null) ...[

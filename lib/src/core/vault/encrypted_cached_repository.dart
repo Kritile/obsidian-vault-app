@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -12,7 +13,8 @@ class EncryptedCachedRepository
     implements
         VaultRepository,
         BatchableVaultRepository,
-        MetadataVaultRepository {
+        MetadataVaultRepository,
+        RemoteCatalogueVaultRepository {
   EncryptedCachedRepository(this._store);
   final EncryptedObjectStore _store;
   static const _manifestKey = '__manifest__';
@@ -23,14 +25,16 @@ class EncryptedCachedRepository
   var _batchDepth = 0;
   var _manifestDirty = false;
   final _sha256 = Sha256();
+  final Set<String> _writingPaths = {};
+  final Map<String, Future<void>> _writeTails = {};
 
   Future<void> initialize({bool verifyIntegrity = false}) async {
     await _store.initialize();
     final loaded = await _loadManifest();
     _manifest.addAll(loaded.entries);
     final before = _manifest.length;
-    _manifest.removeWhere((key, _) => isLifeLogStoreKey(key));
-    final excludedInternal = before != _manifest.length;
+    _manifest.removeWhere((path, _) => isInternalVaultStoreKey(path));
+    final internalEntriesRemoved = before != _manifest.length;
     final journalPresent = await _safeRead(_batchJournalKey) != null;
     final requiresReconciliation =
         verifyIntegrity ||
@@ -43,8 +47,8 @@ class EncryptedCachedRepository
     if (loaded.recoveredFromBackup ||
         loaded.legacy ||
         repaired ||
-        excludedInternal ||
-        journalPresent) {
+        journalPresent ||
+        internalEntriesRemoved) {
       await _saveManifest();
     }
     if (journalPresent) await _store.remove(_batchJournalKey);
@@ -64,15 +68,25 @@ class EncryptedCachedRepository
     // Enumerate encrypted filenames, not payloads. Missing objects are
     // recovered from the server by sync, never interpreted as user deletes.
     final keys = (await _store.keys()).toSet();
+    // Interrupted hydration can leave a real payload beside its old
+    // catalogue entry. Prefer recoverable bytes and never hide them.
+    for (final entry in [..._manifest.entries]) {
+      if (entry.value.remoteOnly && keys.contains(entry.key)) {
+        await _read(entry.key, saveHash: false);
+      }
+    }
+    if (_manifestDirty && _batchDepth == 0) await _saveManifest();
     return [
       for (final entry in _manifest.entries)
-        if (keys.contains(entry.key))
+        if (_isVaultObject(entry.key) &&
+            (entry.value.remoteOnly || keys.contains(entry.key)))
           VaultFileMetadata(
             path: entry.key,
             contentHash: entry.value.hash,
             size: entry.value.size,
             modifiedAt: entry.value.modifiedAt,
             etag: entry.value.etag,
+            remoteOnly: entry.value.remoteOnly,
           ),
     ];
   }
@@ -95,6 +109,7 @@ class EncryptedCachedRepository
   }
 
   Future<VaultDocument?> _read(String path, {required bool saveHash}) async {
+    if (!_isVaultObject(path)) return null;
     final item = _manifest[path];
     if (item == null) return null;
     Uint8List? bytes;
@@ -109,12 +124,13 @@ class EncryptedCachedRepository
       );
     }
     if (bytes == null) {
+      if (item.remoteOnly) return null;
       _manifest.remove(path);
       await _manifestChanged();
       return null;
     }
     var hash = item.hash;
-    if (hash == null || item.size == null) {
+    if (item.remoteOnly || hash == null || item.size == null) {
       hash ??= base64UrlEncode((await _sha256.hash(bytes)).bytes);
       _manifest[path] = item.copyWith(hash: hash, size: bytes.length);
       _manifestDirty = true;
@@ -129,25 +145,106 @@ class EncryptedCachedRepository
     );
   }
 
+  Future<T> _serializeWrite<T>(String path, Future<T> Function() action) {
+    final prior = _writeTails[path] ?? Future<void>.value();
+    final work = prior.then((_) => action());
+    final tail = work.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    _writeTails[path] = tail;
+    // The returned future preserves failures for its caller; the tail only
+    // releases the path for later writes.
+    unawaited(
+      tail.whenComplete(() {
+        if (identical(_writeTails[path], tail)) _writeTails.remove(path);
+      }),
+    );
+    return work;
+  }
+
   @override
-  Future<void> write(VaultDocument document, {String? expectedEtag}) async {
+  Future<void> write(VaultDocument document, {String? expectedEtag}) =>
+      _serializeWrite(
+        document.path,
+        () => _writeNow(document, expectedEtag: expectedEtag),
+      );
+
+  Future<void> _writeNow(VaultDocument document, {String? expectedEtag}) async {
+    if (!_isVaultObject(document.path)) {
+      throw ArgumentError('Internal store key is not a vault file');
+    }
+    if (document.remoteOnly || document.metadataOnly) {
+      throw ArgumentError('Cannot write a catalogue or metadata-only document');
+    }
     final current = _manifest[document.path];
     if (expectedEtag != null && current?.etag != expectedEtag) {
       throw StateError('Local revision changed for ${document.path}');
     }
-    await _store.write(document.path, document.bytes);
-    final hash = base64UrlEncode((await _sha256.hash(document.bytes)).bytes);
-    _manifest[document.path] = _ManifestItem(
-      document.modifiedAt,
-      document.etag,
-      hash,
-      bytesLength: document.bytes.length,
+    _writingPaths.add(document.path);
+    try {
+      await _store.write(document.path, document.bytes);
+      final hash = base64UrlEncode((await _sha256.hash(document.bytes)).bytes);
+      _manifest[document.path] = _ManifestItem(
+        document.modifiedAt,
+        document.etag,
+        hash,
+        bytesLength: document.bytes.length,
+      );
+      await _manifestChanged();
+      AppLog.debug(
+        'Cache',
+        'Сохранён ${document.path} (${document.bytes.length} байт)',
+      );
+    } finally {
+      _writingPaths.remove(document.path);
+    }
+  }
+
+  @override
+  Future<bool> hydrateIfMissing(VaultDocument document) =>
+      _serializeWrite(document.path, () async {
+        final existing = await _read(document.path, saveHash: true);
+        if (existing != null) return false;
+        await _writeNow(document);
+        return true;
+      });
+
+  @override
+  Future<bool> rememberRemoteOnly(VaultFileMetadata metadata) async {
+    final path = metadata.path;
+    if (!_isVaultObject(path)) return false;
+    final current = _manifest[path];
+    if (_writeTails.containsKey(path) ||
+        _writingPaths.contains(path) ||
+        (current != null && !current.remoteOnly)) {
+      return false;
+    }
+    final modifiedAt =
+        metadata.modifiedAt ??
+        DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    if (current != null &&
+        current.remoteOnly &&
+        current.etag == metadata.etag &&
+        current.size == metadata.size &&
+        current.modifiedAt == modifiedAt) {
+      return true;
+    }
+    _manifest[path] = _ManifestItem(
+      modifiedAt,
+      metadata.etag,
+      null,
+      bytesLength: metadata.size,
+      remoteOnly: true,
     );
     await _manifestChanged();
-    AppLog.debug(
-      'Cache',
-      'Сохранён ${document.path} (${document.bytes.length} байт)',
-    );
+    return true;
+  }
+
+  @override
+  Future<void> forgetRemoteOnly(String path) async {
+    if (_manifest[path]?.remoteOnly != true || _writeTails.containsKey(path)) {
+      return;
+    }
+    _manifest.remove(path);
+    await _manifestChanged();
   }
 
   @override
@@ -169,7 +266,13 @@ class EncryptedCachedRepository
   }
 
   @override
-  Future<void> delete(String path, {String? expectedEtag}) async {
+  Future<void> delete(String path, {String? expectedEtag}) =>
+      _serializeWrite(path, () => _deleteNow(path, expectedEtag: expectedEtag));
+
+  Future<void> _deleteNow(String path, {String? expectedEtag}) async {
+    if (!_isVaultObject(path)) {
+      throw ArgumentError('Internal store key is not a vault file');
+    }
     final current = _manifest[path];
     if (expectedEtag != null && current?.etag != expectedEtag) {
       throw StateError('Local revision changed for $path');
@@ -326,7 +429,8 @@ class EncryptedCachedRepository
     var changed = false;
 
     for (final path in [..._manifest.keys]) {
-      if (!vaultKeys.contains(path)) {
+      if (!_isVaultObject(path) ||
+          (!_manifest[path]!.remoteOnly && !vaultKeys.contains(path))) {
         _manifest.remove(path);
         changed = true;
       }
@@ -348,7 +452,9 @@ class EncryptedCachedRepository
           );
           changed = true;
           AppLog.warning('Cache', 'В manifest возвращён объект-сирота: $path');
-        } else if (current.hash != hash || current.size == null) {
+        } else if (current.remoteOnly ||
+            current.hash != hash ||
+            current.size == null) {
           _manifest[path] = current.copyWith(hash: hash, size: bytes.length);
           changed = true;
           AppLog.warning(
@@ -364,17 +470,7 @@ class EncryptedCachedRepository
     return changed;
   }
 
-  bool _isVaultObject(String key) =>
-      !isLifeLogStoreKey(key) &&
-      key != _manifestKey &&
-      key != _manifestBackupKey &&
-      key != _batchJournalKey &&
-      key != '__sync_state__' &&
-      key != '__sync_outbox_v1__' &&
-      key != '__image_cache_manifest_v1__' &&
-      !key.startsWith('__draft_v1__:') &&
-      !key.startsWith('__base__:') &&
-      !key.startsWith('__image__:');
+  bool _isVaultObject(String key) => !isInternalVaultStoreKey(key);
 }
 
 class _LoadedManifest {
@@ -396,18 +492,25 @@ class _LoadedManifest {
 }
 
 class _ManifestItem {
-  const _ManifestItem(this.modifiedAt, this.etag, this.hash, {int? bytesLength})
-    : size = bytesLength;
+  const _ManifestItem(
+    this.modifiedAt,
+    this.etag,
+    this.hash, {
+    int? bytesLength,
+    this.remoteOnly = false,
+  }) : size = bytesLength;
   final DateTime modifiedAt;
   final String? etag;
   final String? hash;
   final int? size;
+  final bool remoteOnly;
 
   factory _ManifestItem.fromJson(Map<String, Object?> json) => _ManifestItem(
     DateTime.parse(json['modifiedAt']! as String),
     json['etag'] as String?,
     json['hash'] as String?,
     bytesLength: json['size'] as int?,
+    remoteOnly: json['remoteOnly'] == true,
   );
 
   _ManifestItem copyWith({String? hash, int? size}) => _ManifestItem(
@@ -422,5 +525,6 @@ class _ManifestItem {
     'etag': etag,
     'hash': hash,
     'size': size,
+    if (remoteOnly) 'remoteOnly': true,
   };
 }

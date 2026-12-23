@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/vault/native_entity.dart';
+import '../../core/sync/attachment_policy.dart';
 import '../../core/vault/vault_models.dart';
 import '../../shared/entity_form_sheet.dart';
 import '../../shared/page_scaffold.dart';
@@ -29,6 +30,8 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
     'Аптечка',
     'Заметки',
     'Файлы',
+    'В облаке',
+    'Файлы офлайн',
   ];
 
   @override
@@ -38,8 +41,17 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
     final notes = searched.where(_matchesCategory).toList()
       ..sort(_compareNotes);
     final files =
-        (_category == 'Все' || _category == 'Файлы'
-              ? controller.index.searchFiles(_query).toList()
+        (const ['Все', 'Файлы', 'В облаке', 'Файлы офлайн'].contains(_category)
+              ? controller.index
+                    .searchFiles(_query)
+                    .where(
+                      (file) => _category == 'В облаке'
+                          ? file.remoteOnly
+                          : _category == 'Файлы офлайн'
+                          ? !file.remoteOnly
+                          : true,
+                    )
+                    .toList()
               : <VaultDocument>[])
           ..sort(_compareFiles);
     final narrow = MediaQuery.sizeOf(context).width < 380;
@@ -133,7 +145,7 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
     'Чай' => note.document.path.startsWith('Areas/Чай/'),
     'Аптечка' => note.document.path.startsWith('Areas/Аптечка/'),
     'Заметки' => !_isCollection(note.document.path),
-    'Файлы' => false,
+    'Файлы' || 'В облаке' || 'Файлы офлайн' => false,
     _ => true,
   };
 
@@ -464,27 +476,120 @@ class _EntityCard extends ConsumerWidget {
   };
 }
 
-class _FileCard extends StatelessWidget {
+enum _OfflineFileAction { download, pin, unpin }
+
+class _FileCard extends ConsumerWidget {
   const _FileCard({required this.file});
   final VaultDocument file;
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.attachment),
-          const Spacer(),
-          Text(
-            file.path.split('/').last,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium,
+
+  Future<void> _act(
+    BuildContext context,
+    WidgetRef ref,
+    _OfflineFileAction action,
+  ) async {
+    final sync = ref.read(syncControllerProvider);
+    try {
+      if (action == _OfflineFileAction.download) {
+        await sync.downloadAttachment(file.path);
+      } else if (action == _OfflineFileAction.pin) {
+        await sync.downloadAttachment(file.path, pin: true);
+      } else {
+        await sync.setAttachmentPinned(file.path, false);
+      }
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            action == _OfflineFileAction.unpin
+                ? 'Закрепление снято, локальная копия сохранена'
+                : 'Файл доступен офлайн',
           ),
-          Text(file.path, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ],
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось выполнить операцию: $error')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sync = ref.watch(syncControllerProvider);
+    final pinned =
+        sync.currentAttachmentPolicy?.pinnedPaths.contains(file.path) == true;
+    final selectable =
+        AttachmentPolicy.isAttachment(file.path) &&
+        sync.activeProfile != null &&
+        !sync.busy;
+    return Card(
+      child: InkWell(
+        onTap: file.remoteOnly && selectable
+            ? () => _act(context, ref, _OfflineFileAction.download)
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    file.remoteOnly
+                        ? Icons.cloud_outlined
+                        : pinned
+                        ? Icons.push_pin_outlined
+                        : Icons.offline_pin_outlined,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      file.remoteOnly
+                          ? (pinned ? 'Загрузка в планах' : 'В облаке')
+                          : (pinned ? 'Закреплено' : 'Офлайн'),
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                  ),
+                  if (AttachmentPolicy.isAttachment(file.path))
+                    PopupMenuButton<_OfflineFileAction>(
+                      enabled: selectable,
+                      tooltip: 'Доступность вложения',
+                      onSelected: (action) => _act(context, ref, action),
+                      itemBuilder: (_) => [
+                        if (file.remoteOnly)
+                          const PopupMenuItem(
+                            value: _OfflineFileAction.download,
+                            child: Text('Загрузить'),
+                          ),
+                        if (!pinned)
+                          const PopupMenuItem(
+                            value: _OfflineFileAction.pin,
+                            child: Text('Закрепить офлайн'),
+                          ),
+                        if (pinned)
+                          const PopupMenuItem(
+                            value: _OfflineFileAction.unpin,
+                            child: Text('Снять закрепление'),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+              const Spacer(),
+              Text(
+                file.path.split('/').last,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              Text(file.path, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ],
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

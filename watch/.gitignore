@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+.zeus/
+.zeus*
+zeus.config.local.*
+*.zab
+*.zpk
+*.log
+.env
+.env.*
+local.preview.json
+.DS_Store

@@ -13,6 +13,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  watch-quality:
+    uses: ./.github/workflows/watch.yml
+
   quality:
     runs-on: ubuntu-latest
     outputs:
@@ -69,7 +72,7 @@ jobs:
       - run: flutter test
 
   android:
-    needs: quality
+    needs: [quality, watch-quality]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -136,7 +139,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: quality
+    needs: [quality, watch-quality]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -168,7 +171,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: quality
+    needs: [quality, watch-quality]
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -197,8 +200,50 @@ jobs:
           path: release-assets/*.zip
           if-no-files-found: error
 
+  watch-package:
+    needs: [quality, watch-quality]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: watch
+    env:
+      CI: 'true'
+      TERM: dumb
+      RELEASE_TAG: ${{ needs.quality.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: watch/package-lock.json
+      - run: npm ci --ignore-scripts
+      - name: Build native Zepp installation package
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=20s 6m \
+            npx --yes --package=@zeppos/zeus-cli@1.10.3 zeus build </dev/null
+          test -d dist
+          mapfile -d '' -t bundles < <(find dist -type f -name '*.zab' -size +0c -print0)
+          if [[ "${#bundles[@]}" != 1 ]]; then
+            echo "::error::Expected exactly one nonempty Zepp .zab package."
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/release-assets"
+          cp -- "${bundles[0]}" "$GITHUB_WORKSPACE/release-assets/vellum-$RELEASE_TAG-watch.zab"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vellum-release-watch
+          path: release-assets/*.zab
+          if-no-files-found: error
+
   publish:
-    needs: [quality, android, linux, windows]
+    needs: [quality, watch-quality, android, linux, windows, watch-package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -225,6 +270,7 @@ jobs:
             "vellum-$RELEASE_TAG-android.apk"
             "vellum-$RELEASE_TAG-linux-x64.zip"
             "vellum-$RELEASE_TAG-windows-x64.zip"
+            "vellum-$RELEASE_TAG-watch.zab"
           )
           for asset in "${assets[@]}"; do
             test -s "$asset"
@@ -284,11 +330,13 @@ jobs:
             fi
             echo
             echo 'Download and extract the full desktop ZIP; verify files using SHA256SUMS.'
+            echo 'Zepp Watch .zab was compiled with the official Zeus CLI. Physical GTR 4 installation, permissions and companion connection still require testing.'
           } > release-notes.txt
           gh release create "$RELEASE_TAG" "${args[@]}" \
             "release-assets/vellum-$RELEASE_TAG-android.apk" \
             "release-assets/vellum-$RELEASE_TAG-linux-x64.zip" \
             "release-assets/vellum-$RELEASE_TAG-windows-x64.zip" \
+            "release-assets/vellum-$RELEASE_TAG-watch.zab" \
             release-assets/SHA256SUMS
           mkdir -p verified-assets
           gh release download "$RELEASE_TAG" --dir verified-assets

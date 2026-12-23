@@ -21,6 +21,7 @@ class VaultFileMetadata {
     required this.size,
     this.modifiedAt,
     this.etag,
+    this.remoteOnly = false,
   });
 
   final String path;
@@ -28,6 +29,9 @@ class VaultFileMetadata {
   final int? size;
   final DateTime? modifiedAt;
   final String? etag;
+
+  /// Discovered server object with no local bytes. Never upload as an empty file.
+  final bool remoteOnly;
 }
 
 class VaultDocument {
@@ -38,6 +42,7 @@ class VaultDocument {
     this.etag,
     this.contentHash,
     this.metadataOnly = false,
+    this.remoteOnly = false,
   });
 
   final String path;
@@ -46,6 +51,7 @@ class VaultDocument {
   final String? etag;
   final String? contentHash;
   final bool metadataOnly;
+  final bool remoteOnly;
 
   bool get isMarkdown => path.toLowerCase().endsWith('.md');
   bool get isBase => path.toLowerCase().endsWith('.base');
@@ -61,6 +67,7 @@ class VaultDocument {
     String? etag,
     String? contentHash,
     bool? metadataOnly,
+    bool? remoteOnly,
   }) => VaultDocument(
     path: path,
     bytes: bytes ?? this.bytes,
@@ -68,6 +75,7 @@ class VaultDocument {
     etag: etag ?? this.etag,
     contentHash: contentHash ?? this.contentHash,
     metadataOnly: metadataOnly ?? this.metadataOnly,
+    remoteOnly: remoteOnly ?? this.remoteOnly,
   );
 }
 

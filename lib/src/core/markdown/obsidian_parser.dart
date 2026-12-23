@@ -5,6 +5,7 @@ import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
 import '../vault/vault_models.dart';
+import '../vault/markdown_fences.dart';
 
 class ObsidianParser {
   static final _frontmatter = RegExp(r'^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)');
@@ -19,15 +20,16 @@ class ObsidianParser {
     final yamlText = match?.group(1) ?? '';
     final body = match == null ? text : text.substring(match.end);
     final frontmatter = _yamlMap(yamlText);
+    final semanticBody = markdownWithoutFenceContent(body);
     final tags = {
       ..._tags(frontmatter['tags']),
       ...RegExp(
         r'(?:^|\s)#([\p{L}\p{N}_/-]+)',
         unicode: true,
-      ).allMatches(body).map((match) => match.group(1)!),
+      ).allMatches(semanticBody).map((match) => match.group(1)!),
     }.toList(growable: false);
     final links = _wikiLink
-        .allMatches(body)
+        .allMatches(semanticBody)
         .map(
           (match) => WikiLink(
             target: match.group(2)!.trim(),
@@ -37,7 +39,7 @@ class ObsidianParser {
         )
         .toList(growable: false);
     final tasks = <MarkdownTask>[];
-    final lines = const LineSplitter().convert(body);
+    final lines = const LineSplitter().convert(semanticBody);
     for (var index = 0; index < lines.length; index++) {
       final taskMatch = _task.firstMatch(lines[index]);
       if (taskMatch != null) {

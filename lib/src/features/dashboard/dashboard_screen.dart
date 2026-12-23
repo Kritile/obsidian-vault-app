@@ -1,5 +1,7 @@
 import '../life_hub/collections_hub_screen.dart';
 import '../life_hub/life_log_screen.dart';
+import '../life_analytics/life_analytics_screen.dart';
+import '../watch/watch_bridge_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -154,6 +156,26 @@ class DashboardScreen extends ConsumerWidget {
                     ),
                   ),
                 ),
+                if (!narrow)
+                  FilledButton.tonalIcon(
+                    icon: const Icon(Icons.insights_outlined),
+                    label: const Text('Аналитика жизни'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const LifeAnalyticsScreen(),
+                      ),
+                    ),
+                  ),
+                if (!narrow)
+                  FilledButton.tonalIcon(
+                    icon: const Icon(Icons.watch_outlined),
+                    label: const Text('Vellum Watch'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const WatchBridgeScreen(),
+                      ),
+                    ),
+                  ),
               ],
             ),
             const SizedBox(height: 8),

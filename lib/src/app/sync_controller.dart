@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../core/sync/sync_engine.dart';
+import '../core/sync/attachment_policy.dart';
+import '../core/vault/vault_models.dart';
 import '../core/sync/sync_models.dart';
 import '../core/sync/webdav_client.dart';
 import '../core/sync/webdav_profile.dart';
@@ -42,6 +44,9 @@ class SyncController extends ChangeNotifier {
   List<SyncConflict> conflicts = const [];
   List<SyncQueueEntry> queue = const [];
   SyncProgress? progress;
+  int attachmentPolicyRevision = 0;
+  AttachmentPolicy? currentAttachmentPolicy;
+  int _attachmentPolicyReadSequence = 0;
   String? operationNotice;
   bool operationNoticeIsError = false;
   bool operationNoticeInProgress = false;
@@ -54,6 +59,8 @@ class SyncController extends ChangeNotifier {
       throw StateError('Закройте текущий SyncEngine перед перенастройкой');
     }
     activeProfile = profile;
+    currentAttachmentPolicy = null;
+    attachmentPolicyRevision++;
     if (profile == null || !_vault.ready) {
       _engine = null;
     } else {
@@ -66,6 +73,9 @@ class SyncController extends ChangeNotifier {
         notifyListeners();
       };
       _engine = engine;
+      // Initial policy is profile-local. Never let a delayed read from a
+      // previous profile populate the active UI.
+      unawaited(_refreshAttachmentPolicy(engine));
       unawaited(engine.restorePending());
       _retryTimer?.cancel();
       _retryTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -73,6 +83,58 @@ class SyncController extends ChangeNotifier {
       });
     }
     notifyListeners();
+  }
+
+  Future<AttachmentPolicy> readAttachmentPolicy() =>
+      _engine?.readAttachmentPolicy() ?? Future.value(const AttachmentPolicy());
+
+  Future<void> _refreshAttachmentPolicy(SyncEngine engine) async {
+    final sequence = ++_attachmentPolicyReadSequence;
+    final policy = await engine.readAttachmentPolicy();
+    if (!identical(_engine, engine) ||
+        sequence != _attachmentPolicyReadSequence) {
+      return;
+    }
+    currentAttachmentPolicy = policy;
+    attachmentPolicyRevision++;
+    notifyListeners();
+  }
+
+  Future<void> setAttachmentPolicy(AttachmentPolicy policy) async {
+    final engine = _engine;
+    if (engine == null) throw StateError('WebDAV не настроен');
+    await engine.setAttachmentPolicy(policy);
+    await _refreshAttachmentPolicy(engine);
+  }
+
+  Future<void> setAttachmentPinned(String path, bool pinned) async {
+    final engine = _engine;
+    if (engine == null) throw StateError('WebDAV не настроен');
+    await engine.setAttachmentPinned(path, pinned);
+    await _refreshAttachmentPolicy(engine);
+  }
+
+  Future<VaultDocument> downloadAttachment(
+    String path, {
+    bool pin = false,
+  }) async {
+    final engine = _engine;
+    if (engine == null) throw StateError('WebDAV не настроен');
+    _beginOperation();
+    try {
+      final result = await engine.downloadAttachment(path, pin: pin);
+      // A profile may have been closed while the operation was queued.
+      if (!identical(_engine, engine)) {
+        throw StateError('Хранилище было переключено');
+      }
+      await _vault.refreshIndex();
+      syncMessage = 'Вложение доступно офлайн: $path';
+      return result;
+    } finally {
+      progress = null;
+      if (pin) await _refreshAttachmentPolicy(engine);
+      _endOperation();
+    }
   }
 
   Future<void> synchronize() async {
@@ -114,6 +176,7 @@ class SyncController extends ChangeNotifier {
         conflicts = unresolved;
         syncMessage =
             'Загружено: ${result.downloaded} · отправлено: ${result.uploaded}'
+            '${result.deferredAttachments == 0 ? '' : ' · только в облаке: ${result.deferredAttachments}'}'
             '${unresolved.isEmpty ? '' : ' · конфликтов: ${unresolved.length}'}';
         await _vault.refreshIndex();
         await onVaultChanged?.call();
@@ -182,7 +245,7 @@ class SyncController extends ChangeNotifier {
       final previous = await _vault.read(path);
       await _vault.saveLocal(path, source);
       if (previous != null && previous.text != source) {
-        unawaited(_captureLife('edit', path));
+        await _captureLife('edit', path);
       }
       await onVaultChanged?.call();
       final engine = _engine;
@@ -256,7 +319,7 @@ class SyncController extends ChangeNotifier {
       final changed = await _vault.moveNote(from, to);
       final destination = to.toLowerCase().endsWith('.md') ? to : '$to.md';
       if (from.startsWith('Archive/') != destination.startsWith('Archive/')) {
-        unawaited(_captureLife('archive', destination, oldPath: from));
+        await _captureLife('archive', destination, oldPath: from);
       }
       await onVaultChanged?.call();
       final engine = _engine;
@@ -304,6 +367,8 @@ class SyncController extends ChangeNotifier {
     await _lifeQueue;
     final engine = _engine;
     _engine = null;
+    currentAttachmentPolicy = null;
+    attachmentPolicyRevision++;
     notifyListeners();
     await engine?.close();
   }

@@ -1,0 +1,53 @@
+name: Vellum Watch native (experimental)
+
+on:
+  push:
+    branches: ['**', '!release/**']
+    paths:
+      - 'watch/**'
+      - '.github/workflows/watch-native.yml'
+  pull_request:
+    paths:
+      - 'watch/**'
+      - '.github/workflows/watch-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Separate fast diagnostic for watch changes. The release workflow rebuilds
+# the exact tagged commit independently and requires a real .zab artifact.
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: watch
+    env:
+      CI: 'true'
+      TERM: dumb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: watch/package-lock.json
+      - run: npm ci --ignore-scripts
+      - name: Attempt official Zeus package build
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=20s 6m \
+            npx --yes --package=@zeppos/zeus-cli@1.10.3 zeus build </dev/null
+          test -d dist
+          find dist -type f -name '*.zab' -size +0c -print -quit | grep -q .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vellum-watch-native-zab
+          path: watch/dist/**/*.zab
+          if-no-files-found: error
