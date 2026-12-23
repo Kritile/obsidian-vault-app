@@ -54,7 +54,7 @@ void main() {
   });
   test('profile-local command state is reserved, similarly named note is not', () {
     expect(isInternalVaultStoreKey(workspacePinsKey), isTrue);
-    expect(isInternalVaultStoreKey('${workspacePinsKey}.md'), isFalse);
+    expect(isInternalVaultStoreKey('$workspacePinsKey.md'), isFalse);
     final pins = WorkspacePins.decode(WorkspacePins(['a.md', 'a.md', 'b.md']).encode());
     expect(pins.paths, ['a.md', 'b.md']);
     expect(pins.toggle('a.md').paths, ['b.md']);
