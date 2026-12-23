@@ -1,0 +1,169 @@
+name: Vellum tagged release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vellum-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -nE 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+[[:space:]]*$/\1/p' pubspec.yaml)"
+          if [[ -z "$version" || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Release tag must match the pubspec.yaml version (vMAJOR.MINOR.PATCH with an integer build number in pubspec.yaml)."
+            exit 1
+          fi
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  android:
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Build production-signed APK
+        shell: bash
+        env:
+          VELLUM_REQUIRE_RELEASE_SIGNING: "true"
+          VELLUM_KEYSTORE_B64: ${{ secrets.VELLUM_ANDROID_KEYSTORE_B64 }}
+          VELLUM_KEYSTORE_PASSWORD: ${{ secrets.VELLUM_ANDROID_KEYSTORE_PASSWORD }}
+          VELLUM_KEY_ALIAS: ${{ secrets.VELLUM_ANDROID_KEY_ALIAS }}
+          VELLUM_KEY_PASSWORD: ${{ secrets.VELLUM_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in VELLUM_KEYSTORE_B64 VELLUM_KEYSTORE_PASSWORD VELLUM_KEY_ALIAS VELLUM_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing Android release signing secret corresponding to $name. See docs/release.md."
+              exit 1
+            fi
+          done
+          umask 077
+          export VELLUM_KEYSTORE_PATH="$RUNNER_TEMP/vellum-release.jks"
+          trap 'rm -f "$VELLUM_KEYSTORE_PATH"' EXIT
+          printf '%s' "$VELLUM_KEYSTORE_B64" | base64 --decode > "$VELLUM_KEYSTORE_PATH"
+          unset VELLUM_KEYSTORE_B64
+          flutter build apk --release
+          mkdir -p release-assets
+          cp build/app/outputs/flutter-apk/app-release.apk "release-assets/vellum-$GITHUB_REF_NAME-android.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vellum-release-android
+          path: release-assets/*.apk
+          if-no-files-found: error
+
+  linux:
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev zip
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - name: Package Linux application
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cd build/linux/x64/release/bundle
+          zip -q -r -y "$GITHUB_WORKSPACE/release-assets/vellum-$GITHUB_REF_NAME-linux-x64.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vellum-release-linux
+          path: release-assets/*.zip
+          if-no-files-found: error
+
+  windows:
+    needs: quality
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test test/core/encrypted_object_store_test.dart
+      - run: flutter build windows --release
+      - name: Package Windows application
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          $bundle = 'build/windows/x64/runner/Release'
+          if (!(Test-Path $bundle -PathType Container)) { throw "Windows release bundle missing" }
+          Compress-Archive -Path "$bundle/*" -DestinationPath "release-assets/vellum-$env:GITHUB_REF_NAME-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vellum-release-windows
+          path: release-assets/*.zip
+          if-no-files-found: error
+
+  draft-release:
+    needs: [quality, android, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vellum-release-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify assets and generate SHA-256 checksums
+        shell: bash
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          assets=(
+            "vellum-$GITHUB_REF_NAME-android.apk"
+            "vellum-$GITHUB_REF_NAME-linux-x64.zip"
+            "vellum-$GITHUB_REF_NAME-windows-x64.zip"
+          )
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Create draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never overwrite assets on an existing release; review/publish is manual.
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
+            "release-assets/vellum-$GITHUB_REF_NAME-android.apk" \
+            "release-assets/vellum-$GITHUB_REF_NAME-linux-x64.zip" \
+            "release-assets/vellum-$GITHUB_REF_NAME-windows-x64.zip" \
+            release-assets/SHA256SUMS

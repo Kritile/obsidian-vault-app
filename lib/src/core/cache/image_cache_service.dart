@@ -61,10 +61,10 @@ class ImageCacheService {
     final path = _resolveVaultPath(normalized, notePath);
     final document = await _vault.read(path);
     if (document != null) return document.bytes;
-    final byName = (await _vault.list())
+    final byName = (await _vault.listMetadata())
         .where((item) => p.basename(item.path) == p.basename(path))
         .firstOrNull;
-    return byName?.bytes;
+    return byName == null ? null : (await _vault.read(byName.path))?.bytes;
   }
 
   Future<Uint8List?> _loadNetwork(Uri uri) async {

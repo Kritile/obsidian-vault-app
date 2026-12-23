@@ -4,6 +4,25 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Only tagged production builds require the stable release key. Ordinary CI and
+// local builds without credentials continue to use Android's debug signing key.
+val releaseSigningRequired = System.getenv("VELLUM_REQUIRE_RELEASE_SIGNING") == "true"
+val releaseSigningVariables = listOf(
+    "VELLUM_KEYSTORE_PATH",
+    "VELLUM_KEYSTORE_PASSWORD",
+    "VELLUM_KEY_ALIAS",
+    "VELLUM_KEY_PASSWORD",
+)
+val releaseSigningValues = releaseSigningVariables.associateWith { System.getenv(it).orEmpty() }
+val releaseSigningConfigured = releaseSigningValues.values.any { it.isNotBlank() }
+if (releaseSigningRequired || releaseSigningConfigured) {
+    val missing = releaseSigningVariables.filter { releaseSigningValues.getValue(it).isBlank() }
+    require(missing.isEmpty()) { "Vellum release signing is missing: ${missing.joinToString()}" }
+    require(file(releaseSigningValues.getValue("VELLUM_KEYSTORE_PATH")).isFile) {
+        "Vellum release signing keystore file was not found."
+    }
+}
+
 android {
     namespace = "dev.pavelvault.pavel_vault"
     compileSdk = flutter.compileSdkVersion
@@ -26,11 +45,22 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            create("production") {
+                storeFile = file(releaseSigningValues.getValue("VELLUM_KEYSTORE_PATH"))
+                storePassword = releaseSigningValues.getValue("VELLUM_KEYSTORE_PASSWORD")
+                keyAlias = releaseSigningValues.getValue("VELLUM_KEY_ALIAS")
+                keyPassword = releaseSigningValues.getValue("VELLUM_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(
+                if (releaseSigningConfigured) "production" else "debug",
+            )
         }
     }
 }

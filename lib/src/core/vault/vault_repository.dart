@@ -12,3 +12,8 @@ abstract interface class BatchableVaultRepository {
   Future<void> beginBatch();
   Future<void> endBatch();
 }
+
+/// Optional fast listing of the encrypted cache without decrypting payloads.
+abstract interface class MetadataVaultRepository {
+  Future<List<VaultFileMetadata>> listMetadata();
+}

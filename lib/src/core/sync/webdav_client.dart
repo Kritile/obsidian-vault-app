@@ -95,11 +95,13 @@ class WebDavEntry {
     required this.modifiedAt,
     required this.size,
     this.etag,
+    this.sizeKnown = true,
   });
   final String path;
   final bool isDirectory;
   final DateTime modifiedAt;
   final int size;
+  final bool sizeKnown;
   final String? etag;
 }
 
@@ -219,7 +221,11 @@ class WebDavClient {
   bool _ignoredTree(String path) =>
       path == '.obsidian' ||
       path.startsWith('.obsidian/') ||
-      path.contains('/.obsidian/');
+      path.contains('/.obsidian/') ||
+      path == '.git' ||
+      path.startsWith('.git/') ||
+      path == '.trash' ||
+      path.startsWith('.trash/');
 
   Future<List<WebDavEntry>> _listDirectory(String directory) async {
     final response = await _dio.request<String>(
@@ -271,32 +277,41 @@ class WebDavClient {
       final isDirectory = property
           .findAllElements('collection', namespace: 'DAV:')
           .isNotEmpty;
-      final modified =
-          DateTime.tryParse(
-            property
-                    .getElement('getlastmodified', namespace: 'DAV:')
-                    ?.innerText ??
-                '',
-          ) ??
-          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+      final rawModified =
+          property.getElement('getlastmodified', namespace: 'DAV:')?.innerText;
+      final modified = _parseModified(rawModified);
+      final size = int.tryParse(
+        property.getElement('getcontentlength', namespace: 'DAV:')?.innerText ?? '',
+      );
       entries.add(
         WebDavEntry(
           path: path,
           isDirectory: isDirectory,
           modifiedAt: modified,
-          size:
-              int.tryParse(
-                property
-                        .getElement('getcontentlength', namespace: 'DAV:')
-                        ?.innerText ??
-                    '',
-              ) ??
-              0,
-          etag: property.getElement('getetag', namespace: 'DAV:')?.innerText,
+          size: size ?? 0,
+          sizeKnown: size != null,
+          etag: _nonempty(property.getElement('getetag', namespace: 'DAV:')?.innerText),
         ),
       );
     }
     return entries;
+  }
+
+  static DateTime _parseModified(String? value) {
+    final iso = DateTime.tryParse(value ?? '');
+    if (iso != null) return iso.toUtc();
+    try {
+      return HttpDate.parse(value ?? '').toUtc();
+    } on FormatException {
+      return DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    } on HttpException {
+      return DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    }
+  }
+
+  static String? _nonempty(String? value) {
+    final trimmed = value?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
   Future<Uint8List> download(String path) async {

@@ -1,3 +1,7 @@
+import '../core/vault/life_hub.dart';
+import '../features/life_hub/collections_hub_screen.dart';
+import '../features/life_hub/music_library_screen.dart';
+import '../features/life_hub/label_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -103,6 +107,74 @@ class _NativeDataviewBlock extends ConsumerWidget {
     final view = RegExp(
       r'''dv\.view\(["']([^"']+)["']''',
     ).firstMatch(source)?.group(1);
+    // Native presentation of known, trusted vault schemas; never execute arbitrary JavaScript.
+    if (source.contains('arachnid-card')) {
+      final arachnids = lifeSections.firstWhere((s) => s.key == 'arachnids');
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => LifeSectionScreen(section: arachnids),
+                  ),
+                ),
+                icon: const Icon(Icons.bug_report_outlined),
+                label: const Text('Паукообразные'),
+              ),
+              if (current != null && arachnids.includes(current)) ...[
+                FilledButton.tonal(
+                  onPressed: () =>
+                      showCollectionAction(context, ref, arachnids, current),
+                  child: const Text('Уход'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => showLabels(context, ref, [current]),
+                  icon: const Icon(Icons.qr_code),
+                  label: const Text('Бирка'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+    if (source.contains('collection-hub')) {
+      final key = RegExp(
+        r'section:\s*["\x27]([^"\x27]+)',
+      ).firstMatch(source)?.group(1);
+      final section = lifeSections.where((s) => s.key == key).firstOrNull;
+      return Card(
+        child: ListTile(
+          leading: const Icon(Icons.dashboard_customize_outlined),
+          title: Text(section?.title ?? 'Личные коллекции'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => section == null
+                  ? const CollectionsHubScreen()
+                  : LifeSectionScreen(section: section),
+            ),
+          ),
+        ),
+      );
+    }
+    if (source.contains('music-library')) {
+      return Card(
+        child: ListTile(
+          leading: const Icon(Icons.music_note),
+          title: const Text('Музыкальная библиотека'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const MusicLibraryScreen())),
+        ),
+      );
+    }
     List<ParsedNote> notes = const [];
     String title;
     if (view?.endsWith('training-card') ?? false) {

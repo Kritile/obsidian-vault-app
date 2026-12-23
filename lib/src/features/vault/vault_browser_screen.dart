@@ -1,3 +1,4 @@
+import '../life_hub/collections_hub_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,6 +47,13 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
       title: 'Коллекции',
       subtitle: 'Книги, рецепты, растения и остальные данные',
       actions: [
+        IconButton.filledTonal(
+          tooltip: 'Интерактивные разделы',
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const CollectionsHubScreen()),
+          ),
+          icon: const Icon(Icons.dashboard_customize_outlined),
+        ),
         IconButton.filled(
           tooltip: 'Добавить',
           onPressed: () => showCreateEntityPicker(context, ref),
