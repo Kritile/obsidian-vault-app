@@ -404,6 +404,11 @@ class SyncEngine {
         final item = SyncQueueEntry.fromJson(
           Map<String, Object?>.from(value! as Map),
         );
+        if (isLifeLogStoreKey(item.path) ||
+            (item.destinationPath != null &&
+                isLifeLogStoreKey(item.destinationPath!))) {
+          continue;
+        }
         if (_outbox.containsKey(item.path)) continue;
         _outbox[item.path] = item.state == SyncQueueState.sending
             ? item.copyWith(state: SyncQueueState.waiting)
@@ -895,6 +900,7 @@ class SyncEngine {
   String _baseKey(String path) => '__base__:$path';
 
   bool _ignored(String path) =>
+      isLifeLogStoreKey(path) ||
       path == '.obsidian' ||
       path.startsWith('.obsidian/') ||
       path.contains('/.obsidian/') ||

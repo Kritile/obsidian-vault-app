@@ -17,3 +17,8 @@ abstract interface class BatchableVaultRepository {
 abstract interface class MetadataVaultRepository {
   Future<List<VaultFileMetadata>> listMetadata();
 }
+
+/// Internal Life Log settings must never be treated as vault documents.
+bool isLifeLogStoreKey(String key) =>
+    key == '__vellum_life_log_settings_v1__' ||
+    key == '__vellum_life_device_v1__';

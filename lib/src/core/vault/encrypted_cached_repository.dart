@@ -28,6 +28,9 @@ class EncryptedCachedRepository
     await _store.initialize();
     final loaded = await _loadManifest();
     _manifest.addAll(loaded.entries);
+    final before = _manifest.length;
+    _manifest.removeWhere((key, _) => isLifeLogStoreKey(key));
+    final excludedInternal = before != _manifest.length;
     final journalPresent = await _safeRead(_batchJournalKey) != null;
     final requiresReconciliation =
         verifyIntegrity ||
@@ -40,6 +43,7 @@ class EncryptedCachedRepository
     if (loaded.recoveredFromBackup ||
         loaded.legacy ||
         repaired ||
+        excludedInternal ||
         journalPresent) {
       await _saveManifest();
     }
@@ -361,6 +365,7 @@ class EncryptedCachedRepository
   }
 
   bool _isVaultObject(String key) =>
+      !isLifeLogStoreKey(key) &&
       key != _manifestKey &&
       key != _manifestBackupKey &&
       key != _batchJournalKey &&
