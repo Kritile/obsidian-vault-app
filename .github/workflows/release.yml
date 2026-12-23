@@ -13,6 +13,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  watch-quality:
+    uses: ./.github/workflows/watch.yml
+
   quality:
     runs-on: ubuntu-latest
     outputs:
@@ -69,7 +72,7 @@ jobs:
       - run: flutter test
 
   android:
-    needs: quality
+    needs: [quality, watch-quality]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -136,7 +139,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: quality
+    needs: [quality, watch-quality]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -168,7 +171,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: quality
+    needs: [quality, watch-quality]
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -198,7 +201,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [quality, android, linux, windows]
+    needs: [quality, watch-quality, android, linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vellum_widget_title">Vellum · Быстрые действия</string>
+    <string name="vellum_widget_description">Новая заметка или QR-сканер</string>
+    <string name="vellum_widget_note">+ Заметка</string>
+    <string name="vellum_widget_note_a11y">Создать заметку Vellum</string>
+    <string name="vellum_widget_scan">QR</string>
+    <string name="vellum_widget_scan_a11y">Сканировать QR-метку коллекции</string>
+</resources>

@@ -14,6 +14,7 @@ import '../core/sync/sync_models.dart';
 import '../core/vault/encrypted_cached_repository.dart';
 import '../core/vault/vault_index.dart';
 import '../core/vault/vault_models.dart';
+import '../core/vault/vault_repository.dart';
 import '../core/vault/life_hub.dart';
 import '../shared/app_log.dart';
 
@@ -194,6 +195,7 @@ class VaultController extends ChangeNotifier {
             etag: item.etag,
             contentHash: item.contentHash,
             metadataOnly: true,
+            remoteOnly: item.remoteOnly,
           ),
         );
       } else if (old != null &&
@@ -310,7 +312,15 @@ class VaultController extends ChangeNotifier {
   }
 
   Future<void> clearCurrent({required int imageCacheLimitBytes}) async {
+    final localPreferences = <String, Uint8List>{};
+    for (final key in (await store.keys()).where(isLocalVaultPreferenceKey)) {
+      final value = await store.read(key);
+      if (value != null) localPreferences[key] = value;
+    }
     await store.clear();
+    for (final entry in localPreferences.entries) {
+      await store.write(entry.key, entry.value);
+    }
     cache = EncryptedCachedRepository(store);
     await cache.initialize();
     imageCache = ImageCacheService(
@@ -334,7 +344,9 @@ class VaultController extends ChangeNotifier {
   }) async {
     final remote = client ?? WebDavClient(profile.credentials);
     final entries = (await remote.listTree())
-        .where((item) => !item.isDirectory)
+        .where(
+          (item) => !item.isDirectory && !isInternalVaultStoreKey(item.path),
+        )
         .toList(growable: false);
     final oldStore = store;
     final outboxBytes = await oldStore.read('__sync_outbox_v1__');
@@ -344,6 +356,12 @@ class VaultController extends ChangeNotifier {
           .map(
             (raw) =>
                 SyncQueueEntry.fromJson(Map<String, Object?>.from(raw! as Map)),
+          )
+          .where(
+            (item) =>
+                !isInternalVaultStoreKey(item.path) &&
+                (item.destinationPath == null ||
+                    !isInternalVaultStoreKey(item.destinationPath!)),
           )
           .toList(growable: false);
     }
@@ -432,10 +450,19 @@ class VaultController extends ChangeNotifier {
                 break;
             }
           }
-          await stagingStore.write('__sync_outbox_v1__', outboxBytes);
+          await stagingStore.write(
+            '__sync_outbox_v1__',
+            Uint8List.fromList(
+              utf8.encode(
+                jsonEncode(pending.map((item) => item.toJson()).toList()),
+              ),
+            ),
+          );
         }
         for (final key in await oldStore.keys()) {
-          if (!key.startsWith('__draft_v1__:')) continue;
+          if (!key.startsWith('__draft_v1__:') &&
+              !isLocalVaultPreferenceKey(key))
+            continue;
           final bytes = await oldStore.read(key);
           if (bytes != null) await stagingStore.write(key, bytes);
         }

@@ -80,6 +80,8 @@ android {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    // On-device QR decoding. The camera is opened only after an explicit scan action.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }
 
 kotlin {

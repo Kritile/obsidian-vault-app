@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/providers.dart';
+import '../core/cache/image_cache_service.dart';
 import 'app_motion.dart';
 
-class CachedVaultImage extends ConsumerWidget {
+class CachedVaultImage extends ConsumerStatefulWidget {
   const CachedVaultImage({
     required this.source,
     this.notePath,
@@ -19,35 +20,117 @@ class CachedVaultImage extends ConsumerWidget {
   final Widget? placeholder;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => FutureBuilder(
-    future: ref
-        .read(vaultControllerProvider)
-        .imageCache
-        .load(source, notePath: notePath),
-    builder: (context, snapshot) => AnimatedSwitcher(
-      duration: motionDuration(
+  ConsumerState<CachedVaultImage> createState() => _CachedVaultImageState();
+}
+
+class _CachedVaultImageState extends ConsumerState<CachedVaultImage> {
+  ImageCacheService? _cache;
+  String? _source, _notePath, _lastDeferred;
+  Future<VaultImageResult>? _future;
+  bool _loadingAttachment = false;
+
+  Future<VaultImageResult> _load(
+    ImageCacheService cache,
+    String source,
+    String? notePath,
+  ) async {
+    final result = await cache.loadWithDeferred(source, notePath: notePath);
+    if (identical(_cache, cache) &&
+        _source == source &&
+        _notePath == notePath) {
+      _lastDeferred = result.deferredPath;
+    }
+    return result;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vault = ref.watch(vaultControllerProvider);
+    final cache = vault.imageCache;
+    final deferred = _lastDeferred;
+    // Keep a single Future per image/source/profile. If another screen
+    // downloads a deferred image, the updated index can expose it here.
+    final hydrated =
+        deferred != null &&
+        vault.documents.any(
+          (file) => file.path == deferred && !file.remoteOnly,
+        );
+    if (!identical(_cache, cache) ||
+        _source != widget.source ||
+        _notePath != widget.notePath ||
+        _future == null ||
+        hydrated) {
+      _cache = cache;
+      _source = widget.source;
+      _notePath = widget.notePath;
+      _lastDeferred = null;
+      _future = _load(cache, widget.source, widget.notePath);
+    }
+    final sync = ref.watch(syncControllerProvider);
+    final motion = ref.watch(settingsControllerProvider).motionPreference;
+    return FutureBuilder(
+      key: ObjectKey(_future),
+      future: _future,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data?.bytes;
+        final cloudPath = snapshot.data?.deferredPath;
+        return AnimatedSwitcher(
+          duration: motionDuration(context, motion),
+          switchInCurve: motionCurve(motion),
+          child: bytes != null
+              ? Image.memory(
+                  bytes,
+                  key: ValueKey(widget.source),
+                  fit: widget.fit,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) =>
+                      widget.placeholder ??
+                      const Icon(Icons.broken_image_outlined),
+                )
+              : Container(
+                  key: ValueKey(cloudPath ?? 'placeholder'),
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: cloudPath == null
+                      ? widget.placeholder ??
+                            const Center(child: Icon(Icons.image_outlined))
+                      : Center(
+                          child: IconButton(
+                            tooltip: 'Загрузить изображение из WebDAV',
+                            onPressed:
+                                sync.activeProfile == null ||
+                                    sync.busy ||
+                                    _loadingAttachment
+                                ? null
+                                : () => _download(cloudPath),
+                            icon: _loadingAttachment
+                                ? const SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.cloud_download_outlined),
+                          ),
+                        ),
+                ),
+        );
+      },
+    );
+  }
+
+  Future<void> _download(String path) async {
+    setState(() => _loadingAttachment = true);
+    try {
+      await ref.read(syncControllerProvider).downloadAttachment(path);
+      if (!mounted) return;
+      setState(() => _future = null);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
         context,
-        ref.watch(settingsControllerProvider).motionPreference,
-      ),
-      switchInCurve: motionCurve(
-        ref.read(settingsControllerProvider).motionPreference,
-      ),
-      child: snapshot.data == null
-          ? Container(
-              key: const ValueKey('placeholder'),
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child:
-                  placeholder ??
-                  const Center(child: Icon(Icons.image_outlined)),
-            )
-          : Image.memory(
-              snapshot.data!,
-              key: ValueKey(source),
-              fit: fit,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) =>
-                  placeholder ?? const Icon(Icons.broken_image_outlined),
-            ),
-    ),
-  );
+      ).showSnackBar(SnackBar(content: Text('Изображение недоступно: $error')));
+    } finally {
+      if (mounted) setState(() => _loadingAttachment = false);
+    }
+  }
 }

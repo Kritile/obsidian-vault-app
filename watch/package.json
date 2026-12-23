@@ -1,0 +1,16 @@
+{
+  "name": "vellum-watch",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Vellum companion for Amazfit GTR 4 (Zepp OS 3.5)",
+  "main": "app.js",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node --check app.js && node --check page/index.js && node --check app-side/index.js && node --check setting/index.js",
+    "build": "zeus build"
+  },
+  "dependencies": {
+    "@zeppos/zml": "0.0.27"
+  }
+}

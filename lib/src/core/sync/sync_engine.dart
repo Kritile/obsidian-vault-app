@@ -13,6 +13,7 @@ import '../crypto/encrypted_object_store.dart';
 import '../vault/vault_models.dart';
 import '../vault/vault_repository.dart';
 import 'sync_models.dart';
+import 'attachment_policy.dart';
 import 'storage_capacity_service.dart';
 import 'webdav_client.dart';
 import '../../shared/app_log.dart';
@@ -57,8 +58,119 @@ class SyncEngine {
     return operation.future;
   }
 
+  Future<AttachmentPolicy> readAttachmentPolicy() async {
+    try {
+      final bytes = await _store.read(AttachmentPolicy.storeKey);
+      return bytes == null
+          ? const AttachmentPolicy()
+          : AttachmentPolicy.decode(bytes);
+    } catch (error) {
+      // Fail open to the original fully offline behavior, not to eviction.
+      AppLog.warning('Sync', 'Не удалось прочитать политику вложений: $error');
+      return const AttachmentPolicy();
+    }
+  }
+
+  Future<void> setAttachmentPolicy(AttachmentPolicy policy) {
+    if (_closed) return Future.error(_closedError());
+    final operation = _QueuedOperation<void>(() async {
+      final bytes = policy.encode();
+      AttachmentPolicy.decode(bytes); // Reject invalid paths before persisting.
+      await _store.write(AttachmentPolicy.storeKey, bytes);
+    });
+    _enqueue(operation);
+    return operation.future;
+  }
+
+  Future<void> setAttachmentPinned(String path, bool pinned) {
+    if (_closed) return Future.error(_closedError());
+    final operation = _QueuedOperation<void>(() async {
+      final policy = (await readAttachmentPolicy()).pin(path, pinned);
+      await _store.write(AttachmentPolicy.storeKey, policy.encode());
+    });
+    _enqueue(operation);
+    return operation.future;
+  }
+
+  /// Materialize a catalogue attachment; never uses upload/delete operations.
+  /// If a concurrent local edit exists, keep it and let ordinary sync reconcile.
+  Future<VaultDocument> downloadAttachment(String path, {bool pin = false}) {
+    if (_closed) return Future.error(_closedError());
+    if (_ignored(path) || !AttachmentPolicy.isAttachment(path)) {
+      return Future.error(
+        ArgumentError.value(path, 'path', 'Not an attachment'),
+      );
+    }
+    final operation = _QueuedOperation<VaultDocument>(() async {
+      await _loadOutbox();
+      if (_outbox[path]?.kind == SyncOperationKind.delete ||
+          _outbox[path]?.kind == SyncOperationKind.move) {
+        throw StateError('Для вложения ожидает синхронизации другая операция');
+      }
+      if (pin) {
+        final policy = (await readAttachmentPolicy()).pin(path, true);
+        await _store.write(AttachmentPolicy.storeKey, policy.encode());
+      }
+      final existing = await _local.read(path);
+      if (existing != null) return existing;
+      _progress('Загрузка вложения $path', completed: 0, total: 1);
+      final entry = await _remote.entry(path);
+      if (entry == null || entry.isDirectory) {
+        throw StateError('Вложение не найдено в WebDAV: $path');
+      }
+      await _checkHydrationSpace(entry.sizeKnown ? entry.size : 0);
+      final bytes = await _remote.download(path);
+      await _checkHydrationSpace(bytes.length);
+      final document = VaultDocument(
+        path: path,
+        bytes: bytes,
+        modifiedAt: entry.modifiedAt,
+        etag: entry.etag,
+      );
+      if (_outbox[path]?.kind == SyncOperationKind.delete ||
+          _outbox[path]?.kind == SyncOperationKind.move) {
+        throw StateError('Для вложения ожидает синхронизации другая операция');
+      }
+      final repo = _local;
+      final bool accepted;
+      if (repo is RemoteCatalogueVaultRepository) {
+        accepted = await (repo as RemoteCatalogueVaultRepository)
+            .hydrateIfMissing(document);
+      } else {
+        accepted = await _local.read(path) == null;
+        if (accepted) await _local.write(document);
+      }
+      if (accepted) {
+        final state = await _loadState();
+        await _record(path, bytes, entry.etag, state, entry: entry);
+        await _saveState(state);
+      }
+      _progress('Вложение доступно офлайн', completed: 1, total: 1);
+      final hydrated = await _local.read(path);
+      if (hydrated == null) throw StateError('Не удалось сохранить вложение');
+      return hydrated;
+    });
+    _enqueue(operation);
+    return operation.future;
+  }
+
+  Future<void> _checkHydrationSpace(int size) async {
+    if (size <= 0) return;
+    final required = size * 2 + 64 * 1024 * 1024;
+    final available = await _capacity.availableBytes(_store.rootPath);
+    if (available != null && available < required) {
+      throw InsufficientSpaceException(
+        requiredBytes: required,
+        availableBytes: available,
+        location: 'устройство',
+      );
+    }
+  }
+
   Future<SyncResult> synchronizeFile(String path) {
     if (_closed) return Future.error(_closedError());
+    if (isInternalVaultStoreKey(path))
+      return Future.error(ArgumentError('Internal vault key'));
     final pending = _pendingFiles[path];
     if (pending != null) return pending.future;
     _outbox[path] = SyncQueueEntry(
@@ -76,6 +188,9 @@ class SyncEngine {
 
   Future<SyncResult> synchronizeMove(String from, String to) {
     if (_closed) return Future.error(_closedError());
+    if (isInternalVaultStoreKey(from) || isInternalVaultStoreKey(to)) {
+      return Future.error(ArgumentError('Internal vault key'));
+    }
     final pending = _pendingFiles[from];
     if (pending != null) return pending.future;
     _outbox[from] = SyncQueueEntry(
@@ -95,6 +210,8 @@ class SyncEngine {
 
   Future<SyncResult> synchronizeDelete(String path) {
     if (_closed) return Future.error(_closedError());
+    if (isInternalVaultStoreKey(path))
+      return Future.error(ArgumentError('Internal vault key'));
     final pending = _pendingFiles[path];
     if (pending != null) return pending.future;
     _outbox[path] = SyncQueueEntry(
@@ -404,9 +521,9 @@ class SyncEngine {
         final item = SyncQueueEntry.fromJson(
           Map<String, Object?>.from(value! as Map),
         );
-        if (isLifeLogStoreKey(item.path) ||
+        if (isInternalVaultStoreKey(item.path) ||
             (item.destinationPath != null &&
-                isLifeLogStoreKey(item.destinationPath!))) {
+                isInternalVaultStoreKey(item.destinationPath!))) {
           continue;
         }
         if (_outbox.containsKey(item.path)) continue;
@@ -467,16 +584,31 @@ class SyncEngine {
             ];
       final local = {
         for (final file in metadata)
-          if (!_ignored(file.path)) file.path: file,
+          if (!_ignored(file.path) && !file.remoteOnly) file.path: file,
       };
+      final remoteOnly = {
+        for (final file in metadata)
+          if (!_ignored(file.path) && file.remoteOnly) file.path: file,
+      };
+      final catalogue = localRepo is RemoteCatalogueVaultRepository
+          ? localRepo as RemoteCatalogueVaultRepository
+          : null;
+      final policy = catalogue == null
+          ? const AttachmentPolicy()
+          : await readAttachmentPolicy();
+
       _progress('Получение списка файлов с WebDAV');
       final remote = {
         for (final file in await _remote.listTree())
           if (!file.isDirectory && !_ignored(file.path)) file.path: file,
       };
-      await _preflight(local, remote, state);
-      final paths = {...state.keys, ...local.keys, ...remote.keys}.toList()
-        ..sort();
+      await _preflight(local, remote, state, policy: policy);
+      final paths = {
+        ...state.keys,
+        ...local.keys,
+        ...remoteOnly.keys,
+        ...remote.keys,
+      }.toList()..sort();
       // Explicit queued operations have their own conflict/retry lifecycle.
       final pendingPaths = {
         for (final operation in _outbox.values)
@@ -486,6 +618,7 @@ class SyncEngine {
       };
       final conflicts = <SyncConflict>[];
       var downloaded = 0;
+      var deferred = 0;
       var uploaded = 0;
       var processed = 0;
       var checkpoint = 0;
@@ -505,6 +638,35 @@ class SyncEngine {
         final localFile = local[path];
         final remoteFile = remote[path];
 
+        if (catalogue != null && localFile == null) {
+          if (remoteFile == null && remoteOnly.containsKey(path)) {
+            await catalogue.forgetRemoteOnly(path);
+            continue;
+          }
+          // Only new attachments may be deferred. A disappeared local payload
+          // with a known baseline is restored as usual, regardless of policy.
+          if (remoteFile != null &&
+              old == null &&
+              !_outbox.containsKey(path) &&
+              !policy.shouldDownload(path)) {
+            final deferredHere = await catalogue.rememberRemoteOnly(
+              VaultFileMetadata(
+                path: path,
+                contentHash: null,
+                size: remoteFile.sizeKnown ? remoteFile.size : null,
+                modifiedAt: remoteFile.modifiedAt,
+                etag: remoteFile.etag,
+                remoteOnly: true,
+              ),
+            );
+            if (deferredHere) {
+              deferred++;
+              checkpoint++;
+              continue;
+            }
+          }
+        }
+
         if (old != null &&
             localFile?.contentHash == old.hash &&
             remoteFile != null &&
@@ -513,9 +675,11 @@ class SyncEngine {
           continue;
         }
 
-        final document = localFile == null
-            ? null
-            : snapshots[path] ?? await _local.read(path);
+        final document =
+            snapshots[path] ??
+            (localFile == null && catalogue == null
+                ? null
+                : await _local.read(path));
         final localHash = document == null ? null : await _hash(document.bytes);
 
         if (remoteFile == null) {
@@ -578,7 +742,39 @@ class SyncEngine {
             }
             continue;
           }
-          await _acceptRemote(path, bytes, remoteFile, state);
+          if (catalogue != null && document == null) {
+            final accepted = await catalogue.hydrateIfMissing(
+              VaultDocument(
+                path: path,
+                bytes: bytes,
+                modifiedAt: remoteFile.modifiedAt,
+                etag: remoteFile.etag,
+              ),
+            );
+            if (!accepted) {
+              final latest = await _local.read(path);
+              if (latest != null) {
+                conflicts.add(
+                  SyncConflict(
+                    path: path,
+                    local: latest.bytes,
+                    remote: bytes,
+                    base: await _baseline(path, old),
+                  ),
+                );
+              }
+              continue;
+            }
+            await _record(
+              path,
+              bytes,
+              remoteFile.etag,
+              state,
+              entry: remoteFile,
+            );
+          } else {
+            await _acceptRemote(path, bytes, remoteFile, state);
+          }
           downloaded++;
           checkpoint++;
         } else if (remoteHash == localHash) {
@@ -622,10 +818,11 @@ class SyncEngine {
       stopwatch.stop();
       AppLog.info(
         'Sync',
-        'Синхронизация завершена за ${stopwatch.elapsedMilliseconds} мс: скачано $downloaded, отправлено $uploaded, конфликтов ${conflicts.length}',
+        'Синхронизация завершена за ${stopwatch.elapsedMilliseconds} мс: скачано $downloaded, отложено $deferred, отправлено $uploaded, конфликтов ${conflicts.length}',
       );
       return SyncResult(
         downloaded: downloaded,
+        deferredAttachments: deferred,
         uploaded: uploaded,
         conflicts: conflicts,
       );
@@ -646,11 +843,18 @@ class SyncEngine {
   Future<void> _preflight(
     Map<String, VaultFileMetadata> local,
     Map<String, WebDavEntry> remote,
-    Map<String, _SyncRecord> state,
-  ) async {
+    Map<String, _SyncRecord> state, {
+    required AttachmentPolicy policy,
+  }) async {
     var downloadBytes = 0;
     for (final entry in remote.entries) {
       final known = state[entry.key];
+      if (known == null &&
+          local[entry.key] == null &&
+          !_outbox.containsKey(entry.key) &&
+          !policy.shouldDownload(entry.key)) {
+        continue;
+      }
       if (local[entry.key] == null ||
           known == null ||
           !known.matches(entry.value)) {
@@ -900,7 +1104,7 @@ class SyncEngine {
   String _baseKey(String path) => '__base__:$path';
 
   bool _ignored(String path) =>
-      isLifeLogStoreKey(path) ||
+      isInternalVaultStoreKey(path) ||
       path == '.obsidian' ||
       path.startsWith('.obsidian/') ||
       path.contains('/.obsidian/') ||

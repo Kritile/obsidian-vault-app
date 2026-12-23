@@ -1,4 +1,5 @@
 import '../core/vault/life_hub.dart';
+import '../core/vault/markdown_fences.dart';
 import '../features/life_hub/collections_hub_screen.dart';
 import '../features/life_hub/music_library_screen.dart';
 import '../features/life_hub/label_dialog.dart';
@@ -26,13 +27,11 @@ class ObsidianMarkdownView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     var taskIndex = 0;
-    final block = RegExp(
-      r'```dataview(js)?\s*([\s\S]*?)```',
-      caseSensitive: false,
-    );
     final children = <Widget>[];
     var offset = 0;
-    for (final match in block.allMatches(source)) {
+    for (final match in markdownFences(
+      source,
+    ).where((fence) => fence.isDataview)) {
       if (match.start > offset) {
         children.add(
           _markdown(source.substring(offset, match.start), () => taskIndex++),
@@ -40,7 +39,7 @@ class ObsidianMarkdownView extends ConsumerWidget {
       }
       children.add(
         _NativeDataviewBlock(
-          source: match.group(2)!.trim(),
+          source: match.body.trim(),
           notePath: notePath,
           onWikiLink: onWikiLink,
         ),
@@ -259,25 +258,37 @@ class _NativeDataviewBlock extends ConsumerWidget {
 }
 
 String convertObsidianMarkdown(String value) {
-  final withoutDataview = value.replaceAllMapped(
-    RegExp(r'```dataview(?:js)?\s*[\s\S]*?```', caseSensitive: false),
-    (_) =>
+  final result = StringBuffer();
+  var offset = 0;
+  for (final fence in markdownFences(value)) {
+    result.write(_convertWikiLinks(value.substring(offset, fence.start)));
+    if (fence.isDataview) {
+      result.writeln(
         '> **Интерактивный блок Obsidian**  \n> В приложении его данные показаны в соответствующем нативном разделе.',
-  );
-  return withoutDataview.replaceAllMapped(
-    RegExp(r'(!)?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]'),
-    (match) {
-      final target = match.group(2)!.trim();
-      final label = match.group(3)?.trim() ?? target.split('/').last;
-      final embedded = match.group(1) != null;
-      final isImage = RegExp(
-        r'\.(?:png|jpe?g|gif|webp|bmp|svg)$',
-        caseSensitive: false,
-      ).hasMatch(target);
-      if (embedded && isImage) {
-        return '![$label](vault-image:${Uri.encodeComponent(target)})';
-      }
-      return '[${embedded ? '📎 ' : ''}$label](vault:${Uri.encodeComponent(target)})';
-    },
-  );
+      );
+    } else {
+      result.write(value.substring(fence.start, fence.end));
+    }
+    offset = fence.end;
+  }
+  result.write(_convertWikiLinks(value.substring(offset)));
+  return result.toString();
 }
+
+String _convertWikiLinks(
+  String value,
+) => value.replaceAllMapped(RegExp(r'(!)?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]'), (
+  match,
+) {
+  final target = match.group(2)!.trim();
+  final label = match.group(3)?.trim() ?? target.split('/').last;
+  final embedded = match.group(1) != null;
+  final isImage = RegExp(
+    r'\.(?:png|jpe?g|gif|webp|bmp|svg)$',
+    caseSensitive: false,
+  ).hasMatch(target);
+  if (embedded && isImage) {
+    return '![$label](vault-image:${Uri.encodeComponent(target)})';
+  }
+  return '[${embedded ? '📎 ' : ''}$label](vault:${Uri.encodeComponent(target)})';
+});

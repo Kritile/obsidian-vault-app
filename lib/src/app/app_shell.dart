@@ -1,16 +1,19 @@
 import '../features/life_hub/life_log_screen.dart';
 import '../features/life_hub/collections_hub_screen.dart';
+import '../features/life_analytics/life_analytics_screen.dart';
+import '../features/watch/watch_bridge_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/daily/daily_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/projects/projects_screen.dart';
+import '../features/quick_capture/capture_bridge.dart';
+import '../features/quick_capture/capture_routes.dart';
 import '../features/reports/reports_screen.dart';
 import '../features/sync/sync_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/tasks/tasks_screen.dart';
-import '../features/projects/project_forms.dart';
 import '../features/vault/note_screen.dart';
 import '../features/vault/vault_browser_screen.dart';
 import '../shared/app_motion.dart';
@@ -27,6 +30,8 @@ class _AppShellState extends ConsumerState<AppShell>
     with WidgetsBindingObserver {
   var _screenIndex = 0;
   var _openingNotification = false;
+  var _openingCapture = false;
+  final _captureBridge = QuickCaptureBridge();
   late final TaskController _taskController;
   static const _destinations = <NavigationDestination>[
     NavigationDestination(
@@ -77,38 +82,72 @@ class _AppShellState extends ConsumerState<AppShell>
     WidgetsBinding.instance.addObserver(this);
     _taskController = ref.read(taskControllerProvider)
       ..addListener(_openNotificationTask);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _openExternalCapture());
+    _captureBridge.listen(_scheduleExternalCapture);
+    _scheduleExternalCapture();
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _openNotificationTask(),
     );
   }
 
   Future<void> _openExternalCapture() async {
-    final text = await ref.read(taskControllerProvider).takeExternalSelection();
-    if (text == null || !mounted) return;
-    final projects = ref
-        .read(vaultControllerProvider)
-        .index
-        .projects
-        .map((note) => note.frontmatter['project']?.toString() ?? note.title)
-        .toList(growable: false);
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            CreateTaskScreen(projects: projects, initialTitle: text),
-      ),
-    );
+    if (!mounted ||
+        _openingCapture ||
+        _openingNotification ||
+        !_captureBridge.available ||
+        ref.read(sessionControllerProvider).locked) {
+      return;
+    }
+    _openingCapture = true;
+    try {
+      while (mounted && !ref.read(sessionControllerProvider).locked) {
+        final request = await _captureBridge.peek();
+        if (request == null ||
+            !mounted ||
+            ref.read(sessionControllerProvider).locked) {
+          break;
+        }
+        final handled = await handleCaptureRequest(
+          context,
+          ref,
+          _captureBridge,
+          request,
+        );
+        if (!handled || !await _captureBridge.acknowledge(request.id)) break;
+      }
+    } finally {
+      _openingCapture = false;
+      if (mounted) _openNotificationTask();
+    }
+  }
+
+  void _scheduleExternalCapture() {
+    if (!mounted || !_captureBridge.available) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openExternalCapture());
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _showQuickActions() async {
+    if (_openingCapture || _openingNotification) return;
+    _openingCapture = true;
+    try {
+      await showQuickActions(context, ref, _captureBridge);
+    } finally {
+      _openingCapture = false;
+      _scheduleExternalCapture();
+      if (mounted) _openNotificationTask();
+    }
   }
 
   @override
   void dispose() {
+    _captureBridge.listen(null);
     WidgetsBinding.instance.removeObserver(this);
     _taskController.removeListener(_openNotificationTask);
     super.dispose();
   }
 
   void _openNotificationTask() {
-    if (_openingNotification || !mounted) return;
+    if (_openingNotification || _openingCapture || !mounted) return;
     final task = _taskController.takeOpenedTask();
     if (task == null) return;
     _openingNotification = true;
@@ -118,6 +157,7 @@ class _AppShellState extends ConsumerState<AppShell>
         context,
       ).push(MaterialPageRoute(builder: (_) => NoteScreen(note: task.note)));
       _openingNotification = false;
+      _scheduleExternalCapture();
     });
   }
 
@@ -128,6 +168,7 @@ class _AppShellState extends ConsumerState<AppShell>
       ref.read(sessionControllerProvider).enterBackground();
     } else if (state == AppLifecycleState.resumed) {
       ref.read(sessionControllerProvider).resume();
+      _scheduleExternalCapture();
     }
   }
 
@@ -183,6 +224,12 @@ class _AppShellState extends ConsumerState<AppShell>
       ),
     );
     return Scaffold(
+      floatingActionButton: FloatingActionButton(
+        heroTag: 'vellum-quick-capture',
+        tooltip: 'Быстрые действия',
+        onPressed: _showQuickActions,
+        child: const Icon(Icons.add),
+      ),
       body: SafeArea(
         child: Row(
           children: [
@@ -305,6 +352,26 @@ class _MoreScreen extends StatelessWidget {
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => const CollectionsHubScreen(),
+                  ),
+                ),
+              ),
+              _MoreCard(
+                icon: Icons.insights_outlined,
+                title: 'Аналитика жизни',
+                subtitle: 'Графики по журналам',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const LifeAnalyticsScreen(),
+                  ),
+                ),
+              ),
+              _MoreCard(
+                icon: Icons.watch_outlined,
+                title: 'Vellum Watch',
+                subtitle: 'Часы и импорт здоровья',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const WatchBridgeScreen(),
                   ),
                 ),
               ),

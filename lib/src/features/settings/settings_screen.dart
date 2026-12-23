@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../app/providers.dart';
 import '../../core/cache/storage_models.dart';
 import '../../core/sync/webdav_client.dart';
+import '../../core/sync/attachment_policy.dart';
 import '../../core/sync/webdav_profile.dart';
 import '../../shared/page_scaffold.dart';
 
@@ -135,6 +136,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 22),
           _Header(icon: Icons.storage_outlined, title: 'Управление памятью'),
           const SizedBox(height: 8),
+          _OfflinePolicyCard(),
           FutureBuilder<StorageUsage>(
             key: ValueKey(_usageRevision),
             future: _usageFuture,
@@ -308,6 +310,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             username: result.username,
             password: result.password,
             activate: profile == null,
+            offlineMode: result.offlineMode,
           );
     } catch (error) {
       if (mounted) {
@@ -634,11 +637,18 @@ class _UsageRow extends StatelessWidget {
 }
 
 class _ProfileInput {
-  const _ProfileInput(this.name, this.url, this.username, this.password);
+  const _ProfileInput(
+    this.name,
+    this.url,
+    this.username,
+    this.password,
+    this.offlineMode,
+  );
   final String name;
   final Uri url;
   final String username;
   final String password;
+  final AttachmentOfflineMode offlineMode;
 }
 
 class _ProfileDialog extends StatefulWidget {
@@ -655,6 +665,7 @@ class _ProfileDialogState extends State<_ProfileDialog> {
   late final TextEditingController password;
   String? error;
   bool _httpWarningAccepted = false;
+  var _offlineMode = AttachmentOfflineMode.full;
   @override
   void initState() {
     super.initState();
@@ -708,6 +719,29 @@ class _ProfileDialogState extends State<_ProfileDialog> {
               obscureText: true,
               decoration: const InputDecoration(labelText: 'Пароль'),
             ),
+            if (widget.profile == null) ...[
+              const SizedBox(height: 10),
+              DropdownButtonFormField<AttachmentOfflineMode>(
+                isExpanded: true,
+                initialValue: _offlineMode,
+                decoration: const InputDecoration(
+                  labelText: 'Первичная загрузка',
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: AttachmentOfflineMode.full,
+                    child: Text('Все вложения офлайн'),
+                  ),
+                  DropdownMenuItem(
+                    value: AttachmentOfflineMode.onDemand,
+                    child: Text('Вложения по запросу'),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _offlineMode = value);
+                },
+              ),
+            ],
             if (error != null) ...[
               const SizedBox(height: 8),
               Text(
@@ -750,7 +784,13 @@ class _ProfileDialogState extends State<_ProfileDialog> {
     }
     Navigator.pop(
       context,
-      _ProfileInput(name.text, uri, username.text.trim(), password.text),
+      _ProfileInput(
+        name.text,
+        uri,
+        username.text.trim(),
+        password.text,
+        _offlineMode,
+      ),
     );
   }
 }
@@ -769,3 +809,182 @@ String _motionLabel(MotionPreference value) => switch (value) {
   MotionPreference.balanced => 'Умеренные',
   MotionPreference.minimal => 'Минимальные',
 };
+
+class _OfflinePolicyCard extends ConsumerStatefulWidget {
+  @override
+  ConsumerState<_OfflinePolicyCard> createState() => _OfflinePolicyCardState();
+}
+
+class _OfflinePolicyCardState extends ConsumerState<_OfflinePolicyCard> {
+  String? _profile;
+  int _revision = -1;
+  Future<AttachmentPolicy>? _policyFuture;
+
+  String _modeLabel(AttachmentOfflineMode mode) => switch (mode) {
+    AttachmentOfflineMode.full => 'Все вложения офлайн',
+    AttachmentOfflineMode.onDemand => 'Заметки офлайн, вложения по запросу',
+    AttachmentOfflineMode.hybrid => 'Гибридный режим по папкам',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final sync = ref.watch(syncControllerProvider);
+    final vault = ref.watch(vaultControllerProvider);
+    final profile = sync.activeProfile?.id;
+    if (_policyFuture == null ||
+        profile != _profile ||
+        _revision != sync.attachmentPolicyRevision) {
+      _profile = profile;
+      _revision = sync.attachmentPolicyRevision;
+      _policyFuture = sync.readAttachmentPolicy();
+    }
+    final deferred = vault.documents.where((file) => file.remoteOnly).length;
+    return FutureBuilder<AttachmentPolicy>(
+      key: ValueKey(profile),
+      future: _policyFuture,
+      builder: (context, snapshot) {
+        final policy = snapshot.data ?? const AttachmentPolicy();
+        return Card(
+          child: ListTile(
+            leading: const Icon(Icons.offline_pin_outlined),
+            enabled: profile != null && !sync.busy && snapshot.hasData,
+            title: const Text('Офлайн-доступ'),
+            subtitle: Text(
+              '${_modeLabel(policy.mode)}\nВ облаке: $deferred · '
+              'Закреплений: ${policy.pinnedPaths.length}',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: profile != null && !sync.busy && snapshot.hasData
+                ? () => _edit(policy, profile)
+                : null,
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _edit(AttachmentPolicy initial, String profile) async {
+    var mode = initial.mode;
+    final folders = {...initial.offlineFolders};
+    final paths = ref
+        .read(vaultControllerProvider)
+        .documents
+        .map((file) => file.path);
+    final available = <String>{...folders};
+    for (final path in paths.where(AttachmentPolicy.isAttachment)) {
+      final parts = path.split('/');
+      for (var i = 1; i < parts.length; i++) {
+        available.add(parts.take(i).join('/'));
+      }
+    }
+    final ordered = available.toList()..sort();
+    final selected = await showDialog<AttachmentPolicy>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Офлайн-вложения'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DropdownButtonFormField<AttachmentOfflineMode>(
+                    isExpanded: true,
+                    initialValue: mode,
+                    items: AttachmentOfflineMode.values
+                        .map(
+                          (value) => DropdownMenuItem(
+                            value: value,
+                            child: Text(
+                              _modeLabel(value),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) {
+                      if (value != null) update(() => mode = value);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Уже скачанные файлы и несинхронизированные изменения '
+                    'сохраняются. Политика применяется со следующей синхронизации.',
+                  ),
+                  if (mode == AttachmentOfflineMode.hybrid) ...[
+                    const SizedBox(height: 12),
+                    const Text('Папки для офлайн-доступа:'),
+                    if (ordered.isEmpty)
+                      const Text('Сначала синхронизируйте каталог вложений.'),
+                    for (final folder in ordered)
+                      CheckboxListTile(
+                        key: ValueKey(folder),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(folder),
+                        value: folders.contains(folder),
+                        onChanged: (checked) => update(() {
+                          if (checked == true) {
+                            folders.add(folder);
+                          } else {
+                            folders.remove(folder);
+                          }
+                        }),
+                      ),
+                  ],
+                  if (initial.pinnedPaths.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'Отдельно закреплено: ${initial.pinnedPaths.length}. '
+                      'Управление — в карточках файлов.',
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                initial.copyWith(mode: mode, offlineFolders: folders),
+              ),
+              child: const Text('Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final sync = ref.read(syncControllerProvider);
+    if (sync.activeProfile?.id != profile) return;
+    try {
+      // Preserve pins potentially changed while the dialog was open.
+      final current = await sync.readAttachmentPolicy();
+      if (sync.activeProfile?.id != profile) return;
+      await sync.setAttachmentPolicy(
+        selected.copyWith(pinnedPaths: current.pinnedPaths),
+      );
+      if (!mounted) return;
+      setState(() => _policyFuture = sync.readAttachmentPolicy());
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Политика сохранена, действует при следующей синхронизации',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось сохранить политику: $error')),
+      );
+    }
+  }
+}

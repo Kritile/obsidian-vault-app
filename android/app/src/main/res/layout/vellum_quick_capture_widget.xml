@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/vellum_widget_bg"
+    android:gravity="center"
+    android:orientation="horizontal"
+    android:padding="8dp">
+
+    <TextView
+        android:id="@+id/vellum_widget_note"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/vellum_widget_button"
+        android:gravity="center"
+        android:minHeight="44dp"
+        android:padding="6dp"
+        android:text="@string/vellum_widget_note"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:contentDescription="@string/vellum_widget_note_a11y" />
+
+    <TextView
+        android:layout_width="6dp"
+        android:layout_height="1dp" />
+
+    <TextView
+        android:id="@+id/vellum_widget_scan"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/vellum_widget_button"
+        android:gravity="center"
+        android:minHeight="44dp"
+        android:padding="6dp"
+        android:text="@string/vellum_widget_scan"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:contentDescription="@string/vellum_widget_scan_a11y" />
+</LinearLayout>

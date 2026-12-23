@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../core/crypto/credential_store.dart';
 import '../core/crypto/encrypted_object_store.dart';
 import '../core/sync/webdav_client.dart';
+import '../core/sync/attachment_policy.dart';
 import '../core/sync/webdav_profile.dart';
 import '../shared/app_log.dart';
 import 'report_controller.dart';
@@ -99,6 +100,7 @@ class SessionController extends ChangeNotifier {
     required String username,
     required String password,
     required String pin,
+    AttachmentOfflineMode offlineMode = AttachmentOfflineMode.full,
   }) async {
     await _run('Проверка подключения WebDAV', () async {
       final credentials = WebDavCredentials(
@@ -119,6 +121,7 @@ class SessionController extends ChangeNotifier {
       await _credentials.savePin(pin);
       webDavProfiles = [...webDavProfiles, profile];
       await _activateProfile(profile);
+      await _sync.setAttachmentPolicy(AttachmentPolicy(mode: offlineMode));
       markUnlocked();
       await _sync.synchronize();
     });
@@ -131,6 +134,7 @@ class SessionController extends ChangeNotifier {
     required String username,
     required String password,
     bool activate = false,
+    AttachmentOfflineMode offlineMode = AttachmentOfflineMode.full,
   }) async {
     if (activate && activeProfileId != null && activeProfileId != id) {
       await _sync.synchronize();
@@ -158,7 +162,17 @@ class SessionController extends ChangeNotifier {
           activeProfileId == null ||
           activeProfileId == profile.id) {
         await _activateProfile(profile);
+        if (id == null) {
+          await _sync.setAttachmentPolicy(AttachmentPolicy(mode: offlineMode));
+        }
         await _credentials.setActiveProfile(profile.id);
+      } else if (id == null && offlineMode != AttachmentOfflineMode.full) {
+        final store = EncryptedObjectStore(namespace: profile.id);
+        await store.initialize();
+        await store.write(
+          AttachmentPolicy.storeKey,
+          AttachmentPolicy(mode: offlineMode).encode(),
+        );
       }
     });
     if (error != null) throw StateError(error!);

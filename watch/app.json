@@ -1,0 +1,43 @@
+{
+  "configVersion": "v3",
+  "app": {
+    "appId": 61940283,
+    "appName": "Vellum Watch",
+    "appType": "app",
+    "version": { "code": 2, "name": "0.2.0" },
+    "icon": "icon.png",
+    "vender": "Vellum",
+    "description": "Lightweight offline companion for Vellum"
+  },
+  "runtime": { "apiVersion": { "compatible": "3.6", "target": "3.6", "minVersion": "3.6" } },
+  "permissions": [
+    "data:os.device.info",
+    "device:os.local_storage",
+    "data:user.hd.step",
+    "data:user.hd.sleep",
+    "data:user.hd.calorie",
+    "data:user.hd.heart_rate",
+    "data:user.hd.workout"
+  ],
+  "targets": {
+    "gtr-4": {
+      "module": {
+        "page": { "pages": ["page/index"] },
+        "app-side": { "path": "app-side/index" },
+        "setting": { "path": "setting/index" }
+      },
+      "platforms": [
+        { "name": "Amazfit GTR 4", "deviceSource": 7930112 },
+        { "name": "Amazfit GTR 4", "deviceSource": 7930113 },
+        { "name": "Amazfit GTR 4", "deviceSource": 7864577 }
+      ],
+      "designWidth": 466
+    }
+  },
+  "i18n": {
+    "ru-RU": { "appName": "Vellum Watch" },
+    "en-US": { "appName": "Vellum Watch" }
+  },
+  "defaultLanguage": "ru-RU",
+  "debug": false
+}

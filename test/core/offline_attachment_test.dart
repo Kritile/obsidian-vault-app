@@ -1,0 +1,494 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
+import 'package:pavel_vault/src/core/cache/image_cache_service.dart';
+import 'package:pavel_vault/src/core/sync/attachment_policy.dart';
+import 'package:pavel_vault/src/core/sync/storage_capacity_service.dart';
+import 'package:pavel_vault/src/core/sync/sync_engine.dart';
+import 'package:pavel_vault/src/core/sync/webdav_client.dart';
+import 'package:pavel_vault/src/core/vault/encrypted_cached_repository.dart';
+import 'package:pavel_vault/src/core/vault/vault_models.dart';
+
+void main() {
+  test('policy is opt-in, protects structured files and folder boundaries', () {
+    const defaultPolicy = AttachmentPolicy();
+    expect(defaultPolicy.shouldDownload('Assets/book.pdf'), isTrue);
+    const hybrid = AttachmentPolicy(
+      mode: AttachmentOfflineMode.hybrid,
+      offlineFolders: {'Assets/Plants'},
+      pinnedPaths: {'Books/book.pdf'},
+    );
+    final policy = AttachmentPolicy.decode(hybrid.encode());
+    expect(policy.shouldDownload('Assets/Plants/image.png'), isTrue);
+    expect(policy.shouldDownload('Assets/Plants2/image.png'), isFalse);
+    expect(policy.shouldDownload('Books/book.pdf'), isTrue);
+    expect(
+      policy.pin('Books/book.pdf', false).shouldDownload('Books/book.pdf'),
+      isFalse,
+    );
+    expect(
+      policy.pin('Books/other.pdf', true).shouldDownload('Books/other.pdf'),
+      isTrue,
+    );
+    for (final path in [
+      'Daily/file.MD',
+      'Areas/views.base',
+      'Areas/Echo Mini.json',
+      'data.txt',
+      '.pavel-vault/report.pdf',
+    ]) {
+      expect(policy.shouldDownload(path), isTrue);
+    }
+    expect(AttachmentPolicy.isAttachment('../a.pdf'), isFalse);
+    expect(AttachmentPolicy.isAttachment('/a.pdf'), isFalse);
+  });
+
+  test(
+    'embedded images request explicit hydration and reject ambiguous paths',
+    () async {
+      final fixture = await _Fixture.open();
+      await fixture.engine.setAttachmentPolicy(
+        const AttachmentPolicy(mode: AttachmentOfflineMode.onDemand),
+      );
+      fixture.remote.put('a/photo.jpg', 'a');
+      fixture.remote.put('b/photo.jpg', 'b');
+      await fixture.engine.synchronize();
+      final cache = ImageCacheService(
+        store: fixture.store,
+        vault: fixture.repo,
+      );
+      await cache.initialize();
+      final exact = await cache.loadWithDeferred(
+        'photo.jpg',
+        notePath: 'a/note.md',
+      );
+      expect(exact.bytes, isNull);
+      expect(exact.deferredPath, 'a/photo.jpg');
+      final ambiguous = await cache.loadWithDeferred(
+        'photo.jpg',
+        notePath: 'c/note.md',
+      );
+      expect(ambiguous.deferredPath, isNull);
+      expect(fixture.remote.downloads, isEmpty);
+      await fixture.engine.downloadAttachment('a/photo.jpg');
+      final cached = await cache.loadWithDeferred(
+        'photo.jpg',
+        notePath: 'a/note.md',
+      );
+      expect(utf8.decode(cached.bytes!), 'a');
+      expect(cached.deferredPath, isNull);
+    },
+  );
+
+  test(
+    'recovery cannot upload local internal metadata or watch credentials',
+    () async {
+      final store = _MemoryStore();
+      const internal = [
+        '__vellum_life_log_settings_v1__',
+        '__vellum_life_device_v1__',
+        '__vellum_watch_pair_v1__',
+        '__vellum_watch_token_v1__',
+        '__vellum_watch_receipt_v1__abc',
+        '__vellum_health_v1__',
+        '__attachment_offline_policy_v1__',
+      ];
+      const legitimate = [
+        '__vellum_watch_notes.md',
+        'Daily/__vellum_life_log_note.md',
+      ];
+      for (final name in [...internal, ...legitimate]) {
+        store.bytes[name] = Uint8List.fromList(utf8.encode('fixture'));
+      }
+      // A previous release might already have admitted local keys to its
+      // manifest: recovery removes only their cataloguing, retaining bytes.
+      store.bytes['__manifest__'] = Uint8List.fromList(
+        utf8.encode(
+          jsonEncode({
+            for (final name in [...internal, ...legitimate])
+              name: {'modifiedAt': '2026-01-01T00:00:00Z', 'hash': null},
+          }),
+        ),
+      );
+      final fixture = await _Fixture.open(store: store);
+      expect(
+        (await fixture.repo.listMetadata()).map((m) => m.path).toSet(),
+        legitimate.toSet(),
+      );
+      expect(store.bytes.keys, containsAll(internal));
+      await fixture.engine.synchronize();
+      expect(fixture.remote.uploads.toSet(), legitimate.toSet());
+      await expectLater(
+        fixture.engine.synchronizeFile(internal[3]),
+        throwsArgumentError,
+      );
+      expect(fixture.remote.uploads, isNot(contains(internal[3])));
+    },
+  );
+
+  test(
+    'hybrid mode downloads chosen folder and pinned attachments only',
+    () async {
+      final fixture = await _Fixture.open();
+      await fixture.engine.setAttachmentPolicy(
+        const AttachmentPolicy(
+          mode: AttachmentOfflineMode.hybrid,
+          offlineFolders: {'Assets/Plants'},
+          pinnedPaths: {'Books/reference.pdf'},
+        ),
+      );
+      fixture.remote.put('Assets/Plants/photo.jpg', 'plant');
+      fixture.remote.put('Assets/Plants2/other.jpg', 'other');
+      fixture.remote.put('Books/reference.pdf', 'pinned');
+      fixture.remote.put('Music/track.mp3', 'music');
+      fixture.remote.put('Daily/today.md', '# today');
+      final result = await fixture.engine.synchronize();
+      expect(result.downloaded, 3);
+      expect(result.deferredAttachments, 2);
+      expect(fixture.remote.downloads.toSet(), {
+        'Assets/Plants/photo.jpg',
+        'Books/reference.pdf',
+        'Daily/today.md',
+      });
+      final available = (await fixture.repo.listMetadata())
+          .where((m) => !m.remoteOnly)
+          .map((m) => m.path)
+          .toSet();
+      expect(available, fixture.remote.downloads.toSet());
+    },
+  );
+
+  test('default performs full offline download', () async {
+    final fixture = await _Fixture.open();
+    fixture.remote.put('Assets/book.pdf', 'book');
+    final result = await fixture.engine.synchronize();
+    expect(result.downloaded, 1);
+    expect(result.deferredAttachments, 0);
+    expect((await fixture.repo.read('Assets/book.pdf'))?.text, 'book');
+  });
+
+  test(
+    'deferred files have metadata but no payload, survive restart',
+    () async {
+      final fixture = await _Fixture.open();
+      await fixture.engine.setAttachmentPolicy(
+        const AttachmentPolicy(mode: AttachmentOfflineMode.onDemand),
+      );
+      fixture.remote.put('Notes/welcome.md', '# Hello');
+      fixture.remote.put('Assets/book.pdf', 'book');
+      fixture.remote.put('Catalog/Echo Mini.json', '{}');
+      final result = await fixture.engine.synchronize();
+      expect(result.deferredAttachments, 1);
+      expect(result.downloaded, 2);
+      expect(fixture.remote.downloads, isNot(contains('Assets/book.pdf')));
+      expect(await fixture.repo.read('Assets/book.pdf'), isNull);
+      expect(
+        await fixture.repo.listMetadata(),
+        contains(
+          predicate<VaultFileMetadata>(
+            (m) => m.path == 'Assets/book.pdf' && m.remoteOnly,
+          ),
+        ),
+      );
+      expect(fixture.store.bytes.containsKey('Assets/book.pdf'), isFalse);
+      expect(
+        fixture.store.bytes.containsKey('__base__:Assets/book.pdf'),
+        isFalse,
+      );
+      await fixture.engine.close();
+      final restarted = await _Fixture.open(
+        store: fixture.store,
+        remote: fixture.remote,
+      );
+      await restarted.repo.verifyIntegrity();
+      expect(
+        (await restarted.engine.readAttachmentPolicy()).mode,
+        AttachmentOfflineMode.onDemand,
+      );
+      expect(await restarted.repo.read('Assets/book.pdf'), isNull);
+      expect(
+        await restarted.repo.listMetadata(),
+        contains(
+          predicate<VaultFileMetadata>(
+            (m) => m.path == 'Assets/book.pdf' && m.remoteOnly,
+          ),
+        ),
+      );
+      final downloaded = await restarted.engine.downloadAttachment(
+        'Assets/book.pdf',
+        pin: true,
+      );
+      expect(downloaded.text, 'book');
+      expect(
+        (await restarted.engine.readAttachmentPolicy()).pinnedPaths,
+        contains('Assets/book.pdf'),
+      );
+      expect(
+        await restarted.repo.listMetadata(),
+        contains(
+          predicate<VaultFileMetadata>(
+            (m) => m.path == 'Assets/book.pdf' && !m.remoteOnly,
+          ),
+        ),
+      );
+      await restarted.engine.setAttachmentPinned('Assets/book.pdf', false);
+      expect((await restarted.repo.read('Assets/book.pdf'))?.text, 'book');
+      expect(restarted.remote.uploads, isEmpty);
+      expect(restarted.remote.deletes, isEmpty);
+    },
+  );
+
+  test(
+    'switching policy preserves local payload and still detects real changes',
+    () async {
+      final fixture = await _Fixture.open();
+      fixture.remote.put('Assets/existing.jpg', 'before');
+      await fixture.engine.synchronize();
+      await fixture.engine.setAttachmentPolicy(
+        const AttachmentPolicy(mode: AttachmentOfflineMode.onDemand),
+      );
+      fixture.remote.put('Assets/existing.jpg', 'after');
+      fixture.remote.put('Assets/new.jpg', 'new');
+      final result = await fixture.engine.synchronize();
+      expect(result.downloaded, 1);
+      expect(result.deferredAttachments, 1);
+      expect((await fixture.repo.read('Assets/existing.jpg'))?.text, 'after');
+      fixture.remote.values.remove('Assets/existing.jpg');
+      fixture.remote.values.remove('Assets/new.jpg');
+      final again = await fixture.engine.synchronize();
+      expect(again.conflicts.single.path, 'Assets/existing.jpg');
+      expect((await fixture.repo.read('Assets/existing.jpg'))?.text, 'after');
+      expect(
+        (await fixture.repo.listMetadata()).map((m) => m.path),
+        isNot(contains('Assets/new.jpg')),
+      );
+      expect(fixture.remote.deletes, isEmpty);
+      expect(fixture.remote.uploads, isEmpty);
+    },
+  );
+
+  test(
+    'returning to full hydrates placeholders; no empty-file upload',
+    () async {
+      final fixture = await _Fixture.open();
+      await fixture.engine.setAttachmentPolicy(
+        const AttachmentPolicy(mode: AttachmentOfflineMode.onDemand),
+      );
+      fixture.remote.put('assets/photo.jpg', 'image');
+      await fixture.engine.synchronize();
+      await fixture.engine.setAttachmentPolicy(const AttachmentPolicy());
+      expect((await fixture.engine.synchronize()).downloaded, 1);
+      expect((await fixture.repo.read('assets/photo.jpg'))?.text, 'image');
+      expect(fixture.remote.uploads, isEmpty);
+      expect(fixture.remote.deletes, isEmpty);
+    },
+  );
+
+  test(
+    'deferred files are excluded from capacity estimate; explicit download checks space',
+    () async {
+      final fixture = await _Fixture.open(capacity: const _NoSpace());
+      await fixture.engine.setAttachmentPolicy(
+        const AttachmentPolicy(mode: AttachmentOfflineMode.onDemand),
+      );
+      fixture.remote.put('assets/book.pdf', 'large');
+      expect((await fixture.engine.synchronize()).deferredAttachments, 1);
+      await expectLater(
+        fixture.engine.downloadAttachment('assets/book.pdf'),
+        throwsA(isA<InsufficientSpaceException>()),
+      );
+      expect(fixture.remote.downloads, isEmpty);
+    },
+  );
+
+  test(
+    'an interrupted hydration restores real bytes instead of hiding them',
+    () async {
+      final fixture = await _Fixture.open();
+      await fixture.engine.setAttachmentPolicy(
+        const AttachmentPolicy(mode: AttachmentOfflineMode.onDemand),
+      );
+      fixture.remote.put('assets/file.jpg', 'remote');
+      await fixture.engine.synchronize();
+      fixture.store.bytes['assets/file.jpg'] = Uint8List.fromList(
+        utf8.encode('local'),
+      );
+      final restarted = await _Fixture.open(
+        store: fixture.store,
+        remote: fixture.remote,
+      );
+      expect((await restarted.repo.read('assets/file.jpg'))?.text, 'local');
+      expect((await restarted.repo.listMetadata()).single.remoteOnly, isFalse);
+      expect(
+        (await restarted.engine.synchronize()).conflicts.single.path,
+        'assets/file.jpg',
+      );
+      expect(fixture.remote.uploads, isEmpty);
+    },
+  );
+
+  test('concurrent local write during deferred GET is retained', () async {
+    final fixture = await _Fixture.open();
+    await fixture.engine.setAttachmentPolicy(
+      const AttachmentPolicy(mode: AttachmentOfflineMode.onDemand),
+    );
+    fixture.remote.put('assets/image.jpg', 'remote');
+    await fixture.engine.synchronize();
+    fixture.remote.gate = Completer<void>();
+    final loading = fixture.engine.downloadAttachment('assets/image.jpg');
+    await fixture.remote.started.future;
+    await fixture.repo.write(
+      VaultDocument(
+        path: 'assets/image.jpg',
+        bytes: Uint8List.fromList(utf8.encode('local edit')),
+        modifiedAt: DateTime.utc(2026, 12, 1),
+      ),
+    );
+    fixture.remote.gate!.complete();
+    expect((await loading).text, 'local edit');
+    expect((await fixture.repo.read('assets/image.jpg'))?.text, 'local edit');
+    expect(
+      fixture.store.bytes.containsKey('__base__:assets/image.jpg'),
+      isFalse,
+    );
+  });
+}
+
+class _Fixture {
+  _Fixture(this.store, this.remote, this.repo, this.engine);
+  final _MemoryStore store;
+  final _Remote remote;
+  final EncryptedCachedRepository repo;
+  final SyncEngine engine;
+
+  static Future<_Fixture> open({
+    _MemoryStore? store,
+    _Remote? remote,
+    StorageCapacityService capacity = const _UnknownSpace(),
+  }) async {
+    final memory = store ?? _MemoryStore();
+    final server = remote ?? _Remote();
+    final repo = EncryptedCachedRepository(memory);
+    await repo.initialize();
+    return _Fixture(
+      memory,
+      server,
+      repo,
+      SyncEngine(
+        local: repo,
+        store: memory,
+        remote: server,
+        capacity: capacity,
+      ),
+    );
+  }
+}
+
+class _UnknownSpace extends StorageCapacityService {
+  const _UnknownSpace();
+  @override
+  Future<int?> availableBytes(String? path) async => null;
+}
+
+class _NoSpace extends StorageCapacityService {
+  const _NoSpace();
+  @override
+  Future<int?> availableBytes(String? path) async => 0;
+}
+
+class _MemoryStore extends EncryptedObjectStore {
+  final Map<String, Uint8List> bytes = {};
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<Uint8List?> read(String key) async => bytes[key];
+  @override
+  Future<void> write(String key, Uint8List clearBytes) async {
+    bytes[key] = Uint8List.fromList(clearBytes);
+  }
+
+  @override
+  Future<void> remove(String key) async {
+    bytes.remove(key);
+  }
+
+  @override
+  Future<Set<String>> keys() async => bytes.keys.toSet();
+  @override
+  Future<DateTime?> lastModified(String key) async => DateTime.utc(2026, 1, 1);
+}
+
+class _Remote extends WebDavClient {
+  _Remote()
+    : super(
+        WebDavCredentials(
+          baseUrl: Uri.parse('https://example.test/'),
+          username: 'test',
+          password: 'test',
+        ),
+      );
+  final values = <String, Uint8List>{};
+  final revisions = <String, int>{};
+  final downloads = <String>[];
+  final uploads = <String>[];
+  final deletes = <String>[];
+  final started = Completer<void>();
+  Completer<void>? gate;
+
+  void put(String path, String value) {
+    values[path] = Uint8List.fromList(utf8.encode(value));
+    revisions[path] = (revisions[path] ?? 0) + 1;
+  }
+
+  @override
+  Future<WebDavEntry?> entry(String path) async {
+    final bytes = values[path];
+    if (bytes == null) return null;
+    return WebDavEntry(
+      path: path,
+      isDirectory: false,
+      modifiedAt: DateTime.utc(2026, 1, 1, 0, 0, revisions[path] ?? 1),
+      size: bytes.length,
+      etag: 'etag-${revisions[path]}',
+    );
+  }
+
+  @override
+  Future<List<WebDavEntry>> listTree() async => [
+    for (final path in values.keys) (await entry(path))!,
+  ];
+  @override
+  Future<Uint8List> download(String path) async {
+    downloads.add(path);
+    if (!started.isCompleted) started.complete();
+    await gate?.future;
+    return Uint8List.fromList(values[path]!);
+  }
+
+  @override
+  Future<WebDavQuota> quota() async =>
+      const WebDavQuota(availableBytes: 1 << 30);
+  @override
+  Future<String?> upload(
+    String path,
+    Uint8List bytes, {
+    String? expectedEtag,
+  }) async {
+    uploads.add(path);
+    values[path] = bytes;
+    revisions[path] = (revisions[path] ?? 0) + 1;
+    return (await entry(path))?.etag;
+  }
+
+  @override
+  Future<void> delete(String path, {String? expectedEtag}) async {
+    deletes.add(path);
+    values.remove(path);
+  }
+
+  @override
+  Future<void> createDirectory(String path) async {}
+}

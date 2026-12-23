@@ -102,8 +102,10 @@ class SyncResult {
     required this.downloaded,
     required this.uploaded,
     required this.conflicts,
+    this.deferredAttachments = 0,
   });
   final int downloaded;
+  final int deferredAttachments;
   final int uploaded;
   final List<SyncConflict> conflicts;
 }
