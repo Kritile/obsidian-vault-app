@@ -6,6 +6,12 @@ plugins {
 
 // Only tagged production builds require the stable release key. Ordinary CI and
 // local builds without credentials continue to use Android's debug signing key.
+val previewPackageSuffix = System.getenv("VELLUM_PREVIEW_PACKAGE_SUFFIX").orEmpty()
+// Preview builds coexist with the production app and every older preview.
+// The namespace and platform channel names stay unchanged.
+require(previewPackageSuffix.isEmpty() || Regex("preview\\.v[0-9]+_[0-9]+_[0-9]+").matches(previewPackageSuffix)) {
+    "Invalid Vellum preview package suffix."
+}
 val releaseSigningRequired = System.getenv("VELLUM_REQUIRE_RELEASE_SIGNING") == "true"
 val releaseSigningVariables = listOf(
     "VELLUM_KEYSTORE_PATH",
@@ -15,6 +21,9 @@ val releaseSigningVariables = listOf(
 )
 val releaseSigningValues = releaseSigningVariables.associateWith { System.getenv(it).orEmpty() }
 val releaseSigningConfigured = releaseSigningValues.values.any { it.isNotBlank() }
+require(previewPackageSuffix.isEmpty() || (!releaseSigningRequired && !releaseSigningConfigured)) {
+    "Do not use the production signing key for a preview build."
+}
 if (releaseSigningRequired || releaseSigningConfigured) {
     val missing = releaseSigningVariables.filter { releaseSigningValues.getValue(it).isBlank() }
     require(missing.isEmpty()) { "Vellum release signing is missing: ${missing.joinToString()}" }
@@ -36,7 +45,11 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "dev.pavelvault.pavel_vault"
+        applicationId = "dev.pavelvault.pavel_vault" +
+            (if (previewPackageSuffix.isEmpty()) "" else ".$previewPackageSuffix")
+        manifestPlaceholders["vellumAppLabel"] =
+            if (previewPackageSuffix.isEmpty()) "Vellum"
+            else "Vellum Preview " + previewPackageSuffix.removePrefix("preview.v").replace('_', '.')
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 24
