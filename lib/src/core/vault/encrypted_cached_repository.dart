@@ -9,7 +9,10 @@ import 'vault_repository.dart';
 import '../../shared/app_log.dart';
 
 class EncryptedCachedRepository
-    implements VaultRepository, BatchableVaultRepository {
+    implements
+        VaultRepository,
+        BatchableVaultRepository,
+        MetadataVaultRepository {
   EncryptedCachedRepository(this._store);
   final EncryptedObjectStore _store;
   static const _manifestKey = '__manifest__';
@@ -25,6 +28,9 @@ class EncryptedCachedRepository
     await _store.initialize();
     final loaded = await _loadManifest();
     _manifest.addAll(loaded.entries);
+    final before = _manifest.length;
+    _manifest.removeWhere((key, _) => isLifeLogStoreKey(key));
+    final excludedInternal = before != _manifest.length;
     final journalPresent = await _safeRead(_batchJournalKey) != null;
     final requiresReconciliation =
         verifyIntegrity ||
@@ -37,6 +43,7 @@ class EncryptedCachedRepository
     if (loaded.recoveredFromBackup ||
         loaded.legacy ||
         repaired ||
+        excludedInternal ||
         journalPresent) {
       await _saveManifest();
     }
@@ -50,6 +57,24 @@ class EncryptedCachedRepository
   Future<void> verifyIntegrity() async {
     final repaired = await _reconcileWithStoredObjects();
     if (repaired) await _saveManifest();
+  }
+
+  @override
+  Future<List<VaultFileMetadata>> listMetadata() async {
+    // Enumerate encrypted filenames, not payloads. Missing objects are
+    // recovered from the server by sync, never interpreted as user deletes.
+    final keys = (await _store.keys()).toSet();
+    return [
+      for (final entry in _manifest.entries)
+        if (keys.contains(entry.key))
+          VaultFileMetadata(
+            path: entry.key,
+            contentHash: entry.value.hash,
+            size: entry.value.size,
+            modifiedAt: entry.value.modifiedAt,
+            etag: entry.value.etag,
+          ),
+    ];
   }
 
   @override
@@ -89,9 +114,9 @@ class EncryptedCachedRepository
       return null;
     }
     var hash = item.hash;
-    if (hash == null) {
-      hash = base64UrlEncode((await _sha256.hash(bytes)).bytes);
-      _manifest[path] = item.copyWith(hash: hash);
+    if (hash == null || item.size == null) {
+      hash ??= base64UrlEncode((await _sha256.hash(bytes)).bytes);
+      _manifest[path] = item.copyWith(hash: hash, size: bytes.length);
       _manifestDirty = true;
       if (saveHash && _batchDepth == 0) await _saveManifest();
     }
@@ -111,13 +136,12 @@ class EncryptedCachedRepository
       throw StateError('Local revision changed for ${document.path}');
     }
     await _store.write(document.path, document.bytes);
-    final hash =
-        document.contentHash ??
-        base64UrlEncode((await _sha256.hash(document.bytes)).bytes);
+    final hash = base64UrlEncode((await _sha256.hash(document.bytes)).bytes);
     _manifest[document.path] = _ManifestItem(
       document.modifiedAt,
       document.etag,
       hash,
+      bytesLength: document.bytes.length,
     );
     await _manifestChanged();
     AppLog.debug(
@@ -320,11 +344,12 @@ class EncryptedCachedRepository
                 DateTime.now().toUtc(),
             null,
             hash,
+            bytesLength: bytes.length,
           );
           changed = true;
           AppLog.warning('Cache', 'В manifest возвращён объект-сирота: $path');
-        } else if (current.hash != hash) {
-          _manifest[path] = current.copyWith(hash: hash);
+        } else if (current.hash != hash || current.size == null) {
+          _manifest[path] = current.copyWith(hash: hash, size: bytes.length);
           changed = true;
           AppLog.warning(
             'Cache',
@@ -340,6 +365,7 @@ class EncryptedCachedRepository
   }
 
   bool _isVaultObject(String key) =>
+      !isLifeLogStoreKey(key) &&
       key != _manifestKey &&
       key != _manifestBackupKey &&
       key != _batchJournalKey &&
@@ -370,23 +396,31 @@ class _LoadedManifest {
 }
 
 class _ManifestItem {
-  const _ManifestItem(this.modifiedAt, this.etag, this.hash);
+  const _ManifestItem(this.modifiedAt, this.etag, this.hash, {int? bytesLength})
+    : size = bytesLength;
   final DateTime modifiedAt;
   final String? etag;
   final String? hash;
+  final int? size;
 
   factory _ManifestItem.fromJson(Map<String, Object?> json) => _ManifestItem(
     DateTime.parse(json['modifiedAt']! as String),
     json['etag'] as String?,
     json['hash'] as String?,
+    bytesLength: json['size'] as int?,
   );
 
-  _ManifestItem copyWith({String? hash}) =>
-      _ManifestItem(modifiedAt, etag, hash ?? this.hash);
+  _ManifestItem copyWith({String? hash, int? size}) => _ManifestItem(
+    modifiedAt,
+    etag,
+    hash ?? this.hash,
+    bytesLength: size ?? this.size,
+  );
 
   Map<String, Object?> toJson() => {
     'modifiedAt': modifiedAt.toUtc().toIso8601String(),
     'etag': etag,
     'hash': hash,
+    'size': size,
   };
 }

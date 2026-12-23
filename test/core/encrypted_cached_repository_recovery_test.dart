@@ -8,6 +8,21 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 void main() {
   test(
+    'Life Log internal settings never become vault documents on recovery',
+    () async {
+      final store = _MemoryStore()
+        ..put('note.md', 'content')
+        ..put('__vellum_life_log_settings_v1__', '{}')
+        ..put('__vellum_life_device_v1__', 'local-device');
+      final repository = EncryptedCachedRepository(store);
+      await repository.initialize(verifyIntegrity: true);
+      expect((await repository.list()).map((item) => item.path), ['note.md']);
+      expect(store.bytes, contains('__vellum_life_log_settings_v1__'));
+      expect(store.bytes, contains('__vellum_life_device_v1__'));
+    },
+  );
+
+  test(
     'rebuilds a versioned manifest from orphaned encrypted objects',
     () async {
       final store = _MemoryStore()..put('Daily/22 July 2026.md', '# День');

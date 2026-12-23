@@ -1,0 +1,118 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pavel_vault/src/core/vault/life_hub.dart';
+import 'package:pavel_vault/src/core/vault/vault_models.dart';
+
+VaultDocument doc(String path, String content) => VaultDocument(
+  path: path,
+  bytes: Uint8List.fromList(utf8.encode(content)),
+  modifiedAt: DateTime(2026, 12, 23),
+);
+ParsedNote note(String path, Map<String, Object?> fields, [String text = '']) =>
+    ParsedNote(
+      document: doc(path, text),
+      frontmatter: fields,
+      body: text,
+      type: VaultEntityType.note,
+      tags: [],
+      links: [],
+      tasks: [],
+    );
+
+void main() {
+  test(
+    'care journal round trips escaped cells and preserves previous content',
+    () {
+      const source =
+          '# Care\n\n| Дата | Особь | Событие | Результат | Комментарий |\n| --- | --- | --- | --- | --- |\n\nAfter table';
+      final out = appendCareJournal(
+        source,
+        path: 'Areas/Паукообразные/Животные/A.md',
+        id: 'TEST-1',
+        action: 'Наблюдение',
+        at: DateTime(2026, 12, 23, 18, 30),
+        result: 'a|b',
+        comment: 'line 1\nline 2',
+      );
+      final events = readCareJournal(out);
+      expect(events.single.path, 'Areas/Паукообразные/Животные/A.md');
+      expect(events.single.detail, 'a|b · line 1 · line 2');
+      expect(events.single.hasTime, true);
+      expect(out.endsWith('After table'), true);
+    },
+  );
+  test(
+    'history uses explicit dates, not cache timestamps, and excludes archive',
+    () {
+      final events = lifeHistory([
+        note('Areas/Test.md', {'created': '2026-12-22'}),
+        note('Areas/Undated.md', {}),
+        note('Archive/Old.md', {'created': '2026-12-23'}),
+        note('$actionJournalFolder/a.md', {
+          'type': 'vault-action',
+          'day': '2026-12-20',
+          'created': '2026-12-23T12:00:00',
+          'target_path': 'Areas/Test.md',
+          'target_title': 'Test',
+          'action': 'Наблюдение',
+        }),
+      ]);
+      expect(events.length, 2);
+      expect(events.every((e) => !e.hasTime), true);
+      expect(events.first.date.day, 22);
+      expect(events.last.date.day, 20);
+    },
+  );
+  test(
+    'music snapshot and separate status override match shared vault schema',
+    () {
+      final snapshot = doc(
+        musicSnapshotPath,
+        jsonEncode({
+          'version': 1,
+          'tracks': [
+            [
+              't1',
+              'Track',
+              'Artist',
+              'Artist',
+              'Album',
+              'Genre',
+              '2024',
+              1,
+              1,
+              'FLAC',
+              120,
+              '',
+              '',
+              'media',
+              false,
+            ],
+          ],
+        }),
+      );
+      final tracks = loadMusicLibrary(
+        [snapshot],
+        [
+          note('$musicFolder/Статусы/t1.md', {
+            'type': 'music-status',
+            'track_id': 't1',
+            'downloaded': false,
+          }),
+          note('$musicFolder/Треки/t2.md', {
+            'type': 'music-track',
+            'track_id': 't2',
+            'title': 'Second',
+            'artist': 'Artist',
+            'downloaded': false,
+          }),
+        ],
+      );
+      expect(tracks.length, 2);
+      expect(tracks.every((t) => !t.downloaded), true);
+      expect(tracks.firstWhere((t) => t.id == 't1').duration, 120);
+    },
+  );
+}

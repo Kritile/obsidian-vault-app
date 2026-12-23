@@ -1,0 +1,363 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/providers.dart';
+import '../../core/vault/life_hub.dart';
+
+class MusicLibraryScreen extends ConsumerStatefulWidget {
+  const MusicLibraryScreen({super.key});
+  @override
+  ConsumerState<MusicLibraryScreen> createState() => _MusicLibraryState();
+}
+
+class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
+  String query = '', status = '', mode = 'Треки', artist = '', album = '';
+  bool saving = false;
+  @override
+  Widget build(BuildContext context) {
+    final idx = ref.watch(vaultControllerProvider).index;
+    final tracks = loadMusicLibrary(idx.documents, idx.notes);
+    final filtered = tracks
+        .where(
+          (t) =>
+              (status.isEmpty || t.downloaded == (status == 'yes')) &&
+              (artist.isEmpty || t.artist == artist) &&
+              (album.isEmpty ||
+                  '${t.albumArtist.isEmpty ? t.artist : t.albumArtist}\u001f${t.album}' ==
+                      album) &&
+              [
+                t.title,
+                t.artist,
+                t.album,
+                t.genre,
+              ].join(' ').toLowerCase().contains(query.toLowerCase().trim()),
+        )
+        .toList();
+    final groups = <String, List<MusicTrack>>{};
+    if (mode != 'Треки') {
+      for (final t in filtered) {
+        final key = mode == 'Исполнители'
+            ? t.artist
+            : '${t.albumArtist.isEmpty ? t.artist : t.albumArtist}\u001f${t.album}';
+        groups.putIfAbsent(key, () => []).add(t);
+      }
+    }
+    final keys = groups.keys.toList()..sort();
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Музыкальная библиотека'),
+        actions: [
+          IconButton(
+            tooltip: 'Добавить трек',
+            icon: const Icon(Icons.add),
+            onPressed: () => showAddMusic(context, ref),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          colors.primaryContainer,
+                          colors.secondaryContainer,
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.library_music, size: 36),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${tracks.length} треков',
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                              Text(
+                                'Загружено: ${tracks.where((x) => x.downloaded).length} · К загрузке: ${tracks.where((x) => !x.downloaded).length}',
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SearchBar(
+                    leading: const Icon(Icons.search),
+                    hintText: 'Трек, исполнитель, альбом',
+                    onChanged: (v) => setState(() => query = v),
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final v in ['Треки', 'Исполнители', 'Альбомы'])
+                        ChoiceChip(
+                          label: Text(v),
+                          selected: mode == v,
+                          onSelected: (_) => setState(() {
+                            mode = v;
+                            artist = album = '';
+                          }),
+                        ),
+                      DropdownButton<String>(
+                        value: status,
+                        items: const [
+                          DropdownMenuItem(
+                            value: '',
+                            child: Text('Все статусы'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'yes',
+                            child: Text('Загружено'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'no',
+                            child: Text('К загрузке'),
+                          ),
+                        ],
+                        onChanged: (v) => setState(() => status = v ?? ''),
+                      ),
+                    ],
+                  ),
+                  if (artist.isNotEmpty || album.isNotEmpty)
+                    InputChip(
+                      label: Text(
+                        artist.isNotEmpty ? artist : album.split('\u001f').last,
+                      ),
+                      onDeleted: () => setState(() => artist = album = ''),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: filtered.isEmpty
+                  ? const Center(child: Text('Нет треков по фильтру'))
+                  : mode == 'Треки'
+                  ? ListView.builder(
+                      itemCount: filtered.length,
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                      itemBuilder: (c, i) {
+                        final t = filtered[i];
+                        return Card(
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: colors.tertiaryContainer,
+                              child: const Icon(Icons.music_note),
+                            ),
+                            title: Text(
+                              t.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              [
+                                t.artist,
+                                t.album,
+                                t.format.toUpperCase(),
+                              ].where((x) => x.isNotEmpty).join(' · '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: IconButton.filledTonal(
+                              tooltip: t.downloaded
+                                  ? 'Вернуть к загрузке'
+                                  : 'Отметить загруженным',
+                              onPressed: saving
+                                  ? null
+                                  : () async {
+                                      setState(() => saving = true);
+                                      try {
+                                        await ref
+                                            .read(syncControllerProvider)
+                                            .saveNote(
+                                              musicStatusPath(t),
+                                              musicStatusSource(
+                                                t,
+                                                DateTime.now(),
+                                              ),
+                                            );
+                                      } finally {
+                                        if (mounted) {
+                                          setState(() => saving = false);
+                                        }
+                                      }
+                                    },
+                              icon: Icon(
+                                t.downloaded
+                                    ? Icons.check_circle
+                                    : Icons.download_outlined,
+                              ),
+                            ),
+                            onTap: () => showDialog<void>(
+                              context: context,
+                              builder: (c) => AlertDialog(
+                                title: Text(t.title),
+                                content: Text(
+                                  '${t.artist}\n${t.album}\n${t.genre}\n${t.downloaded ? 'Загружено' : 'К загрузке'}',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(c),
+                                    child: const Text('Закрыть'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    )
+                  : GridView.builder(
+                      padding: const EdgeInsets.all(12),
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 290,
+                            mainAxisExtent: 115,
+                            crossAxisSpacing: 8,
+                            mainAxisSpacing: 8,
+                          ),
+                      itemCount: keys.length,
+                      itemBuilder: (c, i) {
+                        final key = keys[i],
+                            list = groups[key]!,
+                            name = mode == 'Исполнители'
+                                ? key
+                                : key.split('\u001f').last;
+                        return Card(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () => setState(() {
+                              if (mode == 'Исполнители') {
+                                artist = key;
+                              } else {
+                                album = key;
+                              }
+                              mode = 'Треки';
+                            }),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    name.isEmpty ? 'Без названия' : name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(c).textTheme.titleMedium,
+                                  ),
+                                  const Spacer(),
+                                  Text('${list.length} треков'),
+                                  LinearProgressIndicator(
+                                    value:
+                                        list.where((x) => x.downloaded).length /
+                                        list.length,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> showAddMusic(BuildContext context, WidgetRef ref) async {
+  final title = TextEditingController(),
+      artist = TextEditingController(),
+      album = TextEditingController(),
+      genre = TextEditingController();
+  final form = GlobalKey<FormState>();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Новый трек · К загрузке'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: title,
+                  decoration: const InputDecoration(labelText: 'Название'),
+                  validator: (t) =>
+                      t == null || t.trim().isEmpty ? 'Введите название' : null,
+                ),
+                TextFormField(
+                  controller: artist,
+                  decoration: const InputDecoration(labelText: 'Исполнитель'),
+                  validator: (t) => t == null || t.trim().isEmpty
+                      ? 'Введите исполнителя'
+                      : null,
+                ),
+                TextField(
+                  controller: album,
+                  decoration: const InputDecoration(labelText: 'Альбом'),
+                ),
+                TextField(
+                  controller: genre,
+                  decoration: const InputDecoration(labelText: 'Жанр'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (form.currentState!.validate()) Navigator.pop(c, true);
+          },
+          child: const Text('Добавить'),
+        ),
+      ],
+    ),
+  );
+  if (ok == true) {
+    final now = DateTime.now(), id = lifeNewId(now, prefix: 'manual-');
+    await ref
+        .read(syncControllerProvider)
+        .saveNote(
+          '$musicFolder/Треки/$id.md',
+          lifeMarkdown({
+            'type': 'music-track',
+            'track_id': id,
+            'title': title.text.trim(),
+            'artist': artist.text.trim(),
+            'album': album.text.trim(),
+            'genre': genre.text.trim(),
+            'downloaded': false,
+            'created': now.toUtc().toIso8601String(),
+          }, title.text.trim()),
+        );
+  }
+  title.dispose();
+  artist.dispose();
+  album.dispose();
+  genre.dispose();
+}

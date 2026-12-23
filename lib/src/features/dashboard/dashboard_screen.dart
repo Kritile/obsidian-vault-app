@@ -1,3 +1,5 @@
+import '../life_hub/collections_hub_screen.dart';
+import '../life_hub/life_log_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -24,12 +26,16 @@ class DashboardScreen extends ConsumerWidget {
     final now = DateTime.now();
     final dashboardPeriod = ReportPeriod(
       start: DateTime(now.year, now.month),
-      end: DateTime(now.year, now.month + 1)
-          .subtract(const Duration(milliseconds: 1)),
+      end: DateTime(
+        now.year,
+        now.month + 1,
+      ).subtract(const Duration(milliseconds: 1)),
       type: 'monthly',
     );
     final dashboardMetrics = reportController.layout.blocks
-        .where((block) => block.visible && block.showOnDashboard && block.isCustom)
+        .where(
+          (block) => block.visible && block.showOnDashboard && block.isCustom,
+        )
         .map(
           (block) => (
             block: block,
@@ -128,6 +134,29 @@ class DashboardScreen extends ConsumerWidget {
         return ListView(
           padding: EdgeInsets.fromLTRB(padding, 12, padding, 30),
           children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.timeline),
+                  label: const Text('Лог жизни'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const LifeLogScreen()),
+                  ),
+                ),
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.dashboard_customize_outlined),
+                  label: const Text('Личные коллекции'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const CollectionsHubScreen(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
             _Reveal(
               index: 0,
               child: _Hero(
@@ -683,9 +712,7 @@ class _KpiGrid extends StatelessWidget {
 
 class _MetricGrid extends StatelessWidget {
   const _MetricGrid({required this.items});
-  final List<
-    ({ReportBlockDefinition block, ReportMetricSnapshot value})
-  > items;
+  final List<({ReportBlockDefinition block, ReportMetricSnapshot value})> items;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -715,11 +742,15 @@ class _MetricGrid extends StatelessWidget {
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
                       if (item.block.comparison.name != 'none')
-                        Text('Предыдущий: ${item.value.previous.toStringAsFixed(1)}'),
+                        Text(
+                          'Предыдущий: ${item.value.previous.toStringAsFixed(1)}',
+                        ),
                       if (item.value.missingRows > 0)
                         Text(
                           'Неполных записей: ${item.value.missingRows}',
-                          style: TextStyle(color: Theme.of(context).colorScheme.error),
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
                         ),
                     ],
                   ),

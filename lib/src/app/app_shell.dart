@@ -1,3 +1,5 @@
+import '../features/life_hub/life_log_screen.dart';
+import '../features/life_hub/collections_hub_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -288,6 +290,24 @@ class _MoreScreen extends StatelessWidget {
                 ? 2.4
                 : 1.15,
             children: [
+              _MoreCard(
+                icon: Icons.timeline,
+                title: 'Лог жизни',
+                subtitle: 'События и быстрые записи',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const LifeLogScreen()),
+                ),
+              ),
+              _MoreCard(
+                icon: Icons.dashboard_customize_outlined,
+                title: 'Личные коллекции',
+                subtitle: 'Пауки, растения, музыка',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const CollectionsHubScreen(),
+                  ),
+                ),
+              ),
               _MoreCard(
                 icon: Icons.task_alt_outlined,
                 title: 'Задачи',

@@ -1,0 +1,301 @@
+name: Vellum tagged release
+
+on:
+  push:
+    branches: ['release/v*']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vellum-release-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      channel: ${{ steps.version.outputs.channel }}
+      package_suffix: ${{ steps.version.outputs.package_suffix }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release version and immutable source
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -nE 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+[[:space:]]*$/\1/p' pubspec.yaml)"
+          case "$GITHUB_REF" in
+            refs/heads/release/v*) tag="${GITHUB_REF#refs/heads/release/}" ;;
+            refs/tags/v*) tag="${GITHUB_REF#refs/tags/}" ;;
+            *) echo "::error::Not a release branch or tag"; exit 1 ;;
+          esac
+          if [[ -z "$version" ]]; then
+            echo "::error::pubspec.yaml must contain version: MAJOR.MINOR.PATCH+BUILD."
+            exit 1
+          fi
+          case "$tag" in
+            "v$version")
+              channel=stable
+              suffix=""
+              ;;
+            "v$version-preview")
+              channel=preview
+              suffix="preview.v${version//./_}"
+              ;;
+            *)
+              echo "::error::Use v$version or v$version-preview (with release/ prefix for branches)."
+              exit 1
+              ;;
+          esac
+          {
+            echo "tag=$tag"
+            echo "channel=$channel"
+            echo "package_suffix=$suffix"
+            echo "commit=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  android:
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Build production-signed APK
+        if: needs.quality.outputs.channel == 'stable'
+        shell: bash
+        env:
+          VELLUM_REQUIRE_RELEASE_SIGNING: "true"
+          VELLUM_KEYSTORE_B64: ${{ secrets.VELLUM_ANDROID_KEYSTORE_B64 }}
+          VELLUM_KEYSTORE_PASSWORD: ${{ secrets.VELLUM_ANDROID_KEYSTORE_PASSWORD }}
+          VELLUM_KEY_ALIAS: ${{ secrets.VELLUM_ANDROID_KEY_ALIAS }}
+          VELLUM_KEY_PASSWORD: ${{ secrets.VELLUM_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in VELLUM_KEYSTORE_B64 VELLUM_KEYSTORE_PASSWORD VELLUM_KEY_ALIAS VELLUM_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing Android release signing secret corresponding to $name. See docs/release.md."
+              exit 1
+            fi
+          done
+          umask 077
+          export VELLUM_KEYSTORE_PATH="$RUNNER_TEMP/vellum-release.jks"
+          trap 'rm -f "$VELLUM_KEYSTORE_PATH"' EXIT
+          printf '%s' "$VELLUM_KEYSTORE_B64" | base64 --decode > "$VELLUM_KEYSTORE_PATH"
+          unset VELLUM_KEYSTORE_B64
+          flutter build apk --release
+      - name: Build isolated preview APK
+        if: needs.quality.outputs.channel == 'preview'
+        env:
+          VELLUM_PREVIEW_PACKAGE_SUFFIX: ${{ needs.quality.outputs.package_suffix }}
+        run: flutter build apk --release
+      - name: Verify APK signature and package identity
+        env:
+          RELEASE_TAG: ${{ needs.quality.outputs.tag }}
+          PACKAGE_SUFFIX: ${{ needs.quality.outputs.package_suffix }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$apk"
+          tools_dir="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          expected=dev.pavelvault.pavel_vault
+          if [[ -n "$PACKAGE_SUFFIX" ]]; then expected="$expected.$PACKAGE_SUFFIX"; fi
+          "$tools_dir/apksigner" verify --verbose --print-certs "$apk"
+          actual="$("$tools_dir/aapt" dump badging "$apk" | sed -nE "s/^package: name='([^']+)'.*$/\1/p")"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::APK package ID did not match $expected"
+            exit 1
+          fi
+          mkdir -p release-assets
+          cp "$apk" "release-assets/vellum-$RELEASE_TAG-android.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vellum-release-android
+          path: release-assets/*.apk
+          if-no-files-found: error
+
+  linux:
+    needs: quality
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev zip
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - name: Package Linux application
+        env:
+          RELEASE_TAG: ${{ needs.quality.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cd build/linux/x64/release/bundle
+          test -x vellum
+          zip -q -r -y "$GITHUB_WORKSPACE/release-assets/vellum-$RELEASE_TAG-linux-x64.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vellum-release-linux
+          path: release-assets/*.zip
+          if-no-files-found: error
+
+  windows:
+    needs: quality
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test test/core/encrypted_object_store_test.dart
+      - run: flutter build windows --release
+      - name: Package Windows application
+        env:
+          RELEASE_TAG: ${{ needs.quality.outputs.tag }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          $bundle = 'build/windows/x64/runner/Release'
+          if (!(Test-Path $bundle -PathType Container)) { throw "Windows release bundle missing" }
+          Compress-Archive -Path "$bundle/*" -DestinationPath "release-assets/vellum-$env:RELEASE_TAG-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vellum-release-windows
+          path: release-assets/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [quality, android, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: vellum-release-publish-${{ needs.quality.outputs.tag }}
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ needs.quality.outputs.tag }}
+      CHANNEL: ${{ needs.quality.outputs.channel }}
+      SOURCE_SHA: ${{ needs.quality.outputs.commit }}
+      PACKAGE_SUFFIX: ${{ needs.quality.outputs.package_suffix }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vellum-release-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify assets and generate SHA-256 checksums
+        shell: bash
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          assets=(
+            "vellum-$RELEASE_TAG-android.apk"
+            "vellum-$RELEASE_TAG-linux-x64.zip"
+            "vellum-$RELEASE_TAG-windows-x64.zip"
+          )
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Create unique draft and verify uploaded files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never edit or clobber an existing release or move a tag.
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::Release $RELEASE_TAG already exists; choose a fresh version."
+            exit 1
+          fi
+          case "$GITHUB_REF" in
+            refs/heads/release/*)
+              # Atomic creation fails if the tag already exists; a retry may
+              # reuse an existing exact tag only when no release exists.
+              if ! gh api --method POST "repos/$GH_REPO/git/refs" \
+                -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$SOURCE_SHA" >/dev/null; then
+                echo "Tag creation did not complete; checking existing tag."
+              fi
+              ;;
+            refs/tags/*) ;;
+            *) exit 1 ;;
+          esac
+          # Never move a tag. Peel annotated tags, if any, and verify against
+          # the commit tested by quality (not the branch's later HEAD).
+          obj="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object')"
+          for i in {1..5}; do
+            if [[ "$(jq -r '.type' <<<"$obj")" != tag ]]; then break; fi
+            obj="$(gh api "repos/$GH_REPO/git/tags/$(jq -r '.sha' <<<"$obj")" --jq '.object')"
+          done
+          if [[ "$(jq -r '.type' <<<"$obj")" != commit || "$(jq -r '.sha' <<<"$obj")" != "$SOURCE_SHA" ]]; then
+            echo "::error::Existing release tag points to a different commit."
+            exit 1
+          fi
+          args=(--verify-tag --draft --title "Vellum $RELEASE_TAG" --notes-file release-notes.txt)
+          publish_args=(--draft=false)
+          {
+            printf 'Built and tested from commit `%s`.\n' "$SOURCE_SHA"
+            echo
+            if [[ "$CHANNEL" == preview ]]; then
+              echo '**Preview:** Android APK uses a temporary debug signature and an isolated, version-specific application ID.'
+              printf 'Package: `dev.pavelvault.pavel_vault.%s`.\n' "$PACKAGE_SUFFIX"
+              echo 'This is not an update to a production installation. Each preview has a separate local cache and settings.'
+              echo 'Before switching versions, sync or export all local changes. Never uninstall an app containing unsynced data.'
+              args+=(--prerelease)
+              publish_args+=(--latest=false)
+            else
+              echo 'Production-signed Android release. Before downgrading, sync or export all local changes.'
+              publish_args+=(--latest)
+            fi
+            echo
+            echo 'Download and extract the full desktop ZIP; verify files using SHA256SUMS.'
+          } > release-notes.txt
+          gh release create "$RELEASE_TAG" "${args[@]}" \
+            "release-assets/vellum-$RELEASE_TAG-android.apk" \
+            "release-assets/vellum-$RELEASE_TAG-linux-x64.zip" \
+            "release-assets/vellum-$RELEASE_TAG-windows-x64.zip" \
+            release-assets/SHA256SUMS
+          mkdir -p verified-assets
+          gh release download "$RELEASE_TAG" --dir verified-assets
+          cd verified-assets
+          sha256sum --check ../release-assets/SHA256SUMS
+          cmp SHA256SUMS ../release-assets/SHA256SUMS
+          # Draft stays unpublished if any upload is missing/corrupt.
+          if [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')" == true ]]; then
+            gh release edit "$RELEASE_TAG" "${publish_args[@]}"
+          fi

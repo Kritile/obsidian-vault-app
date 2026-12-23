@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -13,6 +14,7 @@ import '../core/sync/sync_models.dart';
 import '../core/vault/encrypted_cached_repository.dart';
 import '../core/vault/vault_index.dart';
 import '../core/vault/vault_models.dart';
+import '../core/vault/life_hub.dart';
 import '../shared/app_log.dart';
 
 class VaultController extends ChangeNotifier {
@@ -61,6 +63,8 @@ class VaultController extends ChangeNotifier {
     EncryptedObjectStore value, {
     required int imageCacheLimitBytes,
   }) async {
+    documents = const [];
+    index.rebuild(documents);
     store = value;
     cache = EncryptedCachedRepository(store);
     await cache.initialize();
@@ -168,9 +172,141 @@ class VaultController extends ChangeNotifier {
   }
 
   Future<void> refreshIndex() async {
-    documents = await cache.list();
+    // Decrypt changed text/metadata only. Attachment bytes remain available
+    // through read(path), rather than being held in every rebuilt UI index.
+    final previous = {for (final file in documents) file.path: file};
+    final next = <VaultDocument>[];
+    for (final item in await cache.listMetadata()) {
+      final path = item.path.toLowerCase();
+      final needsContent =
+          path.endsWith('.md') ||
+          path.endsWith('.base') ||
+          path == '.pavel-vault/reports-layout.v1.json' ||
+          path.endsWith('/echo mini.json');
+      final old = previous[item.path];
+      if (!needsContent) {
+        next.add(
+          VaultDocument(
+            path: item.path,
+            bytes: Uint8List(0),
+            modifiedAt:
+                item.modifiedAt ?? DateTime.fromMillisecondsSinceEpoch(0),
+            etag: item.etag,
+            contentHash: item.contentHash,
+            metadataOnly: true,
+          ),
+        );
+      } else if (old != null &&
+          !old.metadataOnly &&
+          item.contentHash != null &&
+          old.contentHash == item.contentHash &&
+          old.modifiedAt == item.modifiedAt &&
+          old.etag == item.etag) {
+        next.add(old);
+      } else {
+        final file = await cache.read(item.path);
+        if (file != null) next.add(file);
+      }
+    }
+    documents = next;
     index.rebuild(documents);
     notifyListeners();
+  }
+
+  Future<String?> recordLifeFileEvent({
+    required String type,
+    required String path,
+    String oldPath = '',
+  }) async {
+    if (!ready ||
+        !path.toLowerCase().endsWith('.md') ||
+        path.startsWith('Resources/Лог жизни/') ||
+        path.startsWith('Resources/Журнал действий/') ||
+        path.startsWith('$musicFolder/Статусы/') ||
+        path == careJournalPath) {
+      return null;
+    }
+    final settings = await store.read('__vellum_life_log_settings_v1__');
+    var excludes = <String>[];
+    if (settings != null) {
+      try {
+        final json = jsonDecode(utf8.decode(settings)) as Map;
+        excludes = (json['exclude'] as List? ?? [])
+            .map((v) => v.toString())
+            .toList();
+      } catch (_) {}
+    }
+    final isArchive = path.startsWith('Archive/');
+    final wasArchive = oldPath.startsWith('Archive/');
+    if (type == 'archive') {
+      if (isArchive == wasArchive ||
+          lifeExcluded(isArchive ? oldPath : path, excludes)) {
+        return null;
+      }
+    } else if (lifeExcluded(path, excludes)) {
+      return null;
+    }
+    final deviceKey = '__vellum_life_device_v1__';
+    var bytes = await store.read(deviceKey);
+    if (bytes == null) {
+      final random = Random.secure();
+      bytes = Uint8List.fromList(
+        utf8.encode(
+          'vellum-${List.generate(12, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}',
+        ),
+      );
+      await store.write(deviceKey, bytes);
+    }
+    final device = utf8.decode(bytes);
+    if (!RegExp(r'^[a-zA-Z0-9-]{8,90}$').hasMatch(device)) return null;
+    final now = DateTime.now();
+    final journal = '$lifeTechnicalFolder/${lifeDay(now)}-$device.md';
+    final existing = await cache.read(journal);
+    final source = existing?.text ?? '';
+    if (type == 'edit') {
+      for (final line in source.split('\n').where((v) => v.startsWith('{'))) {
+        try {
+          final row = jsonDecode(line) as Map;
+          final at = DateTime.tryParse(row['at']?.toString() ?? '');
+          if (row['type'] == 'edit' &&
+              row['path'] == path &&
+              at != null &&
+              !now.isBefore(at) &&
+              now.difference(at) < const Duration(minutes: 5)) {
+            return null;
+          }
+        } catch (_) {}
+      }
+    }
+    final title = type == 'archive'
+        ? '${isArchive ? "Архивировано" : "Восстановлено из архива"} · ${path.split('/').last}'
+        : 'Правка · ${path.split('/').last}';
+    final line = jsonEncode({
+      'id': lifeNewId(now, prefix: '$device-'),
+      'type': type,
+      'path': path,
+      'oldPath': oldPath,
+      'title': title,
+      'at': now.toUtc().toIso8601String(),
+      'device': device,
+    });
+    final end = source.lastIndexOf('\n```');
+    if (source.isNotEmpty && end < 0) {
+      throw StateError('Некорректный технический журнал');
+    }
+    final updated = source.isEmpty
+        ? '# События устройства\n\n```jsonl\n$line\n```\n'
+        : '${source.substring(0, end)}\n$line${source.substring(end)}';
+    await cache.write(
+      VaultDocument(
+        path: journal,
+        bytes: parser.encode(updated),
+        modifiedAt: now.toUtc(),
+        etag: existing?.etag,
+      ),
+    );
+    await refreshIndex();
+    return journal;
   }
 
   Future<void> clearCurrent({required int imageCacheLimitBytes}) async {

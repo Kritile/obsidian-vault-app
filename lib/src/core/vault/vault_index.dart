@@ -11,15 +11,18 @@ class VaultIndex {
   final List<VaultDocument> documents = [];
 
   void rebuild(Iterable<VaultDocument> documents) {
+    final previous = {for (final note in notes) note.document.path: note};
     this.documents
       ..clear()
       ..addAll(documents);
     notes
       ..clear()
       ..addAll(
-        documents
-            .where((file) => file.isMarkdown || file.isBase)
-            .map(_parser.parse),
+        documents.where((file) => file.isMarkdown || file.isBase).map((file) {
+          final prior = previous[file.path];
+          if (prior != null && identical(prior.document, file)) return prior;
+          return _parser.parse(file);
+        }),
       );
     this.documents.sort((a, b) => a.path.compareTo(b.path));
     notes.sort((a, b) => a.document.path.compareTo(b.document.path));

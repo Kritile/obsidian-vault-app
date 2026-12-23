@@ -242,24 +242,29 @@ class SyncEngine {
     await _saveOutbox();
     try {
       final result = await _synchronizeFile(path);
-      if (result.conflicts.isEmpty) _outbox.remove(path);
-      if (result.conflicts.isNotEmpty) {
-        _outbox[path] = _outbox[path]!.copyWith(
-          state: SyncQueueState.error,
-          error: 'Обнаружен конфликт',
-          retryable: false,
-          updatedAt: DateTime.now().toUtc(),
-        );
+      if (!_pendingFiles.containsKey(path)) {
+        if (result.conflicts.isEmpty) {
+          _outbox.remove(path);
+        } else {
+          _outbox[path] = _outbox[path]!.copyWith(
+            state: SyncQueueState.error,
+            error: 'Обнаружен конфликт',
+            retryable: false,
+            updatedAt: DateTime.now().toUtc(),
+          );
+        }
       }
       await _saveOutbox();
       return result;
     } catch (error) {
-      _outbox[path] = _outbox[path]!.copyWith(
-        state: SyncQueueState.error,
-        error: error.toString(),
-        retryable: _isRetryable(error),
-        updatedAt: DateTime.now().toUtc(),
-      );
+      if (!_pendingFiles.containsKey(path)) {
+        _outbox[path] = _outbox[path]!.copyWith(
+          state: SyncQueueState.error,
+          error: error.toString(),
+          retryable: _isRetryable(error),
+          updatedAt: DateTime.now().toUtc(),
+        );
+      }
       await _saveOutbox();
       rethrow;
     }
@@ -283,24 +288,44 @@ class SyncEngine {
       final state = await _loadState();
       final old = state[from];
       final remoteEntry = await _remote.entry(from);
-      String? etag;
+      final destination = await _remote.entry(to);
+      final localHash = await _hash(document.bytes);
+      if (destination != null &&
+          await _hash(await _remote.download(to)) != localHash) {
+        throw WebDavPreconditionFailed(to);
+      }
+      WebDavEntry verified;
       if (remoteEntry == null) {
-        etag = await _ensureRemotePathAndUpload(document);
+        // A completed move may have been interrupted before saving its state.
+        if (destination == null && old != null) {
+          throw WebDavPreconditionFailed(from);
+        }
+        verified =
+            destination ?? await _checkedUpload(document, expectedHash: null);
       } else {
+        final remoteHash = await _hash(await _remote.download(from));
+        if (old == null ||
+            remoteHash != old.hash ||
+            remoteHash != localHash ||
+            destination != null) {
+          throw WebDavPreconditionFailed(from);
+        }
         final parts = to.split('/');
         for (var index = 1; index < parts.length; index++) {
           await _remote.createDirectory(parts.take(index).join('/'));
         }
-        await _remote.move(
-          from,
-          to,
-          expectedEtag: old?.etag ?? remoteEntry.etag,
-        );
-        etag = (await _remote.entry(to))?.etag;
+        await _remote.move(from, to, expectedEtag: remoteEntry.etag);
+        final actual = await _remote.entry(to);
+        if (actual == null ||
+            await _hash(await _remote.download(to)) != localHash ||
+            await _remote.entry(from) != null) {
+          throw WebDavPreconditionFailed(from);
+        }
+        verified = actual;
       }
       state.remove(from);
       await _store.remove(_baseKey(from));
-      await _record(to, document.bytes, etag, state);
+      await _record(to, document.bytes, verified.etag, state, entry: verified);
       await _saveState(state);
       _outbox.remove(from);
       await _saveOutbox();
@@ -332,7 +357,14 @@ class SyncEngine {
       final old = state[path];
       final remoteEntry = await _remote.entry(path);
       if (remoteEntry != null) {
-        await _remote.delete(path, expectedEtag: old?.etag ?? remoteEntry.etag);
+        if (old == null ||
+            await _hash(await _remote.download(path)) != old.hash) {
+          throw WebDavPreconditionFailed(path);
+        }
+        await _remote.delete(path, expectedEtag: remoteEntry.etag);
+        if (await _remote.entry(path) != null) {
+          throw WebDavPreconditionFailed(path);
+        }
       }
       state.remove(path);
       await _store.remove(_baseKey(path));
@@ -372,6 +404,11 @@ class SyncEngine {
         final item = SyncQueueEntry.fromJson(
           Map<String, Object?>.from(value! as Map),
         );
+        if (isLifeLogStoreKey(item.path) ||
+            (item.destinationPath != null &&
+                isLifeLogStoreKey(item.destinationPath!))) {
+          continue;
+        }
         if (_outbox.containsKey(item.path)) continue;
         _outbox[item.path] = item.state == SyncQueueState.sending
             ? item.copyWith(state: SyncQueueState.waiting)
@@ -412,8 +449,24 @@ class SyncEngine {
     try {
       final state = await _loadState()
         ..removeWhere((path, _) => _ignored(path));
+      await _loadOutbox();
+      final localRepo = _local;
+      // Preserve snapshot semantics for repositories which only implement list.
+      final snapshots = localRepo is MetadataVaultRepository
+          ? <String, VaultDocument>{}
+          : {for (final file in await localRepo.list()) file.path: file};
+      final metadata = localRepo is MetadataVaultRepository
+          ? await (localRepo as MetadataVaultRepository).listMetadata()
+          : [
+              for (final file in snapshots.values)
+                VaultFileMetadata(
+                  path: file.path,
+                  contentHash: file.contentHash ?? await _hash(file.bytes),
+                  size: file.bytes.length,
+                ),
+            ];
       final local = {
-        for (final file in await _local.list())
+        for (final file in metadata)
           if (!_ignored(file.path)) file.path: file,
       };
       _progress('Получение списка файлов с WebDAV');
@@ -424,137 +477,141 @@ class SyncEngine {
       await _preflight(local, remote, state);
       final paths = {...state.keys, ...local.keys, ...remote.keys}.toList()
         ..sort();
-      AppLog.info(
-        'Sync',
-        'Состояние: ${local.length} локальных, ${remote.length} удалённых, ${state.length} известных ранее; проверяется ${paths.length} путей',
-      );
+      // Explicit queued operations have their own conflict/retry lifecycle.
+      final pendingPaths = {
+        for (final operation in _outbox.values)
+          if (operation.kind != SyncOperationKind.upload) operation.path,
+        for (final operation in _outbox.values)
+          if (operation.destinationPath != null) operation.destinationPath!,
+      };
       final conflicts = <SyncConflict>[];
       var downloaded = 0;
       var uploaded = 0;
       var processed = 0;
+      var checkpoint = 0;
 
       for (final path in paths) {
-        _progress('Проверка $path', completed: processed, total: paths.length);
+        if (checkpoint >= 32) {
+          await _saveState(state);
+          checkpoint = 0;
+        }
+        _progress(
+          'Проверка $path',
+          completed: processed++,
+          total: paths.length,
+        );
+        if (pendingPaths.contains(path)) continue;
         final old = state[path];
         final localFile = local[path];
         final remoteFile = remote[path];
-        final localHash = localFile == null
-            ? null
-            : localFile.contentHash ?? await _hash(localFile.bytes);
-        final localChanged = old != null && localHash != old.hash;
-        final remoteChanged = old != null && remoteFile?.etag != old.etag;
 
-        if (old == null) {
-          if (localFile == null && remoteFile != null) {
-            AppLog.debug('Sync', 'Новый удалённый файл → скачать: $path');
-            final bytes = await _remote.download(path);
-            await _acceptRemote(path, bytes, remoteFile, state);
-            downloaded++;
-          } else if (localFile != null && remoteFile == null) {
-            AppLog.debug('Sync', 'Новый локальный файл → отправить: $path');
-            final etag = await _ensureRemotePathAndUpload(localFile);
-            await _record(path, localFile.bytes, etag, state);
-            uploaded++;
-          } else if (localFile != null && remoteFile != null) {
-            final bytes = await _remote.download(path);
-            if (await _hash(bytes) == localHash) {
-              await _record(path, bytes, remoteFile.etag, state);
-            } else {
-              AppLog.warning(
-                'Sync',
-                'Конфликт при первичном сопоставлении: $path',
-              );
-              conflicts.add(
-                SyncConflict(
-                  path: path,
-                  local: localFile.bytes,
-                  remote: bytes,
-                  base: null,
-                ),
-              );
-            }
-          }
-          processed++;
+        if (old != null &&
+            localFile?.contentHash == old.hash &&
+            remoteFile != null &&
+            old.matches(remoteFile)) {
+          // No decryption, content request or baseline write.
           continue;
         }
 
-        if (localFile == null && remoteFile == null) {
-          state.remove(path);
-          await _store.remove(_baseKey(path));
-        } else if (localFile == null && remoteFile != null) {
-          if (remoteChanged) {
-            AppLog.warning(
-              'Sync',
-              'Конфликт удаления: локально удалён, удалённо изменён $path',
-            );
-            conflicts.add(
-              SyncConflict(
-                path: path,
-                local: Uint8List(0),
-                remote: await _remote.download(path),
-                base: await _store.read(_baseKey(path)),
-              ),
-            );
-          } else {
-            AppLog.debug(
-              'Sync',
-              'Локальное удаление → удалить на сервере: $path',
-            );
-            await _remote.delete(path, expectedEtag: old.etag);
-            state.remove(path);
-            await _store.remove(_baseKey(path));
-            uploaded++;
+        final document = localFile == null
+            ? null
+            : snapshots[path] ?? await _local.read(path);
+        final localHash = document == null ? null : await _hash(document.bytes);
+
+        if (remoteFile == null) {
+          if (document == null) {
+            // Keep the baseline: two missing copies are not proof of intent.
+            continue;
           }
-        } else if (localFile != null && remoteFile == null) {
-          if (localChanged) {
-            AppLog.warning(
-              'Sync',
-              'Конфликт удаления: удалённо удалён, локально изменён $path',
-            );
+          if (old != null) {
             conflicts.add(
               SyncConflict(
                 path: path,
-                local: localFile.bytes,
+                local: document.bytes,
                 remote: Uint8List(0),
-                base: await _store.read(_baseKey(path)),
+                base: await _baseline(path, old),
               ),
             );
-          } else {
-            AppLog.debug(
-              'Sync',
-              'Удалённое удаление → удалить локально: $path',
-            );
-            await _local.delete(path);
-            state.remove(path);
-            await _store.remove(_baseKey(path));
-            downloaded++;
+            continue;
           }
-        } else if (localChanged && remoteChanged) {
-          AppLog.warning('Sync', 'Двустороннее изменение → конфликт: $path');
+          try {
+            final entry = await _checkedUpload(document, expectedHash: null);
+            await _record(
+              path,
+              document.bytes,
+              entry.etag,
+              state,
+              entry: entry,
+            );
+            uploaded++;
+            checkpoint++;
+          } on WebDavPreconditionFailed {
+            conflicts.add(await _conflict(path, document.bytes));
+          }
+          continue;
+        }
+
+        // Even when metadata appears unchanged, verify the current bytes
+        // before any remote write. Mail.ru ignores conditional requests.
+        final bytes = await _remote.download(path);
+        final remoteHash = await _hash(bytes);
+        if (document == null ||
+            (old != null && localHash == old.hash && remoteHash != localHash)) {
+          // A missing/unreadable cache is repaired, never propagated as delete.
+          // Recheck local state after GET to avoid overwriting a concurrent edit.
+          if (_outbox[path]?.kind == SyncOperationKind.delete ||
+              _outbox[path]?.kind == SyncOperationKind.move) {
+            continue;
+          }
+          final latest = await _local.read(path);
+          final latestHash = latest == null ? null : await _hash(latest.bytes);
+          if (latestHash != localHash) {
+            if (latest != null) {
+              conflicts.add(
+                SyncConflict(
+                  path: path,
+                  local: latest.bytes,
+                  remote: bytes,
+                  base: await _baseline(path, old),
+                ),
+              );
+            }
+            continue;
+          }
+          await _acceptRemote(path, bytes, remoteFile, state);
+          downloaded++;
+          checkpoint++;
+        } else if (remoteHash == localHash) {
+          await _record(path, bytes, remoteFile.etag, state, entry: remoteFile);
+          checkpoint++;
+        } else if (old != null && remoteHash == old.hash) {
+          try {
+            final entry = await _checkedUpload(
+              document,
+              expectedHash: old.hash,
+            );
+            await _record(
+              path,
+              document.bytes,
+              entry.etag,
+              state,
+              entry: entry,
+            );
+            uploaded++;
+            checkpoint++;
+          } on WebDavPreconditionFailed {
+            conflicts.add(await _conflict(path, document.bytes));
+          }
+        } else {
           conflicts.add(
             SyncConflict(
               path: path,
-              local: localFile!.bytes,
-              remote: await _remote.download(path),
-              base: await _store.read(_baseKey(path)),
+              local: document.bytes,
+              remote: bytes,
+              base: await _baseline(path, old),
             ),
           );
-        } else if (remoteChanged) {
-          AppLog.debug('Sync', 'Удалённая версия новее → скачать: $path');
-          final bytes = await _remote.download(path);
-          await _acceptRemote(path, bytes, remoteFile!, state);
-          downloaded++;
-        } else if (localChanged) {
-          AppLog.debug('Sync', 'Локальная версия изменена → отправить: $path');
-          final etag = await _remote.upload(
-            path,
-            localFile!.bytes,
-            expectedEtag: old.etag,
-          );
-          await _record(path, localFile.bytes, etag ?? remoteFile!.etag, state);
-          uploaded++;
         }
-        processed++;
       }
       _progress(
         'Сохранение состояния синхронизации',
@@ -587,15 +644,17 @@ class SyncEngine {
   }
 
   Future<void> _preflight(
-    Map<String, VaultDocument> local,
+    Map<String, VaultFileMetadata> local,
     Map<String, WebDavEntry> remote,
     Map<String, _SyncRecord> state,
   ) async {
     var downloadBytes = 0;
     for (final entry in remote.entries) {
       final known = state[entry.key];
-      if (local[entry.key] == null || known?.etag != entry.value.etag) {
-        downloadBytes += entry.value.size;
+      if (local[entry.key] == null ||
+          known == null ||
+          !known.matches(entry.value)) {
+        downloadBytes += entry.value.size > 0 ? entry.value.size : 0;
       }
     }
     final reserve = downloadBytes ~/ 10 > 64 * 1024 * 1024
@@ -603,7 +662,9 @@ class SyncEngine {
         : 64 * 1024 * 1024;
     final requiredLocal = downloadBytes + reserve;
     final availableLocal = await _capacity.availableBytes(_store.rootPath);
-    if (availableLocal != null && availableLocal < requiredLocal) {
+    if (downloadBytes > 0 &&
+        availableLocal != null &&
+        availableLocal < requiredLocal) {
       throw InsufficientSpaceException(
         requiredBytes: requiredLocal,
         availableBytes: availableLocal,
@@ -615,7 +676,7 @@ class SyncEngine {
     for (final entry in local.entries) {
       final known = state[entry.key];
       if (known == null || known.hash != entry.value.contentHash) {
-        uploadBytes += entry.value.bytes.length;
+        uploadBytes += entry.value.size ?? 0;
       }
     }
     if (uploadBytes == 0) return;
@@ -657,14 +718,8 @@ class SyncEngine {
 
       _progress('Отправка $path', completed: 0, total: 1);
       try {
-        final etag = old == null
-            ? await _ensureRemotePathAndUpload(localFile)
-            : await _remote.upload(
-                path,
-                localFile.bytes,
-                expectedEtag: old.etag,
-              );
-        await _record(path, localFile.bytes, etag ?? old?.etag, state);
+        final entry = await _checkedUpload(localFile, expectedHash: old?.hash);
+        await _record(path, localFile.bytes, entry.etag, state, entry: entry);
         await _saveState(state);
         _progress('Файл отправлен', completed: 1, total: 1);
         stopwatch.stop();
@@ -674,20 +729,7 @@ class SyncEngine {
         );
         return const SyncResult(downloaded: 0, uploaded: 1, conflicts: []);
       } on WebDavPreconditionFailed {
-        final remoteBytes = await _remote.download(path);
-        if (await _hash(remoteBytes) == localHash) {
-          final remoteEntry = await _remote.entry(path);
-          await _record(path, localFile.bytes, remoteEntry?.etag, state);
-          await _saveState(state);
-          _progress('Файл уже актуален', completed: 1, total: 1);
-          return const SyncResult(downloaded: 0, uploaded: 0, conflicts: []);
-        }
-        final conflict = SyncConflict(
-          path: path,
-          local: localFile.bytes,
-          remote: remoteBytes,
-          base: await _store.read(_baseKey(path)),
-        );
+        final conflict = await _conflict(path, localFile.bytes);
         AppLog.warning('Sync', 'Точечная отправка обнаружила конфликт: $path');
         return SyncResult(downloaded: 0, uploaded: 0, conflicts: [conflict]);
       }
@@ -713,43 +755,57 @@ class SyncEngine {
       'Разрешение конфликта ${conflict.path}: ${resolution.name}',
     );
     final state = await _loadState();
+    final existing = await _remote.entry(conflict.path);
+    final currentRemote = existing == null
+        ? null
+        : await _remote.download(conflict.path);
+    if (currentRemote != null
+        ? await _hash(currentRemote) != await _hash(conflict.remote)
+        : conflict.remote.isNotEmpty) {
+      throw WebDavPreconditionFailed(conflict.path);
+    }
+    final currentLocal = await _local.read(conflict.path);
+    if (currentLocal != null
+        ? await _hash(currentLocal.bytes) != await _hash(conflict.local)
+        : conflict.local.isNotEmpty) {
+      throw StateError('Local revision changed for ${conflict.path}');
+    }
     if (resolution == ConflictResolution.remote) {
-      final entry = (await _remote.listTree())
-          .where((item) => item.path == conflict.path)
-          .firstOrNull;
-      if (conflict.remote.isEmpty || entry == null) {
+      if (existing == null) {
         await _local.delete(conflict.path);
         state.remove(conflict.path);
+        await _store.remove(_baseKey(conflict.path));
       } else {
-        await _acceptRemote(conflict.path, conflict.remote, entry, state);
+        await _acceptRemote(conflict.path, currentRemote!, existing, state);
       }
     } else {
       final bytes = resolution == ConflictResolution.merged
           ? merged
           : conflict.local;
       if (bytes == null) throw ArgumentError('Merged content is required');
-      final existing = (await _remote.listTree())
-          .where((item) => item.path == conflict.path)
-          .firstOrNull;
-      if (bytes.isEmpty) {
+      if (resolution == ConflictResolution.local && currentLocal == null) {
         if (existing != null) {
           await _remote.delete(conflict.path, expectedEtag: existing.etag);
+          if (await _remote.entry(conflict.path) != null) {
+            throw WebDavPreconditionFailed(conflict.path);
+          }
         }
-        await _local.delete(conflict.path);
         state.remove(conflict.path);
+        await _store.remove(_baseKey(conflict.path));
       } else {
         final document = VaultDocument(
           path: conflict.path,
           bytes: bytes,
           modifiedAt: DateTime.now().toUtc(),
         );
-        await _local.write(document);
-        final etag = await _remote.upload(
-          conflict.path,
-          bytes,
-          expectedEtag: existing?.etag,
+        final entry = await _checkedUpload(
+          document,
+          expectedHash: currentRemote == null
+              ? null
+              : await _hash(currentRemote),
         );
-        await _record(conflict.path, bytes, etag, state);
+        await _local.write(document);
+        await _record(conflict.path, bytes, entry.etag, state, entry: entry);
       }
     }
     await _saveState(state);
@@ -770,24 +826,72 @@ class SyncEngine {
         etag: entry.etag,
       ),
     );
-    await _record(path, bytes, entry.etag, state);
+    await _record(path, bytes, entry.etag, state, entry: entry);
   }
 
-  Future<String?> _ensureRemotePathAndUpload(VaultDocument document) async {
-    final parts = document.path.split('/');
+  Future<Uint8List?> _baseline(String path, _SyncRecord? record) async {
+    if (record == null) return null;
+    final bytes = await _store.read(_baseKey(path));
+    if (bytes == null || await _hash(bytes) != record.hash) return null;
+    return bytes;
+  }
+
+  Future<SyncConflict> _conflict(String path, Uint8List local) async {
+    final entry = await _remote.entry(path);
+    final state = await _loadState();
+    return SyncConflict(
+      path: path,
+      local: local,
+      remote: entry == null ? Uint8List(0) : await _remote.download(path),
+      base: await _baseline(path, state[path]),
+    );
+  }
+
+  /// Refuse overwrite unless the remote still matches our baseline. Verify
+  /// readback because some WebDAV providers ignore If-Match/If-None-Match.
+  Future<WebDavEntry> _checkedUpload(
+    VaultDocument document, {
+    required String? expectedHash,
+  }) async {
+    final path = document.path;
+    final targetHash = await _hash(document.bytes);
+    final existing = await _remote.entry(path);
+    if (existing != null) {
+      final currentHash = await _hash(await _remote.download(path));
+      // Retrying an interrupted upload is safe if the exact bytes exist.
+      if (currentHash == targetHash) return existing;
+      if (expectedHash == null || currentHash != expectedHash) {
+        throw WebDavPreconditionFailed(path);
+      }
+    } else if (expectedHash != null) {
+      throw WebDavPreconditionFailed(path);
+    }
+    final parts = path.split('/');
     for (var index = 1; index < parts.length; index++) {
       await _remote.createDirectory(parts.take(index).join('/'));
     }
-    return _remote.upload(document.path, document.bytes);
+    await _remote.upload(path, document.bytes, expectedEtag: existing?.etag);
+    final verified = await _remote.entry(path);
+    if (verified == null ||
+        await _hash(await _remote.download(path)) != targetHash) {
+      throw WebDavPreconditionFailed(path);
+    }
+    return verified;
   }
 
   Future<void> _record(
     String path,
     Uint8List bytes,
     String? etag,
-    Map<String, _SyncRecord> state,
-  ) async {
-    state[path] = _SyncRecord(hash: await _hash(bytes), etag: etag);
+    Map<String, _SyncRecord> state, {
+    WebDavEntry? entry,
+  }) async {
+    state[path] = _SyncRecord(
+      hash: await _hash(bytes),
+      etag: etag,
+      size: entry?.sizeKnown == true ? entry!.size : null,
+      modifiedAt: entry?.modifiedAt,
+    );
     await _store.write(_baseKey(path), bytes);
   }
 
@@ -796,6 +900,7 @@ class SyncEngine {
   String _baseKey(String path) => '__base__:$path';
 
   bool _ignored(String path) =>
+      isLifeLogStoreKey(path) ||
       path == '.obsidian' ||
       path.startsWith('.obsidian/') ||
       path.contains('/.obsidian/') ||
@@ -861,14 +966,39 @@ final class _FileQueueEntry extends _QueuedOperation<SyncResult> {
 }
 
 class _SyncRecord {
-  const _SyncRecord({required this.hash, required this.etag});
+  const _SyncRecord({
+    required this.hash,
+    required this.etag,
+    this.size,
+    this.modifiedAt,
+  });
   final String hash;
   final String? etag;
-  factory _SyncRecord.fromJson(Map<String, Object?> json) =>
-      _SyncRecord(hash: json['hash']! as String, etag: json['etag'] as String?);
-  Map<String, Object?> toJson() => {'hash': hash, 'etag': etag};
-}
+  final int? size;
+  final DateTime? modifiedAt;
 
-extension _FirstOrNull<T> on Iterable<T> {
-  T? get firstOrNull => isEmpty ? null : first;
+  bool matches(WebDavEntry entry) {
+    if (etag != null && entry.etag != null) return etag == entry.etag;
+    if (etag != null || entry.etag != null) return false;
+    return entry.sizeKnown &&
+        size != null &&
+        size! >= 0 &&
+        size == entry.size &&
+        modifiedAt != null &&
+        modifiedAt!.millisecondsSinceEpoch != 0 &&
+        modifiedAt!.isAtSameMomentAs(entry.modifiedAt);
+  }
+
+  factory _SyncRecord.fromJson(Map<String, Object?> json) => _SyncRecord(
+    hash: json['hash']! as String,
+    etag: json['etag'] as String?,
+    size: json['size'] as int?,
+    modifiedAt: DateTime.tryParse(json['modifiedAt']?.toString() ?? ''),
+  );
+  Map<String, Object?> toJson() => {
+    'hash': hash,
+    'etag': etag,
+    'size': size,
+    'modifiedAt': modifiedAt?.toUtc().toIso8601String(),
+  };
 }

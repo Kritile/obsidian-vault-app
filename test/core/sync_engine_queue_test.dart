@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dio/dio.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/sync/sync_engine.dart';
 import 'package:pavel_vault/src/core/sync/sync_models.dart';
@@ -165,11 +166,11 @@ void main() {
   });
 
   test('failed local deletion remains as delete operation in outbox', () async {
-    final engine = SyncEngine(
-      local: _MemoryVault(),
-      store: _MemoryStore(),
-      remote: _FailingDeleteWebDav(),
-    );
+    final local = _MemoryVault();
+    final remote = _FailingDeleteWebDav()..put('deleted.md', 'a');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    await local.delete('deleted.md');
 
     await expectLater(
       engine.synchronizeDelete('deleted.md'),
@@ -180,6 +181,96 @@ void main() {
     expect(engine.queue.single.state, SyncQueueState.error);
     expect(engine.queue.single.retryable, isTrue);
   });
+
+  test('unchanged metadata sync performs no payload reads or GET', () async {
+    final local = _MetadataVault();
+    final remote = _FakeWebDav()..put('existing.bin', 'body');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    local.reads = 0;
+    remote.downloads.clear();
+    final result = await engine.synchronize();
+    expect(result.downloaded, 0);
+    expect(local.reads, 0);
+    expect(local.lists, 0);
+    expect(remote.downloads, isEmpty);
+  });
+
+  test('no ETag uses modification time and size, detects changed bytes', () async {
+    final local = _MetadataVault();
+    final remote = _FakeWebDav()..withoutEtags = true;
+    remote.put('note.md', 'first');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    remote.downloads.clear();
+    await engine.synchronize();
+    expect(remote.downloads, isEmpty);
+    remote.put('note.md', 'other');
+    expect((await engine.synchronize()).downloaded, 1);
+    expect((await local.read('note.md'))?.text, 'other');
+  });
+
+  test('missing local object is restored, not deleted from WebDAV', () async {
+    final local = _MetadataVault();
+    final remote = _FakeWebDav()..put('note.md', 'original');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    await local.delete('note.md');
+    expect((await engine.synchronize()).downloaded, 1);
+    expect((await local.read('note.md'))?.text, 'original');
+    expect(remote.values.containsKey('note.md'), isTrue);
+  });
+
+  test('remote deletion retains local bytes until explicit resolution', () async {
+    final local = _MetadataVault();
+    final remote = _FakeWebDav()..put('note.md', 'original');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    remote.values.remove('note.md');
+    final result = await engine.synchronize();
+    expect(result.conflicts.single.path, 'note.md');
+    expect((await local.read('note.md'))?.text, 'original');
+    expect(remote.uploads, isEmpty);
+  });
+
+  test('point upload checks content even if server ignores conditions', () async {
+    final local = _MetadataVault();
+    final remote = _FakeWebDav()..put('note.md', 'base');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    local.put('note.md', 'local');
+    remote.put('note.md', 'other');
+    final result = await engine.synchronizeFile('note.md');
+    expect(result.conflicts.single.path, 'note.md');
+    expect(utf8.decode(remote.values['note.md']!), 'other');
+    expect(remote.uploads, isEmpty);
+  });
+
+  test('interrupted upload recognized by exact remote content on recovery', () async {
+    final local = _MemoryVault()..put('note.md', 'local');
+    final store = _MemoryStore();
+    final remote = _FakeWebDav()..failAfterUpload = true;
+    final engine = SyncEngine(local: local, store: store, remote: remote);
+    await expectLater(engine.synchronizeFile('note.md'), throwsA(isA<DioException>()));
+    await engine.close();
+    final reopened = SyncEngine(local: local, store: store, remote: remote);
+    await reopened.restorePending();
+    await reopened.close();
+    expect(remote.uploads, hasLength(1));
+    expect(reopened.queue, isEmpty);
+  });
+
+  test('explicit deletion refuses changed remote and preserves it', () async {
+    final local = _MemoryVault();
+    final remote = _FakeWebDav()..put('note.md', 'base');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    await local.delete('note.md');
+    remote.put('note.md', 'other');
+    await expectLater(engine.synchronizeDelete('note.md'), throwsA(isA<WebDavPreconditionFailed>()));
+    expect(utf8.decode(remote.values['note.md']!), 'other');
+  });
+
 }
 
 class _NoSpace extends StorageCapacityService {
@@ -208,15 +299,6 @@ class _FailingWebDav extends _FakeWebDav {
 }
 
 class _FailingDeleteWebDav extends _FakeWebDav {
-  @override
-  Future<WebDavEntry?> entry(String path) async => WebDavEntry(
-    path: path,
-    isDirectory: false,
-    modifiedAt: DateTime(2026),
-    size: 1,
-    etag: 'old',
-  );
-
   @override
   Future<void> delete(String path, {String? expectedEtag}) async {
     throw DioException(
@@ -266,6 +348,33 @@ class _MemoryVault implements VaultRepository {
   }
 }
 
+class _MetadataVault extends _MemoryVault implements MetadataVaultRepository {
+  int reads = 0;
+  int lists = 0;
+
+  @override
+  Future<List<VaultDocument>> list() async {
+    lists++;
+    return super.list();
+  }
+
+  @override
+  Future<VaultDocument?> read(String path) async {
+    reads++;
+    return super.read(path);
+  }
+
+  @override
+  Future<List<VaultFileMetadata>> listMetadata() async => [
+    for (final document in _documents.values)
+      VaultFileMetadata(
+        path: document.path,
+        size: document.bytes.length,
+        contentHash: base64UrlEncode((await Sha256().hash(document.bytes)).bytes),
+      ),
+  ];
+}
+
 class _MemoryStore extends EncryptedObjectStore {
   final Map<String, Uint8List> _values = {};
 
@@ -301,18 +410,42 @@ class _FakeWebDav extends WebDavClient {
   final List<String> downloads = [];
   List<WebDavEntry> entries = const [];
   var quotaCalls = 0;
+  final values = <String, Uint8List>{};
+  final revisions = <String, int>{};
+  bool withoutEtags = false;
+  bool failAfterUpload = false;
+
+  void put(String path, String value) {
+    values[path] = Uint8List.fromList(utf8.encode(value));
+    revisions[path] = (revisions[path] ?? 0) + 1;
+  }
+
+  @override
+  Future<WebDavEntry?> entry(String path) async {
+    final bytes = values[path];
+    if (bytes == null) return null;
+    final version = revisions[path] ?? 1;
+    return WebDavEntry(
+      path: path,
+      isDirectory: false,
+      modifiedAt: DateTime.utc(2026, 1, 1, 0, 0, version),
+      size: bytes.length,
+      etag: withoutEtags ? null : 'etag-$version',
+    );
+  }
+
 
   @override
   Future<List<WebDavEntry>> listTree() async {
     if (!listStarted.isCompleted) listStarted.complete();
     await listGate?.future;
-    return entries;
+    return [...entries, for (final path in values.keys) (await entry(path))!];
   }
 
   @override
   Future<Uint8List> download(String path) async {
     downloads.add(path);
-    return Uint8List(1024);
+    return Uint8List.fromList(values[path] ?? Uint8List(1024));
   }
 
   @override
@@ -330,9 +463,23 @@ class _FakeWebDav extends WebDavClient {
     uploads.add(Uint8List.fromList(bytes));
     if (!uploadStarted.isCompleted) uploadStarted.complete();
     if (uploads.length == 1) await firstUploadGate?.future;
-    return 'etag-${uploads.length}';
+    values[path] = Uint8List.fromList(bytes);
+    revisions[path] = (revisions[path] ?? 0) + 1;
+    if (failAfterUpload) {
+      failAfterUpload = false;
+      throw DioException(
+        requestOptions: RequestOptions(path: path),
+        type: DioExceptionType.connectionError,
+      );
+    }
+    return (await entry(path))?.etag;
   }
 
   @override
   Future<void> createDirectory(String path) async {}
+
+  @override
+  Future<void> delete(String path, {String? expectedEtag}) async {
+    values.remove(path);
+  }
 }

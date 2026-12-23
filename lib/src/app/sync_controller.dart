@@ -147,10 +147,43 @@ class SyncController extends ChangeNotifier {
     });
   }
 
+  Future<void> _lifeQueue = Future<void>.value();
+  Future<void> _captureLife(String type, String path, {String oldPath = ''}) {
+    final sourceStore = _vault.store;
+    final operation = _lifeQueue.then((_) async {
+      try {
+        if (!identical(sourceStore, _vault.store)) return;
+        final recorded = await _vault.recordLifeFileEvent(
+          type: type,
+          path: path,
+          oldPath: oldPath,
+        );
+        if (recorded != null && _engine != null) {
+          final result = await _engine!.synchronizeFile(recorded);
+          conflicts = [
+            ...conflicts.where((item) => item.path != recorded),
+            ...result.conflicts,
+          ];
+        }
+      } catch (error) {
+        AppLog.warning(
+          'LifeLog',
+          'Не удалось сохранить техническую запись: $error',
+        );
+      }
+    });
+    _lifeQueue = operation;
+    return operation;
+  }
+
   Future<void> saveNote(String path, String source) async {
     _beginOperation();
     try {
+      final previous = await _vault.read(path);
       await _vault.saveLocal(path, source);
+      if (previous != null && previous.text != source) {
+        unawaited(_captureLife('edit', path));
+      }
       await onVaultChanged?.call();
       final engine = _engine;
       if (engine == null) {
@@ -221,6 +254,10 @@ class SyncController extends ChangeNotifier {
     _beginOperation();
     try {
       final changed = await _vault.moveNote(from, to);
+      final destination = to.toLowerCase().endsWith('.md') ? to : '$to.md';
+      if (from.startsWith('Archive/') != destination.startsWith('Archive/')) {
+        unawaited(_captureLife('archive', destination, oldPath: from));
+      }
       await onVaultChanged?.call();
       final engine = _engine;
       if (engine == null) return;
@@ -264,6 +301,7 @@ class SyncController extends ChangeNotifier {
   Future<void> close() async {
     _retryTimer?.cancel();
     _retryTimer = null;
+    await _lifeQueue;
     final engine = _engine;
     _engine = null;
     notifyListeners();

@@ -2,7 +2,11 @@ name: Flutter CI
 
 on:
   push:
+    branches: ["**", "!release/**"]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   quality:
@@ -30,19 +34,21 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build apk --release
+        env:
+          VELLUM_PREVIEW_PACKAGE_SUFFIX: preview.v0_0_0
       - uses: actions/upload-artifact@v4
         with:
-          name: vellum-android
+          name: vellum-android-test
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
 
   release-linux:
     needs: quality
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux build dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.44.7
@@ -58,7 +64,7 @@ jobs:
 
   release-windows:
     needs: quality
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2

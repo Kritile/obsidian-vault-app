@@ -14,6 +14,22 @@ enum VaultEntityType {
   attachment,
 }
 
+class VaultFileMetadata {
+  const VaultFileMetadata({
+    required this.path,
+    required this.contentHash,
+    required this.size,
+    this.modifiedAt,
+    this.etag,
+  });
+
+  final String path;
+  final String? contentHash;
+  final int? size;
+  final DateTime? modifiedAt;
+  final String? etag;
+}
+
 class VaultDocument {
   const VaultDocument({
     required this.path,
@@ -21,6 +37,7 @@ class VaultDocument {
     required this.modifiedAt,
     this.etag,
     this.contentHash,
+    this.metadataOnly = false,
   });
 
   final String path;
@@ -28,6 +45,7 @@ class VaultDocument {
   final DateTime modifiedAt;
   final String? etag;
   final String? contentHash;
+  final bool metadataOnly;
 
   bool get isMarkdown => path.toLowerCase().endsWith('.md');
   bool get isBase => path.toLowerCase().endsWith('.base');
@@ -42,12 +60,14 @@ class VaultDocument {
     DateTime? modifiedAt,
     String? etag,
     String? contentHash,
+    bool? metadataOnly,
   }) => VaultDocument(
     path: path,
     bytes: bytes ?? this.bytes,
     modifiedAt: modifiedAt ?? this.modifiedAt,
     etag: etag ?? this.etag,
     contentHash: contentHash ?? this.contentHash,
+    metadataOnly: metadataOnly ?? this.metadataOnly,
   );
 }
 
