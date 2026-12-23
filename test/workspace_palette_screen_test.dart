@@ -24,8 +24,9 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Monstera');
     await tester.pumpAndSettle(const Duration(milliseconds: 200));
     expect(tester.takeException(), isNull);
-    expect(find.text('Monstera'), findsOneWidget);
-    await tester.tap(find.text('Monstera'));
+    final noteTile = find.widgetWithText(ListTile, 'Monstera');
+    expect(noteTile, findsOneWidget);
+    await tester.tap(noteTile);
     await tester.pumpAndSettle();
     expect(selection?.notePath, 'Notes/Plant.md');
   });
