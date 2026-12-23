@@ -57,6 +57,7 @@ bool isInternalVaultStoreKey(String key) {
 bool isLocalVaultPreferenceKey(String key) =>
     key == '__attachment_offline_policy_v1__' ||
     key == '__vellum_life_device_v1__' ||
+    key == '__vellum_workspace_pins_v1__' ||
     (!key.contains('/') &&
         !key.contains('.') &&
         (key.startsWith('__vellum_life_log_') ||

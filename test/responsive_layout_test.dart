@@ -48,6 +48,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('More command center cards fit Fold cover width', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(240, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [vaultControllerProvider.overrideWith((ref) => VaultController())],
+      child: const MaterialApp(home: AppShell()),
+    ));
+    await tester.pumpAndSettle();
+    tester.widget<NavigationBar>(find.byType(NavigationBar)).onDestinationSelected!(3);
+    await tester.pumpAndSettle();
+    expect(find.text('Командный центр'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('page header does not overflow on Fold cover width', (
     tester,
   ) async {

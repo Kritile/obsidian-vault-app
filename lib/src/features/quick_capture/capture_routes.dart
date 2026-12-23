@@ -67,20 +67,26 @@ void _message(BuildContext context, String message) {
   )?.showSnackBar(SnackBar(content: Text(message)));
 }
 
-enum _QuickAction { note, scan, paste }
+enum _QuickAction { note, scan, paste, command }
 
-Future<void> showQuickActions(
+Future<bool> showQuickActions(
   BuildContext context,
   WidgetRef ref,
   QuickCaptureBridge bridge,
 ) async {
-  if (!_canOpen(ref)) return;
+  if (!_canOpen(ref)) return false;
   final action = await showModalBottomSheet<_QuickAction>(
     context: context,
     showDragHandle: true,
     builder: (context) => SafeArea(
       child: Wrap(
         children: [
+          ListTile(
+            leading: const Icon(Icons.search),
+            title: const Text('Командный центр'),
+            subtitle: const Text('Найти заметку или действие'),
+            onTap: () => Navigator.pop(context, _QuickAction.command),
+          ),
           ListTile(
             leading: const Icon(Icons.note_add_outlined),
             title: const Text('Быстрая заметка'),
@@ -105,7 +111,7 @@ Future<void> showQuickActions(
       ),
     ),
   );
-  if (!context.mounted || !_canOpen(ref)) return;
+  if (!context.mounted || !_canOpen(ref)) return false;
   switch (action) {
     case _QuickAction.note:
       await showQuickNote(context);
@@ -113,9 +119,12 @@ Future<void> showQuickActions(
       await openQrScanner(context, ref, bridge);
     case _QuickAction.paste:
       await _pasteQr(context, ref);
+    case _QuickAction.command:
+      return true;
     case null:
-      return;
+      return false;
   }
+  return false;
 }
 
 Future<void> openQrScanner(
