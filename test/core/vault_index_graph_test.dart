@@ -5,6 +5,19 @@ import 'package:pavel_vault/src/core/vault/vault_index.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 void main() {
+  test('explicit and same-folder paths beat ambiguous basenames', () {
+    final parser = ObsidianParser();
+    final index = VaultIndex(parser, WorkEntryCodec())..rebuild([
+      _document(parser, 'Areas/Alpha.md', '# Alpha'),
+      _document(parser, 'Notes/Alpha.md', '# Alpha'),
+    ]);
+    expect(index.resolveLink('Areas/Alpha', fromPath: 'Notes/Today.md')?.document.path,
+        'Areas/Alpha.md');
+    expect(index.resolveLink('Alpha', fromPath: 'Notes/Today.md')?.document.path,
+        'Notes/Alpha.md');
+    expect(index.resolveLink('Alpha', fromPath: 'Daily/Today.md'), isNull);
+  });
+
   test('resolves aliases and builds backlinks and related notes', () {
     final parser = ObsidianParser();
     final index = VaultIndex(parser, WorkEntryCodec());
