@@ -9,6 +9,7 @@ import '../../core/vault/life_history_cache.dart';
 import '../../core/crypto/encrypted_object_store.dart';
 import 'life_log_export_dialog.dart';
 import 'life_log_week_strip.dart';
+import 'life_entity_picker.dart';
 import '../../shared/app_motion.dart';
 import '../daily/create_daily_note_screen.dart';
 import '../daily/training_form_screen.dart';
@@ -747,21 +748,8 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
         .notes
         .where(s.includes)
         .toList();
-    final n = await showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      builder: (c) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            for (final n in notes)
-              ListTile(
-                title: Text(lifeTitle(n)),
-                onTap: () => Navigator.pop(c, n),
-              ),
-          ],
-        ),
-      ),
+    final n = await showLifeEntityPicker(
+      context, title: s.title, notes: notes,
     );
     if (n != null && context.mounted && current()) {
       await showCollectionAction(context, ref, s, n);
