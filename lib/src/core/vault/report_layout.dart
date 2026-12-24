@@ -151,7 +151,7 @@ class ReportBlockDefinition {
     if (targetRange.configured) 'targetRange': targetRange.toJson(),
     'showOnDashboard': showOnDashboard,
     'requiredFields': requiredFields,
-    'updatedAt': (updatedAt ?? DateTime.now().toUtc()).toIso8601String(),
+    if (updatedAt != null) 'updatedAt': updatedAt!.toUtc().toIso8601String(),
   };
 
   factory ReportBlockDefinition.fromJson(Map<String, Object?> json) {
@@ -208,11 +208,13 @@ class ReportBlockDefinition {
 }
 
 class ReportLayoutConfig {
-  const ReportLayoutConfig({required this.blocks, this.version = 2});
+  const ReportLayoutConfig({required this.blocks, this.version = 2, this.deleted = const {}, this.orderUpdatedAt});
 
   static const path = '.pavel-vault/reports-layout.v1.json';
   final int version;
   final List<ReportBlockDefinition> blocks;
+  final Map<String,DateTime> deleted;
+  final DateTime? orderUpdatedAt;
 
   static ReportLayoutConfig defaults() => ReportLayoutConfig(
     blocks: const [
@@ -232,65 +234,105 @@ class ReportLayoutConfig {
   String encode() => const JsonEncoder.withIndent('  ').convert({
     'version': version,
     'blocks': blocks.map((item) => item.toJson()).toList(),
+    if (deleted.isNotEmpty) 'deleted': {
+      for (final id in (deleted.keys.toList()..sort())) id:deleted[id]!.toUtc().toIso8601String(),
+    },
+    if (orderUpdatedAt != null) 'orderUpdatedAt': orderUpdatedAt!.toUtc().toIso8601String(),
   });
 
   factory ReportLayoutConfig.decode(String source) {
     final json = jsonDecode(source) as Map<String, Object?>;
     final blocks = (json['blocks'] as List? ?? const [])
         .whereType<Map>()
-        .map(
-          (item) =>
-              ReportBlockDefinition.fromJson(Map<String, Object?>.from(item)),
-        )
+        .map((item) => ReportBlockDefinition.fromJson(Map<String, Object?>.from(item)))
         .where((item) => item.id.isNotEmpty)
-        .toList(growable: false);
-    if (blocks.isEmpty) throw const FormatException('Empty report layout');
-    return ReportLayoutConfig(
-      version: 2,
-      blocks: blocks,
-    );
-  }
-
-  static ReportLayoutConfig merge(
-    ReportLayoutConfig local,
-    ReportLayoutConfig remote,
-  ) {
-    final selected = <String, ReportBlockDefinition>{};
-    for (final block in [...local.blocks, ...remote.blocks]) {
-      final current = selected[block.id];
-      final currentDate =
-          current?.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-      final candidateDate =
-          block.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-      if (current == null || candidateDate.isAfter(currentDate)) {
-        selected[block.id] = block;
+        .toList(growable:false);
+    final deleted = <String,DateTime>{};
+    final rawDeleted=json['deleted'];
+    if(rawDeleted is Map){
+      for(final entry in rawDeleted.entries){
+        final id=entry.key.toString();
+        final date=DateTime.tryParse(entry.value.toString());
+        if(id.isNotEmpty&&date!=null)deleted[id]=date;
       }
     }
-    final localNewest = local.blocks
-        .map((item) => item.updatedAt)
-        .whereType<DateTime>()
-        .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
-    final remoteNewest = remote.blocks
-        .map((item) => item.updatedAt)
-        .whereType<DateTime>()
-        .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
-    final preferred =
-        remoteNewest != null &&
-            (localNewest == null || remoteNewest.isAfter(localNewest))
-        ? remote.blocks
-        : local.blocks;
-    final order = [
-      ...preferred.map((item) => item.id),
-      ...selected.keys.where((id) => !preferred.any((item) => item.id == id)),
+    if (blocks.isEmpty&&deleted.isEmpty) throw const FormatException('Empty report layout');
+    return ReportLayoutConfig(version:2,blocks:blocks,deleted:deleted,
+      orderUpdatedAt:DateTime.tryParse(json['orderUpdatedAt']?.toString()??''));
+  }
+
+  /// Timestamp actual edits and removals, not the act of serialization.
+  /// This preserves untouched legacy blocks and explicit deletion across devices.
+  ReportLayoutConfig withEdits(ReportLayoutConfig desired,{DateTime? now}){
+    final stamp=(now??DateTime.now()).toUtc();
+    final previous={for(final block in blocks)block.id:block};
+    final nextIds=desired.blocks.map((block)=>block.id).toList();
+    if(nextIds.toSet().length!=nextIds.length)throw ArgumentError('Duplicate report block ID');
+    final tombstones=Map<String,DateTime>.of(deleted);
+    for(final id in previous.keys.where((id)=>!nextIds.contains(id))){
+      final former=tombstones[id];
+      if(former==null||stamp.isAfter(former))tombstones[id]=stamp;
+    }
+    String content(ReportBlockDefinition block){
+      final value=block.toJson()..remove('updatedAt');
+      return jsonEncode(value);
+    }
+    final next=<ReportBlockDefinition>[];
+    for(final item in desired.blocks){
+      final old=previous[item.id];
+      if(old!=null&&content(old)==content(item)){
+        next.add(old);
+      }else{
+        next.add(item.copyWith(updatedAt:stamp));
+      }
+    }
+    final orderChanged=blocks.map((block)=>block.id).join('\u001f')!=nextIds.join('\u001f');
+    return ReportLayoutConfig(version:version>desired.version?version:desired.version,
+      blocks:next,deleted:tombstones,orderUpdatedAt:orderChanged?stamp:orderUpdatedAt);
+  }
+
+  static ReportLayoutConfig merge(ReportLayoutConfig local,ReportLayoutConfig remote){
+    final selected=<String,ReportBlockDefinition>{};
+    final epoch=DateTime.fromMillisecondsSinceEpoch(0,isUtc:true);
+    final deleted=<String,DateTime>{};
+    for(final config in [local,remote]){
+      for(final entry in config.deleted.entries){
+        final previous=deleted[entry.key];
+        if(previous==null||entry.value.isAfter(previous))deleted[entry.key]=entry.value;
+      }
+      for(final block in config.blocks){
+        final current=selected[block.id];
+        final currentDate=current?.updatedAt??epoch,candidateDate=block.updatedAt??epoch;
+        if(current==null||candidateDate.isAfter(currentDate)||
+            (candidateDate.isAtSameMomentAs(currentDate)&&
+            jsonEncode(block.toJson()).compareTo(jsonEncode(current.toJson()))>0)){
+          selected[block.id]=block;
+        }
+      }
+    }
+    selected.removeWhere((id,block){
+      final stamp=deleted[id];
+      return stamp!=null&&!(block.updatedAt??epoch).isAfter(stamp);
+    });
+    DateTime newest(ReportLayoutConfig config)=>config.orderUpdatedAt??
+      config.blocks.map((block)=>block.updatedAt??epoch).fold<DateTime>(epoch,(a,b)=>a.isAfter(b)?a:b);
+    final localOrder=newest(local),remoteOrder=newest(remote);
+    String orderKey(ReportLayoutConfig config)=>config.blocks.map((block)=>block.id).join('\u001f');
+    final preferred=remoteOrder.isAfter(localOrder)||
+        (remoteOrder.isAtSameMomentAs(localOrder)&&orderKey(remote).compareTo(orderKey(local))>0)?remote:local;
+    final order=[
+      ...preferred.blocks.map((block)=>block.id).where(selected.containsKey),
+      ...(selected.keys.where((id)=>!preferred.blocks.any((block)=>block.id==id)).toList()..sort()),
     ];
     return ReportLayoutConfig(
-      version: local.version > remote.version ? local.version : remote.version,
-      blocks: order.map((id) => selected[id]!).toList(growable: false),
+      version:local.version>remote.version?local.version:remote.version,
+      blocks:order.map((id)=>selected[id]!).toList(growable:false),deleted:deleted,
+      orderUpdatedAt:preferred.orderUpdatedAt,
     );
   }
 
-  ReportLayoutConfig copyWith({List<ReportBlockDefinition>? blocks}) =>
-      ReportLayoutConfig(version: version, blocks: blocks ?? this.blocks);
+  ReportLayoutConfig copyWith({List<ReportBlockDefinition>? blocks})=>
+      ReportLayoutConfig(version:version,blocks:blocks??this.blocks,deleted:deleted,orderUpdatedAt:orderUpdatedAt);
 }
 
 class ReportFormula {

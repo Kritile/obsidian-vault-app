@@ -2,6 +2,46 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/core/vault/report_layout.dart';
 
 void main() {
+
+  test('actual edits stamp changed blocks and record removals without touching unchanged blocks',(){
+    final old=DateTime.utc(2026,12,23),now=DateTime.utc(2026,12,24);
+    final first=ReportBlockDefinition(id:'a',title:'A',kind:'custom',updatedAt:old);
+    final second=ReportBlockDefinition(id:'b',title:'B',kind:'custom',updatedAt:old);
+    final third=ReportBlockDefinition(id:'c',title:'C',kind:'custom',updatedAt:old);
+    final before=ReportLayoutConfig(blocks:[first,second,third],orderUpdatedAt:old);
+    final desired=ReportLayoutConfig(blocks:[third,first.copyWith(title:'Changed')]);
+    final edited=before.withEdits(desired,now:now);
+    expect(edited.blocks.first.updatedAt,old);
+    expect(edited.blocks.last.updatedAt,now);
+    expect(edited.deleted['b'],now);
+    expect(edited.orderUpdatedAt,now);
+    expect(ReportLayoutConfig.merge(edited,before).encode(),ReportLayoutConfig.merge(before,edited).encode());
+    expect(edited.withEdits(edited,now:now.add(const Duration(days:1))).encode(),edited.encode());
+  });
+
+
+  test('serializing unchanged default report layout never invents edit timestamps',()async{
+    final source=ReportLayoutConfig.defaults();
+    final first=source.encode();
+    await Future<void>.delayed(const Duration(milliseconds:2));
+    expect(source.encode(),first);
+    expect(ReportLayoutConfig.decode(first).blocks.every((block)=>block.updatedAt==null),isTrue);
+  });
+
+  test('newer explicit deletion survives concurrent layout merge; later recreation survives tombstone',(){
+    final old=DateTime.utc(2026,12,23),deleted=DateTime.utc(2026,12,24),recreated=DateTime.utc(2026,12,25);
+    final overview=ReportBlockDefinition(id:'overview',title:'Overview',kind:'overview',updatedAt:old);
+    final custom=ReportBlockDefinition(id:'custom',title:'Custom',kind:'custom',updatedAt:old);
+    final local=ReportLayoutConfig(blocks:[overview],deleted:{'custom':deleted},orderUpdatedAt:deleted);
+    final remote=ReportLayoutConfig(blocks:[overview,custom]);
+    final merged=ReportLayoutConfig.merge(local,remote);
+    expect(merged.blocks.map((b)=>b.id),['overview']);
+    expect(ReportLayoutConfig.decode(merged.encode()).deleted['custom'],deleted);
+    final later=ReportLayoutConfig(blocks:[custom.copyWith(updatedAt:recreated),overview],orderUpdatedAt:recreated);
+    final restored=ReportLayoutConfig.merge(merged,later);
+    expect(restored.blocks.map((b)=>b.id),['custom','overview']);
+  });
+
   test('report layout round-trips standard and custom blocks', () {
     final source = ReportLayoutConfig(
       blocks: [

@@ -35,6 +35,25 @@ Future<(VaultController,_RaceSync,ReportController)> fixture()async{
   return(vault,sync,report);
 }
 void main(){
+
+  test('saving layout records removed blocks and keeps unchanged bytes stable',()async{
+    final (vault,_,report)=await fixture();
+    final prior=ReportLayoutConfig(blocks:[
+      const ReportBlockDefinition(id:'daily',title:'Daily',kind:'daily'),
+      ReportBlockDefinition(id:'custom',title:'Removed',kind:'custom',updatedAt:DateTime.utc(2026,12,23)),
+    ]);
+    await vault.saveLocal(ReportLayoutConfig.path,prior.encode());
+    await report.refresh();
+    await report.saveLayout(const ReportLayoutConfig(blocks:[ReportBlockDefinition(id:'daily',title:'Daily',kind:'daily')]));
+    final updated=ReportLayoutConfig.decode((await vault.read(ReportLayoutConfig.path))!.text);
+    expect(updated.deleted.containsKey('custom'),isTrue);
+    expect(ReportLayoutConfig.merge(updated,prior).blocks.map((b)=>b.id),['daily']);
+    final saved=(await vault.read(ReportLayoutConfig.path))!;
+    await report.saveLayout(updated);
+    expect((await vault.read(ReportLayoutConfig.path))!.text,saved.text);
+    expect((await vault.read(ReportLayoutConfig.path))!.modifiedAt,saved.modifiedAt);
+  });
+
   setUpAll(()=>initializeDateFormatting('ru'));
   test('periodic report cannot overwrite a report created by another device at write boundary',()async{
     final (vault,sync,report)=await fixture();
