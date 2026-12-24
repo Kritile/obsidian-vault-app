@@ -9,14 +9,33 @@ import 'app_shell.dart';
 import 'providers.dart';
 import '../core/cache/storage_models.dart';
 
-class PavelVaultApp extends ConsumerWidget {
+class PavelVaultApp extends ConsumerStatefulWidget {
   const PavelVaultApp({super.key});
+  @override
+  ConsumerState<PavelVaultApp> createState()=>_PavelVaultAppState();
+}
+
+class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindingObserver {
+  bool _hasPresentedUnlocked=false;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  void initState(){
+    super.initState();WidgetsBinding.instance.addObserver(this);
+  }
+  @override
+  void dispose(){
+    WidgetsBinding.instance.removeObserver(this);super.dispose();
+  }
+  @override
+  Future<bool> didPopRoute()async=>mounted&&ref.read(sessionControllerProvider).locked;
+
+  @override
+  Widget build(BuildContext context) {
     final session = ref.watch(sessionControllerProvider);
     final settings = ref.watch(settingsControllerProvider);
     final sync = ref.watch(syncControllerProvider);
+    final locked=session.initialized&&session.locked;
+    if(session.initialized&&!locked)_hasPresentedUnlocked=true;
     return MaterialApp(
       title: 'Vellum',
       debugShowCheckedModeBanner: false,
@@ -34,8 +53,8 @@ class PavelVaultApp extends ConsumerWidget {
             child: child ?? const SizedBox.expand(),
           ),
         );
-        final progress = sync.progress;
-        final notice = sync.operationNotice;
+        final progress = locked||!session.initialized?null:sync.progress;
+        final notice = locked||!session.initialized?null:sync.operationNotice;
 
         // Keep this hierarchy stable even when progress/notice values change.
         // Reparenting the Navigator while a route is being popped temporarily
@@ -43,7 +62,18 @@ class PavelVaultApp extends ConsumerWidget {
         return Stack(
           fit: StackFit.expand,
           children: [
-            content,
+            // Keep the entire route tree mounted to preserve unsaved drafts, but
+            // never expose a pushed note/dialog, pointer, focus or semantics while locked.
+            Offstage(offstage:locked,child:TickerMode(enabled:!locked,child:
+              ExcludeSemantics(excluding:locked,child:ExcludeFocus(excluding:locked,child:
+                IgnorePointer(ignoring:locked,child:content))))),
+            if(locked)Positioned.fill(child:HeroControllerScope.none(
+              // EditableText needs its own Overlay; the private Navigator remains offstage.
+              child:Navigator(onGenerateRoute:(_)=>PageRouteBuilder<void>(
+                transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
+                pageBuilder:(_,_,_)=>const PopScope(canPop:false,child:AppLockScreen()),
+              )),
+            )),
             if (progress != null) SyncProgressOverlay(progress: progress,
               onStop: sync.fullSyncActive ? sync.stopFullSync : null,
               stopping: sync.fullSyncStopping),
@@ -78,10 +108,8 @@ class PavelVaultApp extends ConsumerWidget {
           ],
         );
       },
-      home: !session.initialized
+      home: !session.initialized || (locked&&!_hasPresentedUnlocked)
           ? const _LoadingScreen()
-          : session.locked
-          ? const AppLockScreen()
           : session.webDav == null && !session.localWorkspaceActive
           ? const ConnectScreen()
           : const AppShell(),
