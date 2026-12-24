@@ -84,7 +84,9 @@ ObsidianQrTarget? parseObsidianQr(String raw) {
     final id = stable ? query['vellum_id']!.single : null;
     final collection = stable ? query['vellum_section']!.single : null;
     if (stable && (!validCollectionLabelId(id!) ||
-        (collection != 'arachnids' && collection != 'plants'))) return null;
+        (collection != 'arachnids' && collection != 'plants'))) {
+      return null;
+    }
     return ObsidianQrTarget(vault,file.toLowerCase().endsWith('.md') ? file : '$file.md',
       collection:collection,specimenId:id);
 
