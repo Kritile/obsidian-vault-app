@@ -225,7 +225,11 @@ class _ConflictDialogState extends State<_ConflictDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!review.textEditable)
+          if (widget.conflict.localMissing || widget.conflict.remoteMissing)
+            Text(widget.conflict.remoteMissing
+                ? 'Файл отсутствует на сервере. Принять удаление означает удалить локальную копию. Восстановление вернёт локальную версию на сервер.'
+                : 'Локальная копия отсутствует. Принять удаление означает удалить серверную копию. Восстановление вернёт её локально.')
+          else if (!review.textEditable)
             Text('Двоичный файл или текст неизвестной кодировки. '
                 'Выберите целую версию без преобразования.\n'
                 'Локальная: ${widget.conflict.local.length} байт\n'
@@ -278,8 +282,12 @@ class _ConflictDialogState extends State<_ConflictDialog> {
     ),
     actions: [
       TextButton(onPressed: () => finish(ConflictResolution.deferred), child: const Text('Отложить')),
-      TextButton(onPressed: () => finish(ConflictResolution.remote), child: const Text('Серверная')),
-      TextButton(onPressed: () => finish(ConflictResolution.local), child: const Text('Локальная')),
+      TextButton(onPressed: () => finish(ConflictResolution.remote),
+        child: Text(widget.conflict.remoteMissing ? 'Принять удаление' :
+          widget.conflict.localMissing ? 'Восстановить локально' : 'Серверная')),
+      TextButton(onPressed: () => finish(ConflictResolution.local),
+        child: Text(widget.conflict.localMissing ? 'Принять удаление' :
+          widget.conflict.remoteMissing ? 'Восстановить на сервере' : 'Локальная')),
       if (review.textEditable)
         FilledButton(onPressed: () => finish(ConflictResolution.merged), child: const Text('Сохранить итог')),
     ],
