@@ -22,6 +22,22 @@ class _GatedReports extends ReportController{
   }
 }
 void main(){
+  testWidgets('confirmed layout save closes editor after persistence',(tester)async{
+    final reports=_GatedReports();
+    await tester.pumpWidget(ProviderScope(overrides:[reportControllerProvider.overrideWith((ref)=>reports)],
+      child:MaterialApp(home:Scaffold(body:Builder(builder:(context)=>TextButton(
+        onPressed:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const ReportLayoutEditorScreen())),
+        child:const Text('Открыть')))))));
+    await tester.tap(find.text('Открыть'));await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Сохранить раскладку'));await tester.pump();
+    expect(reports.submitted?.blocks,hasLength(2));
+    reports.gate.complete();await tester.pumpAndSettle();
+    expect(find.byType(ReportLayoutEditorScreen),findsNothing);
+    expect(find.text('Открыть'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+
+
   testWidgets('layout editor freezes submitted draft during save and retains it after failure',(tester)async{
     await tester.binding.setSurfaceSize(const Size(240,800));
     addTearDown(()=>tester.binding.setSurfaceSize(null));
