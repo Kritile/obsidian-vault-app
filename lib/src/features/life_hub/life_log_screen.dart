@@ -11,6 +11,7 @@ import 'life_log_export_dialog.dart';
 import 'life_log_week_strip.dart';
 import 'life_entity_picker.dart';
 import 'life_capture_menu.dart';
+import 'life_log_presets.dart';
 import '../../shared/app_motion.dart';
 import '../daily/create_daily_note_screen.dart';
 import '../daily/training_form_screen.dart';
@@ -227,6 +228,63 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
       if(current())setState(()=>compact=next);
     }catch(error){
       if(mounted&&current())ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось сохранить вид: $error')));
+    }finally{
+      if(_currentStore(store,generation))setState(()=>_preferenceSaving=false);
+    }
+  }
+
+  Future<void> _openPresets() async {
+    final store=_settingsStore;
+    if(store==null||!_settingsLoaded||_preferenceSaving)return;
+    final session=ref.read(sessionControllerProvider),profile=session.activeProfileId;
+    final generation=_settingsGeneration;
+    bool current()=>_currentStore(store,generation)&&!session.locked&&!session.busy&&session.activeProfileId==profile;
+    if(!current())return;
+    setState(()=>_preferenceSaving=true);
+    try{
+      final existing=LifeLogPreset.decode(await store.read(lifeLogPresetsKey));
+      if(!mounted||!current())return;
+      final pick=await showLifeLogPresetPicker(context,existing,kindLabels:_types);
+      if(pick==null||!current())return;
+      if(pick.$1==PresetChoice.apply){
+        final selected=pick.$2;
+        if(selected==null)return;
+        setState((){
+          period=selected.period;mode=selected.mode;kind=selected.kind;
+          limit=selected.limit;query='';_searchRevision++;
+          range=selected.range;
+        });
+        return;
+      }
+      if(pick.$1==PresetChoice.save){
+        if(!mounted)return;
+        final name=await showLifeLogPresetName(context,
+          initial:kind.isEmpty?period:'${_types[kind]??kind} · $period');
+        if(name==null||!current())return;
+        final next=LifeLogPreset(name:name,period:period,mode:mode,kind:kind,limit:limit,
+          range:range);
+        final latest=LifeLogPreset.decode(await store.read(lifeLogPresetsKey));
+        if(!current())return;
+        if(latest.length>=12)throw StateError('Можно сохранить до 12 фильтров');
+        if(latest.any((p)=>p.name.toLowerCase()==next.name.toLowerCase())){
+          throw StateError('Фильтр с таким названием уже существует');
+        }
+        await store.write(lifeLogPresetsKey,LifeLogPreset.encode([...latest,next]));
+        if(mounted&&current()) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Фильтр сохранён на устройстве')));
+        }
+      } else {
+        final selected=pick.$2;
+        if(selected==null)return;
+        final latest=LifeLogPreset.decode(await store.read(lifeLogPresetsKey));
+        if(!current())return;
+        await store.write(lifeLogPresetsKey,LifeLogPreset.encode(
+          latest.where((p)=>p.name!=selected.name)));
+      }
+    }catch(error){
+      if(mounted&&current()){
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось изменить фильтры: $error')));
+      }
     }finally{
       if(_currentStore(store,generation))setState(()=>_preferenceSaving=false);
     }
@@ -485,6 +543,11 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                         'Показано ${shown.length} из ${filtered.length}',
                         style: Theme.of(context).textTheme.labelMedium,
                       )),
+                      IconButton(
+                        tooltip: 'Сохранённые фильтры',
+                        icon: const Icon(Icons.bookmarks_outlined),
+                        onPressed: _settingsLoaded&&!_preferenceSaving?_openPresets:null,
+                      ),
                       if (widget.onOpenQuickActions != null)
                         IconButton(
                           tooltip: 'Быстрые действия',
