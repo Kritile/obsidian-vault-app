@@ -10,6 +10,7 @@ import '../../core/crypto/encrypted_object_store.dart';
 import 'life_log_export_dialog.dart';
 import 'life_log_week_strip.dart';
 import 'life_entity_picker.dart';
+import 'life_capture_menu.dart';
 import '../../shared/app_motion.dart';
 import '../daily/create_daily_note_screen.dart';
 import '../daily/training_form_screen.dart';
@@ -658,37 +659,8 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
   final profileId = session.activeProfileId;
   bool current() => context.mounted && vault.ready && identical(vault.store, store) &&
       !session.locked && !session.busy && session.activeProfileId == profileId;
-  final type = await showModalBottomSheet<String>(
-    context: context,
-    showDragHandle: true,
-    builder: (c) => SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        children: [
-          const ListTile(
-            title: Text(
-              'Новая запись',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ),
-          for (final entry in {
-            'event': 'Событие дня',
-            'note': 'Быстрая заметка',
-            'task': 'Задача',
-            'training': 'Тренировка',
-            'daily': 'Дневник',
-            'report': 'Отчёты',
-            'music': 'Трек к загрузке',
-            'collection': 'Растения, пауки и другие коллекции',
-          }.entries)
-            ListTile(
-              leading: Icon(_icon(entry.key)),
-              title: Text(entry.value),
-              onTap: () => Navigator.pop(c, entry.key),
-            ),
-        ],
-      ),
-    ),
+  final type = await showLifeCaptureMenu(
+    context, motion: ref.read(settingsControllerProvider).motionPreference,
   );
   if (type == null || !context.mounted || !current()) return;
   if (type == 'music') {
@@ -725,8 +697,9 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
     );
     return;
   }
-  if (type == 'collection') {
-    final s = await showModalBottomSheet<LifeSection>(
+  if (type == 'collection' || type == 'care:arachnids' || type == 'care:plants') {
+    final directKey = type.startsWith('care:') ? type.substring(5) : null;
+    final s = directKey == null ? await showModalBottomSheet<LifeSection>(
       context: context,
       showDragHandle: true,
       builder: (c) => SafeArea(
@@ -740,7 +713,7 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
           ],
         ),
       ),
-    );
+    ) : lifeSections.where((section) => section.key == directKey).firstOrNull;
     if (s == null || !context.mounted || !current()) return;
     final notes = ref
         .read(vaultControllerProvider)
