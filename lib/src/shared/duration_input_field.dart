@@ -62,7 +62,7 @@ class _DurationInputFieldState extends State<DurationInputField>{
     final result=await showDialog<(int,int)>(context:context,builder:(_)=>_DurationPickerDialog(
       label:widget.label,unit:unit,initial:_parts(original.text),hasValue:original.text.isNotEmpty));
     if(!mounted||result==null||!widget.enabled||!identical(original,widget.controller)||unit!=widget.unit)return;
-    if(result.$1==0&&result.$2==0){original.clear();return;}
+    if(result.$1<0){original.clear();return;}
     original.text=_decimal(result.$1+result.$2/60);
   }
 
@@ -104,18 +104,9 @@ class _DurationPickerDialogState extends State<_DurationPickerDialog>{
   }
   @override
   Widget build(BuildContext context)=>AlertDialog(insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:16),
-    scrollable:true,title:Text(widget.label),content:Form(key:_form,child:LayoutBuilder(builder:(context,constraints){
-      final major=TextFormField(controller:_major,keyboardType:TextInputType.number,
-        decoration:InputDecoration(labelText:widget.unit==DurationValueUnit.hours?'Часы':'Минуты'),
-        validator:(value)=>_whole(value,999));
-      final minor=TextFormField(controller:_minor,keyboardType:TextInputType.number,
-        decoration:InputDecoration(labelText:widget.unit==DurationValueUnit.hours?'Минуты':'Секунды'),
-        validator:(value)=>_whole(value,59));
-      return constraints.maxWidth<240?Column(mainAxisSize:MainAxisSize.min,children:[major,const SizedBox(height:10),minor]):
-        Row(children:[Expanded(child:major),const SizedBox(width:12),Expanded(child:minor)]);
-    })),
+    scrollable:true,title:Text(widget.label),content:Form(key:_form,child:_fields(context)),
     actions:[
-      if(widget.hasValue)TextButton(onPressed:()=>Navigator.pop(context,(0,0)),child:const Text('Очистить')),
+      if(widget.hasValue)TextButton(onPressed:()=>Navigator.pop(context,(-1,0)),child:const Text('Очистить')),
       TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Отмена')),
       FilledButton(onPressed:(){
         if(!_form.currentState!.validate())return;
@@ -123,4 +114,18 @@ class _DurationPickerDialogState extends State<_DurationPickerDialog>{
       },child:const Text('Готово')),
     ],
   );
+  Widget _fields(BuildContext context){
+      final major=TextFormField(controller:_major,keyboardType:TextInputType.number,
+        decoration:InputDecoration(labelText:widget.unit==DurationValueUnit.hours?'Часы':'Минуты'),
+        validator:(value)=>_whole(value,999));
+      final minor=TextFormField(controller:_minor,keyboardType:TextInputType.number,
+        decoration:InputDecoration(labelText:widget.unit==DurationValueUnit.hours?'Минуты':'Секунды'),
+        validator:(value)=>_whole(value,59));
+      // AlertDialog measures intrinsic dimensions; LayoutBuilder in its
+      // content throws on ordinary desktop widths. The screen width is
+      // sufficient to choose the compact arrangement.
+      return MediaQuery.sizeOf(context).width<380
+        ? Column(mainAxisSize:MainAxisSize.min,children:[major,const SizedBox(height:10),minor])
+        : Row(children:[Expanded(child:major),const SizedBox(width:12),Expanded(child:minor)]);
+  }
 }
