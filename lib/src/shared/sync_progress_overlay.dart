@@ -36,7 +36,7 @@ class SyncProgressOverlay extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 18),
-                  LinearProgressIndicator(value: progress.fraction),
+                  LinearProgressIndicator(value: progress.total==0&&progress.completed==0?1:progress.fraction),
                   const SizedBox(height: 12),
                   Text(
                     progress.message,
@@ -46,7 +46,10 @@ class SyncProgressOverlay extends StatelessWidget {
                   if (progress.counter != null) ...[
                     const SizedBox(height: 6),
                     Text(
-                      '${progress.counter} · ${(progress.fraction! * 100).round()}%',
+                      progress.total==0&&progress.completed==0
+                          ? '0 / 0 · Нет файлов'
+                          : '${progress.counter}'
+                            '${progress.fraction==null?'':' · ${(progress.fraction!*100).round()}%'}',
                       style: Theme.of(context).textTheme.labelLarge,
                       textAlign: TextAlign.end,
                     ),
