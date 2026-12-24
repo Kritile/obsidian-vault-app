@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:pavel_vault/src/core/markdown/obsidian_parser.dart';
 import 'package:pavel_vault/src/core/vault/period_report_data.dart';
 import 'package:pavel_vault/src/core/vault/report_layout.dart';
@@ -6,6 +7,7 @@ import 'package:pavel_vault/src/core/vault/report_metrics.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 void main(){
+  setUpAll(()=>initializeDateFormatting('ru'));
   final parser=ObsidianParser();
   final period=ReportPeriod(start:DateTime(2026,7,1),end:DateTime(2026,7,31,23,59),type:'monthly');
   final training=parser.parse(VaultDocument(path:'Areas/Health/Traning/2026-07-19/bike.md',
