@@ -1,5 +1,5 @@
 enum AppThemePreference { system, light, dark }
-enum AppAccentPreference { original, warm, emerald, blue }
+enum AppAccentPreference { original, warm, emerald, blue, typewriter }
 
 enum MotionPreference { expressive, balanced, minimal }
 

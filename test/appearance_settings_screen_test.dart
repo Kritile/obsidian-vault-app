@@ -40,6 +40,12 @@ void main(){
     await tester.tap(emerald);await tester.pumpAndSettle();
     expect(settings.appAccent,AppAccentPreference.emerald);
     expect(tester.widget<ChoiceChip>(emerald).selected,isTrue);
+    final typewriter=find.widgetWithText(ChoiceChip,'Typewriter');
+    await tester.scrollUntilVisible(typewriter,100,scrollable:find.byType(Scrollable).first);
+    await tester.ensureVisible(typewriter);await tester.pumpAndSettle();
+    await tester.tap(typewriter);await tester.pumpAndSettle();
+    expect(settings.appAccent,AppAccentPreference.typewriter);
+    expect(await store.readAppAccent(),AppAccentPreference.typewriter);
     expect(tester.takeException(),isNull);
   });
 }
