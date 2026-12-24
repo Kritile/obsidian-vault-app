@@ -8,6 +8,7 @@ import '../shared/sync_progress_overlay.dart';
 import 'app_shell.dart';
 import 'providers.dart';
 import '../core/cache/storage_models.dart';
+import '../core/sync/sync_models.dart';
 
 class PavelVaultApp extends ConsumerStatefulWidget {
   const PavelVaultApp({super.key});
@@ -17,6 +18,7 @@ class PavelVaultApp extends ConsumerStatefulWidget {
 
 class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindingObserver {
   bool _hasPresentedUnlocked=false;
+  bool _syncMinimized=false;
 
   @override
   void initState(){
@@ -35,6 +37,7 @@ class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindi
     final settings = ref.watch(settingsControllerProvider);
     final sync = ref.watch(syncControllerProvider);
     final locked=session.initialized&&session.locked;
+    if(sync.progress==null||!sync.fullSyncActive)_syncMinimized=false;
     if(session.initialized&&!locked)_hasPresentedUnlocked=true;
     return MaterialApp(
       title: 'Vellum',
@@ -74,12 +77,16 @@ class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindi
                 pageBuilder:(_,_,_)=>const PopScope(canPop:false,child:AppLockScreen()),
               )),
             )),
-            if (progress != null) SyncProgressOverlay(progress: progress,
+            if (progress != null&&!_syncMinimized) SyncProgressOverlay(progress: progress,
               onStop: sync.fullSyncActive ? sync.stopFullSync : null,
+              onMinimize:sync.fullSyncActive?()=>setState(()=>_syncMinimized=true):null,
               stopping: sync.fullSyncStopping),
+            if(progress!=null&&_syncMinimized)Positioned(top:8,left:12,right:12,child:SafeArea(
+              child:Center(child:_MinimizedSyncBanner(progress:progress,onOpen:()=>setState(()=>_syncMinimized=false))),
+            )),
             if (notice != null)
               Positioned(
-                top: 10,
+                top: progress!=null&&_syncMinimized?78:10,
                 left: 12,
                 right: 12,
                 child: SafeArea(
@@ -161,6 +168,25 @@ class _NoPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) => child;
+}
+
+class _MinimizedSyncBanner extends StatelessWidget {
+  const _MinimizedSyncBanner({required this.progress,required this.onOpen});
+  final SyncProgress progress;
+  final VoidCallback onOpen;
+  @override
+  Widget build(BuildContext context)=>ConstrainedBox(constraints:const BoxConstraints(maxWidth:520),
+    child:Card(elevation:5,child:Padding(padding:const EdgeInsets.fromLTRB(8,6,6,6),child:Row(children:[
+      const Icon(Icons.cloud_sync_outlined,size:20),
+      const SizedBox(width:8),
+      Expanded(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('Синхронизация${progress.counter==null?'':' · ${progress.counter}'}',
+          maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.labelMedium),
+        const SizedBox(height:4),
+        LinearProgressIndicator(value:progress.total==0&&progress.completed==0?1:progress.fraction),
+      ])),
+      TextButton(onPressed:onOpen,child:const Text('Подробно')),
+    ]))));
 }
 
 class _OperationNotice extends StatelessWidget {
