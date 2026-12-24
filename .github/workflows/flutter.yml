@@ -26,7 +26,21 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
-      - run: flutter test
+      - name: Test coverage reporting tool
+        run: python3 -m unittest discover -s scripts/tests -p 'test_coverage_summary.py'
+      - run: flutter test --coverage
+      - name: Record application line coverage baseline
+        run: |
+          python3 scripts/coverage_summary.py coverage/lcov.info --output coverage/summary.md
+          cat coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flutter-coverage
+          path: |
+            coverage/lcov.info
+            coverage/summary.md
+          if-no-files-found: error
+          retention-days: 14
 
   release-android:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
