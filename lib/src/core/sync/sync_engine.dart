@@ -23,12 +23,14 @@ class SyncEngine {
     required VaultRepository local,
     required EncryptedObjectStore store,
     required WebDavClient remote,
+    bool ownsRemote = true,
     void Function(SyncProgress progress)? onProgress,
     void Function(List<SyncQueueEntry> entries)? onQueueChanged,
     StorageCapacityService capacity = const StorageCapacityService(),
   }) : _local = local,
        _store = store,
        _remote = remote,
+       _ownsRemote = ownsRemote,
        _onProgress = onProgress,
        onQueueChanged = onQueueChanged,
        _capacity = capacity;
@@ -38,6 +40,7 @@ class SyncEngine {
   final VaultRepository _local;
   final EncryptedObjectStore _store;
   final WebDavClient _remote;
+  final bool _ownsRemote;
   final StorageCapacityService _capacity;
   final void Function(SyncProgress progress)? _onProgress;
   void Function(List<SyncQueueEntry> entries)? onQueueChanged;
@@ -51,6 +54,7 @@ class SyncEngine {
   bool _draining = false;
   bool _closed = false;
   Completer<void>? _idleCompleter;
+  Future<void>? _closeFuture;
 
   Future<SyncResult> synchronize() {
     if (_closed) return Future.error(_closedError());
@@ -236,6 +240,7 @@ class SyncEngine {
   Future<void> restorePending() async {
     if (_closed) return;
     await _loadOutbox();
+    if (_closed) return;
     for (final entry in [..._outbox.values]) {
       if ((entry.state == SyncQueueState.waiting || entry.retryable) &&
           !_pendingFiles.containsKey(entry.path) && _activeFilePath != entry.path) {
@@ -259,6 +264,7 @@ class SyncEngine {
   Future<void> retry(String path) async {
     if (_closed) throw _closedError();
     await _loadOutbox();
+    if (_closed) return;
     final current = _outbox[path];
     if (current == null || _pendingFiles.containsKey(path) || _activeFilePath == path) return;
     _outbox[path] = current.copyWith(
@@ -267,6 +273,7 @@ class SyncEngine {
       updatedAt: DateTime.now().toUtc(),
     );
     await _saveOutbox();
+    if (_closed) return; // remains persisted for the next engine
     final operation = _FileQueueEntry(
       path,
       () =>
@@ -283,8 +290,10 @@ class SyncEngine {
   }
 
   Future<void> retryPending({bool automatic = false}) async {
+    if (_closed) return;
     await _loadOutbox();
     for (final entry in [..._outbox.values]) {
+      if (_closed) return;
       if (entry.state != SyncQueueState.error ||
           automatic && !entry.retryable) {
         continue;
@@ -309,8 +318,19 @@ class SyncEngine {
 
   Future<void> close() {
     _closed = true;
-    if (!_draining && _operations.isEmpty) return Future.value();
-    return (_idleCompleter ??= Completer<void>()).future;
+    return _closeFuture ??= _finishClose();
+  }
+
+  Future<void> _finishClose() async {
+    try {
+      if (_draining || _operations.isNotEmpty) {
+        await (_idleCompleter ??= Completer<void>()).future;
+      }
+      await _outboxWrite;
+    } finally {
+      onQueueChanged = null;
+      if (_ownsRemote) _remote.close();
+    }
   }
 
   StateError _closedError() => StateError('SyncEngine is closed');
@@ -803,7 +823,21 @@ class SyncEngine {
               entry: remoteFile,
             );
           } else {
-            await _acceptRemote(path, bytes, remoteFile, state);
+            final accepted = await _acceptRemote(
+              path, bytes, remoteFile, state, expectedLocalHash: localHash,
+            );
+            if (!accepted) {
+              final latest = await _local.read(path);
+              if (latest != null) {
+                conflicts.add(SyncConflict(
+                  path: path,
+                  local: latest.bytes,
+                  remote: bytes,
+                  base: await _baseline(path, old),
+                ));
+              }
+              continue;
+            }
           }
           downloaded++;
           checkpoint++;
@@ -1068,17 +1102,21 @@ class SyncEngine {
   }
 
   Future<void> _writeResolvedLocal(VaultDocument document, String? expectedHash) async {
+    if (!await _replaceLocalIfUnchanged(document, expectedHash)) {
+      throw StateError('Local revision changed for ${document.path}');
+    }
+  }
+
+  Future<bool> _replaceLocalIfUnchanged(VaultDocument document, String? expectedHash) async {
     final local = _local;
     if (local is ConditionalVaultRepository) {
-      if (!await (local as ConditionalVaultRepository).replaceIfUnchanged(document, expectedHash)) {
-        throw StateError('Local revision changed for ${document.path}');
-      }
-      return;
+      return (local as ConditionalVaultRepository).replaceIfUnchanged(document, expectedHash);
     }
     final current = await local.read(document.path);
     final hash = current == null ? null : await _hash(current.bytes);
-    if (hash != expectedHash) throw StateError('Local revision changed for ${document.path}');
+    if (hash != expectedHash) return false;
     await local.write(document);
+    return true;
   }
 
   Future<void> _deleteResolvedLocal(String path, String? expectedHash) async {
@@ -1095,21 +1133,25 @@ class SyncEngine {
     await local.delete(path);
   }
 
-  Future<void> _acceptRemote(
+  Future<bool> _acceptRemote(
     String path,
     Uint8List bytes,
     WebDavEntry entry,
-    Map<String, _SyncRecord> state,
-  ) async {
-    await _local.write(
+    Map<String, _SyncRecord> state, {
+    required String? expectedLocalHash,
+  }) async {
+    final accepted = await _replaceLocalIfUnchanged(
       VaultDocument(
         path: path,
         bytes: bytes,
         modifiedAt: entry.modifiedAt,
         etag: entry.etag,
       ),
+      expectedLocalHash,
     );
+    if (!accepted) return false;
     await _record(path, bytes, entry.etag, state, entry: entry);
+    return true;
   }
 
   Future<Uint8List?> _baseline(String path, _SyncRecord? record) async {

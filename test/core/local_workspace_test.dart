@@ -13,16 +13,24 @@ import 'package:pavel_vault/src/core/sync/webdav_profile.dart';
 class TestVault extends VaultController {
   TestVault(this.root);
   final Directory root;
+  bool failRemoteOpen=false;
   @override
   Future<void> initializeLocal({required int imageCacheLimitBytes}) =>
       initializeStoreForTesting(EncryptedObjectStore(rootDirectory: Directory('${root.path}/local')));
   @override
   Future<void> activateProfile(WebDavProfile profile, {required int imageCacheLimitBytes, bool migrateLegacy = false}) =>
-      initializeStoreForTesting(EncryptedObjectStore(rootDirectory: Directory('${root.path}/remote-${profile.id}')));
+      initializeStoreForTesting(failRemoteOpen ? _FailingOpenStore() : EncryptedObjectStore(rootDirectory: Directory('${root.path}/remote-${profile.id}')));
+}
+class _FailingOpenStore extends EncryptedObjectStore {
+  @override
+  Future<void> initialize() async => throw StateError('test store open failed');
 }
 class TestSync extends SyncController {
   TestSync(super.vault);
   int remoteSyncs=0;
+  bool operationBusy=false;
+  @override
+  bool get busy => operationBusy;
   @override
   void configure(WebDavProfile? profile) { activeProfile=profile; }
   @override
@@ -40,6 +48,59 @@ final remote=WebDavProfile(id:'remote-1',name:'Remote',baseUrl:Uri.parse('https:
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(()=>FlutterSecureStorage.setMockInitialValues({}));
+
+  test('failed candidate store opening preserves previous vault and indexed notes', () async {
+    final root=await Directory.systemTemp.createTemp('vellum-profile-open-');
+    addTearDown(()=>root.delete(recursive:true));
+    final vault=TestVault(root);
+    await vault.initializeLocal(imageCacheLimitBytes:1024);
+    await vault.saveLocal('Note.md','# Keep me');
+    final previousStore=vault.store;
+    final previousCache=vault.cache;
+    await expectLater(vault.initializeStoreForTesting(_FailingOpenStore()), throwsA(isA<StateError>()));
+    expect(identical(vault.store,previousStore),isTrue);
+    expect(identical(vault.cache,previousCache),isTrue);
+    expect(vault.ready,isTrue);
+    expect((await vault.read('Note.md'))?.text,'# Keep me');
+    expect(vault.index.notes.single.title,'Keep me');
+  });
+
+  test('failed remote profile activation leaves local profile and its data active', () async {
+    final root=await Directory.systemTemp.createTemp('vellum-profile-failure-');
+    addTearDown(()=>root.delete(recursive:true));
+    final credentials=CredentialStore();
+    final vault=TestVault(root);
+    final sync=TestSync(vault);
+    final session=controller(credentials,vault,sync);
+    await session.initialize();
+    await session.startLocalWorkspace(pin:'1234');
+    await vault.saveLocal('Local.md','# Local');
+    await credentials.saveProfile(remote);
+    session.webDavProfiles=[remote];
+    vault.failRemoteOpen=true;
+    await expectLater(session.switchWebDavProfile(remote.id,syncCurrent:false),throwsA(isA<StateError>()));
+    expect(session.localWorkspaceActive,isTrue);
+    expect(await credentials.readActiveProfileId(),localWorkspaceId);
+    expect((await vault.read('Local.md'))?.text,'# Local');
+    expect(sync.activeProfile,isNull);
+  });
+
+  test('profile switch is refused before closing current workspace while a write is busy', () async {
+    final root=await Directory.systemTemp.createTemp('vellum-profile-busy-');
+    addTearDown(()=>root.delete(recursive:true));
+    final credentials=CredentialStore();
+    final vault=TestVault(root);
+    final sync=TestSync(vault);
+    final session=controller(credentials,vault,sync);
+    await session.initialize();
+    await session.startLocalWorkspace(pin:'1234');
+    await credentials.saveProfile(remote);
+    session.webDavProfiles=[remote];
+    sync.operationBusy=true;
+    await expectLater(session.switchWebDavProfile(remote.id,syncCurrent:false),throwsA(isA<StateError>()));
+    expect(session.localWorkspaceActive,isTrue);
+    expect(await credentials.readActiveProfileId(),localWorkspaceId);
+  });
 
   test('explicit local workspace never resolves credentials for a remote profile', () async {
     final credentials=CredentialStore();
