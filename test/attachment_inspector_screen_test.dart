@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/features/vault/vault_browser_screen.dart';
+import 'package:pavel_vault/src/features/vault/attachment_inspector_screen.dart';
 
 class _LocalVault extends VaultController {
   final reads=<String>[];
@@ -20,6 +22,19 @@ class _LocalVault extends VaultController {
 }
 
 void main(){
+  testWidgets('large text attachment shows size limit and cannot be read automatically',(tester)async{
+    final vault=_LocalVault()..ready=true..store=EncryptedObjectStore();
+    final file=VaultDocument(path:'Files/large.txt',bytes:Uint8List(128*1024+1),modifiedAt:DateTime(2026));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+    ],child:MaterialApp(home:AttachmentInspectorScreen(file:file))));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Предпросмотр')).onPressed,isNull);
+    expect(find.textContaining('Лимит предпросмотра'),findsOneWidget);
+    expect(vault.reads,isEmpty);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('local file opens a bounded explicit preview without automatic reading or network', (tester) async {
     final vault=_LocalVault()..ready=true..store=EncryptedObjectStore();
     final file=VaultDocument(path:'Files/readme.txt',bytes:vault.parser.encode('Локальный текст'),modifiedAt:DateTime(2026,12,24));

@@ -22,17 +22,18 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
   static const _displayLimit=20000;
   EncryptedObjectStore? _store;
   int? _size;
-  bool _loadingMetadata=false,_reading=false,_truncated=false;
+  bool _loadingMetadata=false,_reading=false,_truncated=false,_available=true;
   String? _text,_error;
   Uint8List? _image;
 
   String get _extension=>widget.file.path.split('/').last.split('.').last.toLowerCase();
   int? get _limit=>_textTypes.contains(_extension)?_textLimit:_imageTypes.contains(_extension)?_imageLimit:null;
-  bool get _previewAllowed=>!widget.file.remoteOnly&&_size!=null&&_limit!=null&&_size!<=_limit!;
+  bool get _previewAllowed=>_available&&!widget.file.remoteOnly&&_size!=null&&_limit!=null&&_size!<=_limit!;
 
   bool _current(){
+    if(!mounted)return false;
     final vault=ref.read(vaultControllerProvider);
-    return mounted&&vault.ready&&_store!=null&&identical(vault.store,_store);
+    return vault.ready&&_store!=null&&identical(vault.store,_store);
   }
 
   @override
@@ -57,6 +58,7 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
       for(final entry in catalogue){if(entry.path==widget.file.path){file=entry;break;}}
       setState((){
         _size=file?.size;
+        _available=file!=null&&!file.remoteOnly;
         if(file==null)_error='Локальный файл больше не найден';
         else if(file.remoteOnly)_error='Файл больше не находится в локальном кеше';
       });
@@ -111,8 +113,11 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
   @override
   Widget build(BuildContext context){
     ref.watch(vaultControllerProvider);
-    if(!_current())return Scaffold(appBar:AppBar(title:const Text('Сведения о файле')),
-      body:const Center(child:Padding(padding:EdgeInsets.all(16),child:Text('Хранилище изменилось. Откройте файл заново.'))));
+    if(!_current()){
+      _image=null;_text=null;
+      return Scaffold(appBar:AppBar(title:const Text('Сведения о файле')),
+        body:const Center(child:Padding(padding:EdgeInsets.all(16),child:Text('Хранилище изменилось. Откройте файл заново.'))));
+    }
     final limit=_limit;
     return Scaffold(
       appBar:AppBar(title:const Text('Сведения о файле')),
@@ -136,7 +141,7 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
           if(_truncated)const Text('Первые 20 000 символов'),
           Card(child:Padding(padding:const EdgeInsets.all(12),child:SelectionArea(child:Text(_text!)))),
         ],
-        if(_image!=null)Image.memory(_image!,fit:BoxFit.contain,cacheWidth:1200,
+        if(_image!=null)Image(image:ResizeImage(MemoryImage(_image!),width:1200,height:1200,policy:ResizeImagePolicy.fit),fit:BoxFit.contain,
           errorBuilder:(_,_,_)=>const Text('Не удалось декодировать изображение')),
       ]),
     );
