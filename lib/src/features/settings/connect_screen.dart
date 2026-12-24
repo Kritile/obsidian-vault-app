@@ -100,12 +100,12 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
         username: _username.text.trim(),
         password: _password.text,
       ));
-      await client.probeRoot();
+      await client.probeVaultAccess();
       if (!mounted) return;
       setState(() {
         _probeSucceeded = true;
-        _probeResult = 'HTTP 207: сервер подтвердил указанную папку. '
-            'Вложенные папки будут проверены при подключении.';
+        _probeResult = 'HTTP 207: доступ к папке и её списку подтверждён. '
+            'Вложенные папки проверяются при синхронизации.';
       });
     } catch (error) {
       if (!mounted) return;
