@@ -91,11 +91,20 @@ void main() {
       }
 
       try {
+        expect(server.diagnostics.requests, 0);
         expect((await post(payload(), 'b' * 43)).$1, 401);
+        expect(server.diagnostics.requests, 1);
+        expect(server.diagnostics.lastStatus, 401);
+        expect(server.diagnostics.lastResponseAt, isNotNull);
+        expect(server.diagnostics.lastAcknowledged, 0);
         expect(backend.applied, 0);
         final result = await post(payload(), 'a' * 43);
         expect(result.$1, 200);
         expect(result.$2['acknowledged'], ['op-1']);
+        expect(server.diagnostics.requests, 2);
+        expect(server.diagnostics.lastStatus, 200);
+        expect(server.diagnostics.lastAcknowledged, 1);
+        expect(server.diagnostics.lastErrors, 0);
         expect(backend.applied, 1);
         expect((await post(payload(), 'a' * 43)).$2['acknowledged'], ['op-1']);
         expect(backend.applied, 1);
@@ -104,7 +113,10 @@ void main() {
           isEmpty,
         );
         expect(backend.applied, 1);
+        expect(server.diagnostics.lastErrors, 1);
+        expect(server.diagnostics.lastAcknowledged, 0);
         expect((await post(payload(device: 'watch-2'), 'a' * 43)).$1, 403);
+        expect(server.diagnostics.lastStatus, 403);
         backend.active = false;
         expect((await post(payload(id: 'op-2'), 'a' * 43)).$1, 503);
         expect(backend.applied, 1);

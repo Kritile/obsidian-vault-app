@@ -38,6 +38,18 @@ bool _equalToken(String expected, String provided) {
 /// Local-phone prototype. Never binds to all interfaces. No CORS, file
 /// endpoints, credentials or arbitrary writes. Zepp's phone-side access to a
 /// loopback HTTP endpoint must be confirmed on the actual device.
+class WatchBridgeDiagnostics {
+  const WatchBridgeDiagnostics({
+    this.requests = 0, this.lastStatus, this.lastResponseAt,
+    this.lastAcknowledged = 0, this.lastErrors = 0,
+  });
+  final int requests;
+  final int? lastStatus;
+  final DateTime? lastResponseAt;
+  final int lastAcknowledged;
+  final int lastErrors;
+}
+
 class WatchBridgeServer {
   WatchBridgeServer._(this._server, this._backend, this._token);
 
@@ -47,6 +59,7 @@ class WatchBridgeServer {
   bool _busy = false;
   bool _closed = false;
   Future<void>? _current;
+  WatchBridgeDiagnostics get diagnostics => const WatchBridgeDiagnostics();
   int get port => _server.port;
   Uri get uri => Uri.parse('http://127.0.0.1:$port/v1/watch/sync');
 
