@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
+import android.view.WindowManager
 import android.os.StatFs
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -40,6 +42,23 @@ class MainActivity : FlutterFragmentActivity() {
         private const val MAX_CAPTURE_LENGTH = 65536
         private const val MAX_QR_LENGTH = 4096
         private const val MAX_PENDING = 12
+    }
+
+    private fun screenPrivacyPrefs() = getSharedPreferences("vellum_screen_privacy", Context.MODE_PRIVATE)
+
+    private fun applyScreenPrivacy(enabled: Boolean) {
+        if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(!enabled)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val enabled = screenPrivacyPrefs().getBoolean("secure_window", false)
+        if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        super.onCreate(savedInstanceState)
+        applyScreenPrivacy(enabled)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -162,6 +181,41 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
         captureIntent(intent)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "dev.pavelvault/privacy",
+        ).setMethodCallHandler { call, result ->
+            val prefs = screenPrivacyPrefs()
+            val old = prefs.getBoolean("secure_window", false)
+            when (call.method) {
+                "getSecureWindow" -> {
+                    try {
+                        applyScreenPrivacy(old)
+                        result.success(old)
+                    } catch (_: RuntimeException) {
+                        result.error("privacy_unavailable", "Не удалось применить защиту экрана", null)
+                    }
+                }
+                "setSecureWindow" -> {
+                    val enabled = call.argument<Boolean>("enabled")
+                    if (enabled == null) {
+                        result.error("invalid_value", "Требуется логическое значение", null)
+                    } else if (!prefs.edit().putBoolean("secure_window", enabled).commit()) {
+                        result.error("privacy_not_saved", "Не удалось сохранить настройку", null)
+                    } else {
+                        try {
+                            applyScreenPrivacy(enabled)
+                            result.success(enabled)
+                        } catch (_: RuntimeException) {
+                            prefs.edit().putBoolean("secure_window", old).commit()
+                            try { applyScreenPrivacy(old) } catch (_: RuntimeException) { }
+                            result.error("privacy_unavailable", "Не удалось применить защиту экрана", null)
+                        }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "dev.pavelvault/clipboard",
