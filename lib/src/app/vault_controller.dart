@@ -305,12 +305,34 @@ class VaultController extends ChangeNotifier {
     return next;
   }
 
+  // Serialize technical journals per workspace, including initial device ID
+  // generation. A different workspace never inherits an earlier pending write.
+  final _lifeWriteTails = Expando<Future<void>>('life-log-per-store');
+
   Future<String?> recordLifeFileEvent({
     required String type,
     required String path,
     String oldPath = '',
+  }) {
+    if (!ready) return Future.value(null);
+    final originStore = store, originCache = cache;
+    final previous = _lifeWriteTails[originStore] ?? Future<void>.value();
+    final pending = previous.then((_) => _recordLifeFileEvent(
+      originStore, originCache, type: type, path: path, oldPath: oldPath,
+    ));
+    _lifeWriteTails[originStore] = pending.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return pending;
+  }
+
+  Future<String?> _recordLifeFileEvent(
+    EncryptedObjectStore originStore,
+    EncryptedCachedRepository repository, {
+    required String type,
+    required String path,
+    required String oldPath,
   }) async {
-    if (!ready ||
+    bool current() => ready && identical(store, originStore) && identical(cache, repository);
+    if (!current() ||
         !path.toLowerCase().endsWith('.md') ||
         path.startsWith('Resources/Лог жизни/') ||
         path.startsWith('Resources/Журнал действий/') ||
@@ -318,87 +340,84 @@ class VaultController extends ChangeNotifier {
         path == careJournalPath) {
       return null;
     }
-    final settings = await store.read('__vellum_life_log_settings_v1__');
+    final settings = await originStore.read('__vellum_life_log_settings_v1__');
+    if (!current()) return null;
     var excludes = <String>[];
     if (settings != null) {
       try {
         final json = jsonDecode(utf8.decode(settings)) as Map;
-        excludes = (json['exclude'] as List? ?? [])
-            .map((v) => v.toString())
-            .toList();
+        excludes = (json['exclude'] as List? ?? []).map((v) => v.toString()).toList();
       } catch (_) {}
     }
     final isArchive = path.startsWith('Archive/');
     final wasArchive = oldPath.startsWith('Archive/');
     if (type == 'archive') {
-      if (isArchive == wasArchive ||
-          lifeExcluded(isArchive ? oldPath : path, excludes)) {
-        return null;
-      }
+      if (isArchive == wasArchive || lifeExcluded(isArchive ? oldPath : path, excludes)) return null;
     } else if (lifeExcluded(path, excludes)) {
       return null;
     }
-    final deviceKey = '__vellum_life_device_v1__';
-    var bytes = await store.read(deviceKey);
+    const deviceKey = '__vellum_life_device_v1__';
+    var bytes = await originStore.read(deviceKey);
+    if (!current()) return null;
     if (bytes == null) {
       final random = Random.secure();
-      bytes = Uint8List.fromList(
-        utf8.encode(
-          'vellum-${List.generate(12, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}',
-        ),
-      );
-      await store.write(deviceKey, bytes);
+      bytes = Uint8List.fromList(utf8.encode(
+        'vellum-${List.generate(12, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}',
+      ));
+      if (!current()) return null;
+      await originStore.write(deviceKey, bytes);
     }
+    if (!current()) return null;
     final device = utf8.decode(bytes);
     if (!RegExp(r'^[a-zA-Z0-9-]{8,90}$').hasMatch(device)) return null;
     final now = DateTime.now();
     final journal = '$lifeTechnicalFolder/${lifeDay(now)}-$device.md';
-    final existing = await cache.read(journal);
-    final source = existing?.text ?? '';
-    if (type == 'edit') {
-      for (final line in source.split('\n').where((v) => v.startsWith('{'))) {
-        try {
-          final row = jsonDecode(line) as Map;
-          final at = DateTime.tryParse(row['at']?.toString() ?? '');
-          if (row['type'] == 'edit' &&
-              row['path'] == path &&
-              at != null &&
-              !now.isBefore(at) &&
-              now.difference(at) < const Duration(minutes: 5)) {
-            return null;
-          }
-        } catch (_) {}
-      }
-    }
     final title = type == 'archive'
         ? '${isArchive ? "Архивировано" : "Восстановлено из архива"} · ${path.split('/').last}'
         : 'Правка · ${path.split('/').last}';
     final line = jsonEncode({
       'id': lifeNewId(now, prefix: '$device-'),
-      'type': type,
-      'path': path,
-      'oldPath': oldPath,
-      'title': title,
-      'at': now.toUtc().toIso8601String(),
-      'device': device,
+      'type': type, 'path': path, 'oldPath': oldPath,
+      'title': title, 'at': now.toUtc().toIso8601String(), 'device': device,
     });
-    final end = source.lastIndexOf('\n```');
-    if (source.isNotEmpty && end < 0) {
-      throw StateError('Некорректный технический журнал');
+    for (var attempt=0;attempt<5;attempt++) {
+      if (!current()) return null;
+      final existing = await repository.read(journal);
+      if (!current()) return null;
+      if (existing?.remoteOnly == true || existing?.metadataOnly == true) {
+        throw StateError('Сначала загрузите технический журнал');
+      }
+      final source = existing?.text ?? '';
+      if (type == 'edit') {
+        for (final raw in source.split('\n').where((v) => v.startsWith('{'))) {
+          try {
+            final row = jsonDecode(raw) as Map;
+            final at = DateTime.tryParse(row['at']?.toString() ?? '');
+            if (row['type'] == 'edit' && row['path'] == path && at != null &&
+                !now.isBefore(at) && now.difference(at) < const Duration(minutes:5)) { return null; }
+          } catch (_) {}
+        }
+      }
+      final end = source.lastIndexOf('\n```');
+      if (source.isNotEmpty && end < 0) throw StateError('Некорректный технический журнал');
+      final updated = source.isEmpty
+          ? '# События устройства\n\n```jsonl\n$line\n```\n'
+          : '${source.substring(0,end)}\n$line${source.substring(end)}';
+      final hash = existing == null ? null : existing.contentHash ??
+          base64UrlEncode((await Sha256().hash(existing.bytes)).bytes);
+      if (!current()) return null;
+      final saved = await repository.replaceIfUnchanged(
+        VaultDocument(path:journal,bytes:parser.encode(updated),
+          modifiedAt:now.toUtc(),etag:existing?.etag),
+        hash,
+      );
+      if (!current()) return null;
+      if (saved) {
+        await refreshIndex();
+        return current() ? journal : null;
+      }
     }
-    final updated = source.isEmpty
-        ? '# События устройства\n\n```jsonl\n$line\n```\n'
-        : '${source.substring(0, end)}\n$line${source.substring(end)}';
-    await cache.write(
-      VaultDocument(
-        path: journal,
-        bytes: parser.encode(updated),
-        modifiedAt: now.toUtc(),
-        etag: existing?.etag,
-      ),
-    );
-    await refreshIndex();
-    return journal;
+    throw StateError('Технический журнал изменяется параллельно; запись не сохранена');
   }
 
   Future<void> clearCurrent({required int imageCacheLimitBytes}) async {
