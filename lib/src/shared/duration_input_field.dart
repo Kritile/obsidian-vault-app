@@ -3,165 +3,124 @@ import 'package:flutter/material.dart';
 enum DurationValueUnit { hours, minutes }
 
 class DurationInputField extends StatefulWidget {
-  const DurationInputField({
-    required this.controller,
-    required this.label,
-    required this.unit,
-    this.required = false,
-    super.key,
-  });
-
+  const DurationInputField({required this.controller,required this.label,required this.unit,
+    this.required=false,this.enabled=true,super.key});
   final TextEditingController controller;
   final String label;
   final DurationValueUnit unit;
-  final bool required;
-
-  @override
-  State<DurationInputField> createState() => _DurationInputFieldState();
+  final bool required,enabled;
+  @override State<DurationInputField> createState()=>_DurationInputFieldState();
 }
 
-class _DurationInputFieldState extends State<DurationInputField> {
+class _DurationInputFieldState extends State<DurationInputField>{
   late final TextEditingController _display;
-
   @override
-  void initState() {
+  void initState(){
     super.initState();
-    _display = TextEditingController(text: _format(widget.controller.text));
+    _display=TextEditingController(text:_format(widget.controller.text));
+    widget.controller.addListener(_syncDisplay);
   }
 
   @override
-  void dispose() {
-    _display.dispose();
-    super.dispose();
+  void didUpdateWidget(covariant DurationInputField oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(!identical(oldWidget.controller,widget.controller)){
+      oldWidget.controller.removeListener(_syncDisplay);
+      widget.controller.addListener(_syncDisplay);
+    }
+    _syncDisplay();
+  }
+
+  void _syncDisplay(){
+    final text=_format(widget.controller.text);
+    if(text!=_display.text)_display.text=text;
   }
 
   @override
-  Widget build(BuildContext context) => TextFormField(
-    controller: _display,
-    readOnly: true,
-    onTap: _pick,
-    decoration: InputDecoration(
-      labelText: widget.label,
-      hintText: widget.unit == DurationValueUnit.hours
-          ? 'Выберите часы и минуты'
-          : 'Выберите минуты и секунды',
-      suffixIcon: const Icon(Icons.timer_outlined),
-    ),
-    validator: (_) {
-      final value = double.tryParse(widget.controller.text);
-      if (widget.required && (value == null || value <= 0)) {
-        return 'Укажите длительность';
-      }
+  void dispose(){
+    widget.controller.removeListener(_syncDisplay);
+    _display.dispose();super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context)=>TextFormField(
+    controller:_display,enabled:widget.enabled,readOnly:true,onTap:widget.enabled?_pick:null,
+    decoration:InputDecoration(labelText:widget.label,hintText:widget.unit==DurationValueUnit.hours?'Выберите часы и минуты':'Выберите минуты и секунды',
+      suffixIcon:const Icon(Icons.timer_outlined)),
+    validator:(_){
+      final raw=widget.controller.text.trim();
+      if(raw.isEmpty)return widget.required?'Укажите длительность':null;
+      final value=double.tryParse(raw.replaceAll(',','.'));
+      if(value==null||!value.isFinite||value<0||(widget.required&&value==0))return 'Укажите длительность';
       return null;
     },
   );
 
-  Future<void> _pick() async {
-    final current = _parts(widget.controller.text);
-    final major = TextEditingController(text: current.$1.toString());
-    final minor = TextEditingController(text: current.$2.toString());
-    final form = GlobalKey<FormState>();
-    final result = await showDialog<(int, int)>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(widget.label),
-        content: Form(
-          key: form,
-          child: Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: major,
-                  autofocus: true,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: widget.unit == DurationValueUnit.hours
-                        ? 'Часы'
-                        : 'Минуты',
-                  ),
-                  validator: (value) => _wholeNumber(value, max: 999),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextFormField(
-                  controller: minor,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: widget.unit == DurationValueUnit.hours
-                        ? 'Минуты'
-                        : 'Секунды',
-                  ),
-                  validator: (value) => _wholeNumber(value, max: 59),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          if (widget.controller.text.isNotEmpty)
-            TextButton(
-              onPressed: () => Navigator.pop(context, (0, 0)),
-              child: const Text('Очистить'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (!form.currentState!.validate()) return;
-              Navigator.pop(context, (
-                int.parse(major.text),
-                int.parse(minor.text),
-              ));
-            },
-            child: const Text('Готово'),
-          ),
-        ],
-      ),
-    );
-    major.dispose();
-    minor.dispose();
-    if (result == null || !mounted) return;
-    if (result.$1 == 0 && result.$2 == 0) {
-      widget.controller.clear();
-      _display.clear();
-      return;
-    }
-    final value = result.$1 + result.$2 / 60;
-    widget.controller.text = _decimal(value);
-    _display.text = _format(widget.controller.text);
+  Future<void> _pick()async{
+    if(!widget.enabled)return;
+    final original=widget.controller,unit=widget.unit;
+    final result=await showDialog<(int,int)>(context:context,builder:(_)=>_DurationPickerDialog(
+      label:widget.label,unit:unit,initial:_parts(original.text),hasValue:original.text.isNotEmpty));
+    if(!mounted||result==null||!widget.enabled||!identical(original,widget.controller)||unit!=widget.unit)return;
+    if(result.$1==0&&result.$2==0){original.clear();return;}
+    original.text=_decimal(result.$1+result.$2/60);
   }
 
-  String? _wholeNumber(String? source, {required int max}) {
-    final value = int.tryParse(source ?? '');
-    if (value == null || value < 0 || value > max) return '0–$max';
-    return null;
+  (int,int) _parts(String source){
+    final parsed=double.tryParse(source.replaceAll(',','.'));
+    final value=parsed!=null&&parsed.isFinite&&parsed>=0?parsed:0.0;
+    var major=value.floor();
+    var minor=((value-major)*60).round();
+    if(minor==60){major++;minor=0;}
+    return(major,minor);
   }
 
-  (int, int) _parts(String source) {
-    final value = double.tryParse(source.replaceAll(',', '.')) ?? 0;
-    var major = value.floor();
-    var minor = ((value - major) * 60).round();
-    if (minor == 60) {
-      major++;
-      minor = 0;
-    }
-    return (major, minor);
+  String _format(String source){
+    if(source.trim().isEmpty)return '';
+    final parts=_parts(source);
+    return widget.unit==DurationValueUnit.hours?'${parts.$1} ч ${parts.$2} мин':'${parts.$1} мин ${parts.$2} сек';
   }
 
-  String _format(String source) {
-    if (source.trim().isEmpty) return '';
-    final parts = _parts(source);
-    if (widget.unit == DurationValueUnit.hours) {
-      return '${parts.$1} ч ${parts.$2} мин';
-    }
-    return '${parts.$1} мин ${parts.$2} сек';
-  }
+  String _decimal(double value)=>value.toStringAsFixed(6).replaceFirst(RegExp(r'\.?0+$'),'');
+}
 
-  String _decimal(double value) {
-    final fixed = value.toStringAsFixed(6);
-    return fixed.replaceFirst(RegExp(r'\.?0+$'), '');
+/// Route owns both controllers through the reverse animation.
+class _DurationPickerDialog extends StatefulWidget{
+  const _DurationPickerDialog({required this.label,required this.unit,required this.initial,required this.hasValue});
+  final String label;
+  final DurationValueUnit unit;
+  final (int,int) initial;
+  final bool hasValue;
+  @override State<_DurationPickerDialog> createState()=>_DurationPickerDialogState();
+}
+class _DurationPickerDialogState extends State<_DurationPickerDialog>{
+  final _form=GlobalKey<FormState>();
+  late final _major=TextEditingController(text:widget.initial.$1.toString());
+  late final _minor=TextEditingController(text:widget.initial.$2.toString());
+  @override void dispose(){_major.dispose();_minor.dispose();super.dispose();}
+  String? _whole(String? text,int max){
+    final value=int.tryParse(text?.trim()??'');
+    return value==null||value<0||value>max?'0–$max':null;
   }
+  @override
+  Widget build(BuildContext context)=>AlertDialog(insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:16),
+    scrollable:true,title:Text(widget.label),content:Form(key:_form,child:LayoutBuilder(builder:(context,constraints){
+      final major=TextFormField(controller:_major,keyboardType:TextInputType.number,
+        decoration:InputDecoration(labelText:widget.unit==DurationValueUnit.hours?'Часы':'Минуты'),
+        validator:(value)=>_whole(value,999));
+      final minor=TextFormField(controller:_minor,keyboardType:TextInputType.number,
+        decoration:InputDecoration(labelText:widget.unit==DurationValueUnit.hours?'Минуты':'Секунды'),
+        validator:(value)=>_whole(value,59));
+      return constraints.maxWidth<240?Column(mainAxisSize:MainAxisSize.min,children:[major,const SizedBox(height:10),minor]):
+        Row(children:[Expanded(child:major),const SizedBox(width:12),Expanded(child:minor)]);
+    })),
+    actions:[
+      if(widget.hasValue)TextButton(onPressed:()=>Navigator.pop(context,(0,0)),child:const Text('Очистить')),
+      TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:(){
+        if(!_form.currentState!.validate())return;
+        Navigator.pop(context,(int.parse(_major.text.trim()),int.parse(_minor.text.trim())));
+      },child:const Text('Готово')),
+    ],
+  );
 }
