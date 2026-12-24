@@ -14,6 +14,18 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('automatic retry delay is capped and never schedules a nonretryable conflict',(){
+    final now=DateTime.utc(2026,12,24);
+    SyncQueueEntry row(int attempts,{bool retryable=true})=>SyncQueueEntry(path:'note.md',state:SyncQueueState.error,
+      updatedAt:now,attempts:attempts,retryable:retryable);
+    expect(row(1).nextAutomaticRetryAt,now.add(const Duration(seconds:30)));
+    expect(row(2).nextAutomaticRetryAt,now.add(const Duration(minutes:1)));
+    expect(row(999).nextAutomaticRetryAt,now.add(const Duration(minutes:15)));
+    expect(row(999,retryable:false).nextAutomaticRetryAt,isNull);
+    expect(row(1).automaticRetryDue(now.add(const Duration(seconds:29))),isFalse);
+    expect(row(1).automaticRetryDue(now.add(const Duration(seconds:30))),isTrue);
+  });
+
   test('automatic retry respects persisted backoff while manual retry bypasses it',()async{
     final local=_MemoryVault()..put('note.md','draft');
     final store=_MemoryStore(),failing=_FailingWebDav();

@@ -25,6 +25,20 @@ class SyncQueueEntry {
   final bool retryable;
   final DateTime updatedAt;
 
+  /// Persisted attempt count/time give automatic retries a bounded cooldown.
+  /// Explicit user retry does not wait for this timestamp.
+  DateTime? get nextAutomaticRetryAt {
+    if(state!=SyncQueueState.error||!retryable)return null;
+    final exponent=(attempts-1).clamp(0,5);
+    final seconds=(30*(1<<exponent)).clamp(30,900);
+    return updatedAt.toUtc().add(Duration(seconds:seconds));
+  }
+
+  bool automaticRetryDue(DateTime now){
+    final next=nextAutomaticRetryAt;
+    return next!=null&&!now.toUtc().isBefore(next);
+  }
+
   SyncQueueEntry copyWith({
     SyncQueueState? state,
     int? attempts,
