@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
+import '../../core/vault/vault_models.dart';
 import '../../core/vault/music_download_queue.dart';
 import '../../core/vault/music_status_service.dart';
 import 'music_status_dialog.dart';
@@ -380,83 +381,80 @@ Future<void> showMusicDownloadQueue(
 }
 
 Future<void> showAddMusic(BuildContext context, WidgetRef ref) async {
-  final title = TextEditingController(),
-      artist = TextEditingController(),
-      album = TextEditingController(),
-      genre = TextEditingController();
-  final form = GlobalKey<FormState>();
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      title: const Text('Новый трек · К загрузке'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Form(
-            key: form,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: title,
-                  decoration: const InputDecoration(labelText: 'Название'),
-                  validator: (t) =>
-                      t == null || t.trim().isEmpty ? 'Введите название' : null,
-                ),
-                TextFormField(
-                  controller: artist,
-                  decoration: const InputDecoration(labelText: 'Исполнитель'),
-                  validator: (t) => t == null || t.trim().isEmpty
-                      ? 'Введите исполнителя'
-                      : null,
-                ),
-                TextField(
-                  controller: album,
-                  decoration: const InputDecoration(labelText: 'Альбом'),
-                ),
-                TextField(
-                  controller: genre,
-                  decoration: const InputDecoration(labelText: 'Жанр'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Отмена'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (form.currentState!.validate()) Navigator.pop(c, true);
-          },
-          child: const Text('Добавить'),
-        ),
-      ],
-    ),
+  final vault=ref.read(vaultControllerProvider),session=ref.read(sessionControllerProvider);
+  final sync=ref.read(syncControllerProvider);
+  if(!vault.ready||session.locked||session.busy)return;
+  final store=vault.store,profile=session.activeProfileId;
+  bool current()=>context.mounted&&vault.ready&&identical(vault.store,store)&&
+      !session.locked&&!session.busy&&session.activeProfileId==profile;
+  final saved=await showDialog<String>(
+    context:context,barrierDismissible:false,
+    builder:(_)=>_MusicAddDialog(save:(title,artist,album,genre)async{
+      if(!current())throw StateError('Хранилище было переключено. Откройте форму заново.');
+      final now=DateTime.now(),baseId=lifeNewId(now,prefix:'manual-');
+      for(var index=1;index<=1000;index++){
+        if(!current())throw StateError('Хранилище было переключено');
+        final id=index==1?baseId:'$baseId-$index';
+        final path='$musicFolder/Треки/$id.md';
+        if(await vault.read(path)!=null)continue;
+        if(!current())throw StateError('Хранилище было переключено');
+        try{
+          await sync.saveNewNoteQueued(path,lifeMarkdown({
+            'type':'music-track','track_id':id,'title':title.trim(),
+            'artist':artist.trim(),'album':album.trim(),'genre':genre.trim(),
+            'downloaded':false,'created':now.toUtc().toIso8601String(),
+          },title.trim()),expectedStore:store);
+          return path;
+        }on NoteRevisionChanged{
+          // Preserve another metadata record with the same generated name.
+        }
+      }
+      throw StateError('Не удалось подобрать свободный ID трека');
+    }),
   );
-  if (ok == true) {
-    final now = DateTime.now(), id = lifeNewId(now, prefix: 'manual-');
-    await ref
-        .read(syncControllerProvider)
-        .saveNote(
-          '$musicFolder/Треки/$id.md',
-          lifeMarkdown({
-            'type': 'music-track',
-            'track_id': id,
-            'title': title.text.trim(),
-            'artist': artist.text.trim(),
-            'album': album.text.trim(),
-            'genre': genre.text.trim(),
-            'downloaded': false,
-            'created': now.toUtc().toIso8601String(),
-          }, title.text.trim()),
-        );
+  if(saved!=null&&context.mounted&&current()){
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Трек добавлен в список к загрузке')));
   }
-  title.dispose();
-  artist.dispose();
-  album.dispose();
-  genre.dispose();
+}
+
+class _MusicAddDialog extends StatefulWidget {
+  const _MusicAddDialog({required this.save});
+  final Future<String> Function(String title,String artist,String album,String genre) save;
+  @override
+  State<_MusicAddDialog> createState()=>_MusicAddDialogState();
+}
+class _MusicAddDialogState extends State<_MusicAddDialog>{
+  final title=TextEditingController(),artist=TextEditingController(),album=TextEditingController(),genre=TextEditingController();
+  final form=GlobalKey<FormState>();
+  bool saving=false;
+  String? error;
+  @override
+  void dispose(){
+    title.dispose();artist.dispose();album.dispose();genre.dispose();super.dispose();
+  }
+  Future<void> submit()async{
+    if(saving||!form.currentState!.validate())return;
+    setState((){saving=true;error=null;});
+    try{
+      final path=await widget.save(title.text,artist.text,album.text,genre.text);
+      if(mounted){setState(()=>saving=false);Navigator.pop(context,path);}
+    }catch(e){if(mounted)setState((){saving=false;error=e.toString();});}
+  }
+  @override
+  Widget build(BuildContext context)=>PopScope(canPop:!saving,child:AlertDialog(
+    title:const Text('Новый трек · К загрузке'),
+    content:SizedBox(width:420,child:SingleChildScrollView(child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
+      TextFormField(controller:title,enabled:!saving,decoration:const InputDecoration(labelText:'Название'),
+        validator:(value)=>value==null||value.trim().isEmpty?'Введите название':null),
+      TextFormField(controller:artist,enabled:!saving,decoration:const InputDecoration(labelText:'Исполнитель'),
+        validator:(value)=>value==null||value.trim().isEmpty?'Введите исполнителя':null),
+      TextField(controller:album,enabled:!saving,decoration:const InputDecoration(labelText:'Альбом')),
+      TextField(controller:genre,enabled:!saving,decoration:const InputDecoration(labelText:'Жанр')),
+      if(error!=null)Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+    ])))),
+    actions:[
+      TextButton(onPressed:saving?null:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:saving?null:submit,child:Text(saving?'Сохранение…':'Добавить')),
+    ],
+  ));
 }
