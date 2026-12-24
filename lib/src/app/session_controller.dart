@@ -324,8 +324,9 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> deleteWebDavProfile(
-    String id, {required bool deleteCache},
-  ) async {
+    String id, {
+    required bool deleteCache,
+  }) async {
     if (locked || busy || _sync.busy) throw StateError('Хранилище недоступно или выполняется операция');
     if (!webDavProfiles.any((p) => p.id == id)) throw StateError('Профиль не найден');
     if (id == activeProfileId) {
