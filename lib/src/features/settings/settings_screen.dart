@@ -16,6 +16,7 @@ import '../../core/sync/webdav_profile.dart';
 import '../../core/sync/connection_template.dart';
 import '../../shared/page_scaffold.dart';
 import '../../shared/app_appearance.dart';
+import '../../shared/app_motion.dart';
 import '../../shared/build_identity_card.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -29,6 +30,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   var _usageRevision = 0;
   var _exporting = false;
   late Future<StorageUsage> _usageFuture;
+  final _sectionAnchors = <String, GlobalKey>{
+    for (final section in ['WebDAV-хранилища','Безопасность','Задачи','Управление памятью','Оформление','Анимации','О Vellum'])
+      section: GlobalKey(),
+  };
+
+  Future<void> _jumpToSection(String section) async {
+    final target=_sectionAnchors[section]?.currentContext;
+    if(!mounted||target==null)return;
+    await Scrollable.ensureVisible(target,alignment:0,
+      duration:motionDuration(context,ref.read(settingsControllerProvider).motionPreference),
+      curve:Curves.easeOutCubic);
+  }
 
   @override
   void initState() {
@@ -50,16 +63,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       title: 'Настройки',
       subtitle: 'Хранилища, память и интерфейс',
       actions: [
+        PopupMenuButton<String>(
+          tooltip:'Разделы настроек',
+          icon:const Icon(Icons.list_alt),
+          onSelected:_jumpToSection,
+          itemBuilder:(_)=>_sectionAnchors.keys.map((section)=>PopupMenuItem(value:section,child:Text(section))).toList(),
+        ),
         FilledButton.icon(
           onPressed: () => _editProfile(),
           icon: const Icon(Icons.add),
           label: const Text('Хранилище'),
         ),
       ],
-      child: ListView(
+      child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(narrow ? 10 : 20, 0, narrow ? 10 : 20, 30),
-        children: [
-          _Header(icon: Icons.cloud_outlined, title: 'WebDAV-хранилища'),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children: [
+          _Header(key:_sectionAnchors['WebDAV-хранилища'], icon: Icons.cloud_outlined, title: 'WebDAV-хранилища'),
           const SizedBox(height: 8),
           Card(
             child: ListTile(
@@ -86,7 +105,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 22),
-          _Header(icon: Icons.lock_clock_outlined, title: 'Безопасность'),
+          _Header(key:_sectionAnchors['Безопасность'], icon: Icons.lock_clock_outlined, title: 'Безопасность'),
           const SizedBox(height: 8),
           Card(
             child: Padding(
@@ -134,7 +153,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child:Text(settings.screenPrivacyError!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
           ])),
           const SizedBox(height: 22),
-          _Header(icon: Icons.notifications_outlined, title: 'Задачи'),
+          _Header(key:_sectionAnchors['Задачи'], icon: Icons.notifications_outlined, title: 'Задачи'),
           const SizedBox(height: 8),
           if(tasks.notificationError!=null)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text(tasks.notificationError!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
@@ -175,7 +194,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 22),
-          _Header(icon: Icons.storage_outlined, title: 'Управление памятью'),
+          _Header(key:_sectionAnchors['Управление памятью'], icon: Icons.storage_outlined, title: 'Управление памятью'),
           const SizedBox(height: 8),
           Card(
             child: ListTile(
@@ -277,7 +296,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 22),
-          _Header(icon: Icons.palette_outlined, title: 'Оформление'),
+          _Header(key:_sectionAnchors['Оформление'], icon: Icons.palette_outlined, title: 'Оформление'),
           const SizedBox(height:8),
           Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(
             crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -303,7 +322,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ))),
           const SizedBox(height:22),
-          _Header(icon: Icons.animation, title: 'Анимации'),
+          _Header(key:_sectionAnchors['Анимации'], icon: Icons.animation, title: 'Анимации'),
           const SizedBox(height: 8),
           Card(
             child: Padding(
@@ -332,10 +351,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           const SizedBox(height:22),
-          _Header(icon:Icons.info_outline,title:'О Vellum'),
+          _Header(key:_sectionAnchors['О Vellum'], icon:Icons.info_outline,title:'О Vellum'),
           const SizedBox(height:8),
           const BuildIdentityCard(),
-        ],
+        ]),
       ),
     );
   }
@@ -719,7 +738,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.icon, required this.title});
+  const _Header({super.key,required this.icon, required this.title});
   final IconData icon;
   final String title;
   @override
