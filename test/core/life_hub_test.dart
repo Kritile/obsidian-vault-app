@@ -22,6 +22,29 @@ ParsedNote note(String path, Map<String, Object?> fields, [String text = '']) =>
     );
 
 void main() {
+
+  test('care and collection log rows identify actual journals separately from targets', () {
+    const target = 'Areas/Паукообразные/Животные/A.md';
+    const action = '$actionJournalFolder/a.md';
+    const technical = '$lifeTechnicalFolder/day.md';
+    final care = appendCareJournal(
+      '# Care\n\n| Дата | Особь | Событие | Результат | Комментарий |\n| --- | --- | --- | --- | --- |\n',
+      path: target, id: 'TEST', action: 'Наблюдение', at: DateTime(2026,12,23,12),
+    );
+    final events = lifeHistory([
+      note(careJournalPath, {}, care),
+      note(action, {'type':'vault-action','day':'2026-12-23','target_path':target,
+        'target_title':'TEST','action':'Наблюдение'}),
+      note(technical, {}, jsonEncode({'type':'edit','title':'Edit','path':target,'at':'2026-12-23T12:15:00'})),
+      note('Areas/Test.md', {'created':'2026-12-23'}),
+    ]);
+    expect(events.firstWhere((e)=>e.type=='care').sourcePath, careJournalPath);
+    expect(events.firstWhere((e)=>e.type=='collection').sourcePath, action);
+    expect(events.firstWhere((e)=>e.type=='edit').sourcePath, technical);
+    expect(events.firstWhere((e)=>e.type=='note').sourcePath, 'Areas/Test.md');
+    expect(events.where((e)=>e.type!='note').every((e)=>e.path==target),isTrue);
+  });
+
   test(
     'care journal round trips escaped cells and preserves previous content',
     () {

@@ -256,6 +256,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                 e.title,
                 e.detail,
                 e.path,
+                e.sourcePath,
                 _types[e.type],
               ].join(' ').toLowerCase().contains(query.toLowerCase().trim()),
         )
@@ -504,7 +505,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                                     Align(
                                       alignment: Alignment.centerLeft,
                                       child: Text(
-                                        e.path,
+                                        e.sourcePath == e.path ? e.path : 'Объект: ${e.path}\nЗапись: ${e.sourcePath}',
                                         style: Theme.of(
                                           context,
                                         ).textTheme.bodySmall,
@@ -517,11 +518,21 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                                       ),
                                     Align(
                                       alignment: Alignment.centerRight,
-                                      child: TextButton.icon(
-                                        onPressed: () =>
-                                            openLifeNote(context, ref, e.path),
-                                        icon: const Icon(Icons.open_in_new),
-                                        label: const Text('Открыть запись'),
+                                      child: Wrap(
+                                        spacing: 6, runSpacing: 4,
+                                        children: [
+                                          if (e.sourcePath != e.path)
+                                            TextButton.icon(
+                                              onPressed: () => openLifeNote(context, ref, e.path),
+                                              icon: const Icon(Icons.link),
+                                              label: const Text('Открыть объект'),
+                                            ),
+                                          TextButton.icon(
+                                            onPressed: () => openLifeNote(context, ref, e.sourcePath),
+                                            icon: const Icon(Icons.open_in_new),
+                                            label: const Text('Открыть запись'),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ],
