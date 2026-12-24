@@ -695,7 +695,7 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
           final draft = QuickNoteDraft(title:normalized,body:body,created:now);
           path=draft.path;source=draft.markdown;
         }
-        await sync.saveNewNoteIfAbsent(path,source,expectedStore:store);
+        await sync.saveNewNoteQueued(path,source,expectedStore:store);
       }),
   );
 }
