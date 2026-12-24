@@ -793,10 +793,12 @@ class _LifeCaptureEditorState extends State<_LifeCaptureEditor> {
         child:child??const SizedBox.shrink(),
       ),
     );
-    if(mounted&&time!=null)setState(() {
-      _at=DateTime(_at.year,_at.month,_at.day,time.hour,time.minute);
-      _error=null;
-    });
+    if(mounted&&time!=null) {
+      setState(() {
+        _at=DateTime(_at.year,_at.month,_at.day,time.hour,time.minute);
+        _error=null;
+      });
+    }
   }
 
   Future<void> _save()async{
