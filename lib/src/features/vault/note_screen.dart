@@ -12,6 +12,8 @@ import '../../app/providers.dart';
 import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/sync/attachment_policy.dart';
 import '../../core/vault/vault_models.dart';
+import '../../core/vault/workspace_navigation.dart';
+import 'attachment_inspector_screen.dart';
 import '../../core/editor/note_editing_controller.dart';
 import '../../shared/obsidian_markdown_view.dart';
 import '../reports/reports_screen.dart';
@@ -674,9 +676,24 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   }
 
   void _openWikiLink(String target) {
-    final index = ref.read(vaultControllerProvider).index;
-    final note = index.resolveLink(target, fromPath: _note.document.path);
-    if (note != null) _openNote(note);
+    void feedback(String message)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));
+    try{_requireOriginalStore();}on StateError{
+      feedback('Хранилище изменилось. Откройте заметку заново.');return;
+    }
+    final index=ref.read(vaultControllerProvider).index;
+    final found=index.resolveTarget(target,fromPath:_note.document.path);
+    if(found.state==VaultLinkState.ignored)return;
+    if(found.state==VaultLinkState.ambiguous){feedback('Неоднозначная ссылка. Укажите полный путь.');return;}
+    final path=found.path;
+    if(path==null){feedback('Ссылка не найдена');return;}
+    if(path==_note.document.path)return;
+    final note=index.byPath(path);
+    if(note!=null){_openNote(note);return;}
+    final document=index.documentAt(path);
+    if(document==null||!AttachmentPolicy.safePath(path)||path.split('/').any((part)=>part.startsWith('.'))){
+      feedback('Файл недоступен');return;
+    }
+    Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AttachmentInspectorScreen(file:document)));
   }
 
   void _openNote(ParsedNote note) {

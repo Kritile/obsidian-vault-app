@@ -77,9 +77,17 @@ class ObsidianMarkdownView extends ConsumerWidget {
       );
     },
     onTapLink: (text, href, title) {
-      if (href?.startsWith('vault:') ?? false) {
-        onWikiLink?.call(Uri.decodeComponent(href!.substring(6)));
-      }
+      if(href==null||href.isEmpty||href.startsWith('#'))return;
+      try{
+        if(href.startsWith('vault:')){
+          onWikiLink?.call(Uri.decodeComponent(href.substring(6)));
+          return;
+        }
+        final uri=Uri.tryParse(href);
+        if(uri!=null&&!uri.hasScheme&&!uri.hasAuthority&&!uri.hasQuery){
+          onWikiLink?.call(Uri.decodeComponent(href));
+        }
+      }on FormatException{ /* malformed local links are not navigation targets */ }
     },
     checkboxBuilder: (checked) {
       // The package may rebuild a MarkdownBody on theme changes; each complete
