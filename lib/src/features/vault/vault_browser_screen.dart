@@ -10,6 +10,7 @@ import '../../shared/entity_form_sheet.dart';
 import '../../shared/page_scaffold.dart';
 import '../../shared/cached_vault_image.dart';
 import 'note_screen.dart';
+import 'attachment_batch_pin_dialog.dart';
 
 class VaultBrowserScreen extends ConsumerStatefulWidget {
   const VaultBrowserScreen({super.key});
@@ -55,10 +56,14 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
               : <VaultDocument>[])
           ..sort(_compareFiles);
     final narrow = MediaQuery.sizeOf(context).width < 380;
+    final sync=ref.watch(syncControllerProvider);
     return PageScaffold(
       title: 'Коллекции',
       subtitle: 'Книги, рецепты, растения и остальные данные',
       actions: [
+        if(sync.activeProfile!=null&&files.any((file)=>AttachmentPolicy.isAttachment(file.path)))
+          IconButton.filledTonal(tooltip:'Закрепить выбранные вложения',icon:const Icon(Icons.offline_pin_outlined),
+            onPressed:sync.busy?null:()=>_pinVisibleFiles(files)),
         IconButton.filledTonal(
           tooltip: 'Интерактивные разделы',
           onPressed: () => Navigator.of(context).push(
@@ -136,6 +141,30 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _pinVisibleFiles(List<VaultDocument> files)async{
+    final vault=ref.read(vaultControllerProvider),sync=ref.read(syncControllerProvider);
+    final session=ref.read(sessionControllerProvider);
+    if(!vault.ready||session.locked||session.busy||sync.busy||sync.activeProfile==null)return;
+    final store=vault.store,profile=sync.activeProfile!.id;
+    bool current()=>mounted&&vault.ready&&identical(vault.store,store)&&!session.locked&&!session.busy&&!sync.busy&&sync.activeProfile?.id==profile;
+    final visible=files.where((file)=>AttachmentPolicy.isAttachment(file.path)).map((file)=>file.path).toSet();
+    try {
+      final catalogue=await vault.cache.listMetadata();
+      if(!current())return;
+      final choices=catalogue.where((item)=>visible.contains(item.path)).toList()..sort((a,b)=>a.path.compareTo(b.path));
+      if(choices.isEmpty)throw StateError('Нет подходящих вложений');
+      final selected=await showDialog<Set<String>>(context:context,builder:(_)=>AttachmentBatchPinDialog(catalogue:choices));
+      if(selected==null||selected.isEmpty||!mounted)return;
+      if(!current())throw StateError('Хранилище изменилось. Откройте подборку заново');
+      final latest=(await vault.cache.listMetadata()).map((item)=>item.path).toSet();
+      if(!current()||!latest.containsAll(selected))throw StateError('Список файлов изменился. Откройте подборку заново');
+      await sync.setAttachmentsPinned(selected,true,expectedStore:store);
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Закреплено: ${selected.length}. Облачные файлы загрузятся при следующей синхронизации.')));
+    } catch(error) {
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось закрепить вложения: $error')));
+    }
   }
 
   bool _matchesCategory(ParsedNote note) => switch (_category) {

@@ -109,7 +109,18 @@ class SyncEngine {
     return operation.future;
   }
 
-  Future<void> setAttachmentsPinned(Iterable<String> paths,bool pinned)async{}
+  Future<void> setAttachmentsPinned(Iterable<String> paths,bool pinned){
+    if(_closed)return Future.error(_closedError());
+    final selected=Set<String>.of(paths);
+    if(!selected.every(AttachmentPolicy.isAttachment))return Future.error(ArgumentError('Некорректный выбор вложений'));
+    if(selected.isEmpty)return Future.value();
+    final operation=_QueuedOperation<void>(()async{
+      final next=(await readAttachmentPolicy()).pinMany(selected,pinned);
+      await _store.write(AttachmentPolicy.storeKey,next.encode());
+    });
+    _enqueue(operation);
+    return operation.future;
+  }
 
   Future<void> setAttachmentPinned(String path, bool pinned) {
     if (_closed) return Future.error(_closedError());

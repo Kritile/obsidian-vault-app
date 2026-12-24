@@ -128,6 +128,14 @@ class AttachmentPolicy {
     return copyWith(pinnedPaths: Set.unmodifiable(paths));
   }
 
+  AttachmentPolicy pinMany(Iterable<String> selection,bool value){
+    final requested=selection.toSet();
+    if(!requested.every(isAttachment))throw ArgumentError('Некорректный выбор вложений');
+    final paths={...pinnedPaths};
+    if(value){paths.addAll(requested);}else{paths.removeAll(requested);}
+    return copyWith(pinnedPaths:Set.unmodifiable(paths));
+  }
+
   Uint8List encode() => Uint8List.fromList(
     utf8.encode(
       jsonEncode({
