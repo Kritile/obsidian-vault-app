@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/vault/native_entity.dart';
 import '../../core/sync/attachment_policy.dart';
 import '../../core/vault/vault_models.dart';
@@ -601,15 +602,16 @@ class _FileCard extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     _OfflineFileAction action,
+    EncryptedObjectStore expectedStore,
   ) async {
     final sync = ref.read(syncControllerProvider);
     try {
       if (action == _OfflineFileAction.download) {
-        await sync.downloadAttachment(file.path);
+        await sync.downloadAttachment(file.path,expectedStore:expectedStore);
       } else if (action == _OfflineFileAction.pin) {
-        await sync.downloadAttachment(file.path, pin: true);
+        await sync.downloadAttachment(file.path,pin:true,expectedStore:expectedStore);
       } else {
-        await sync.setAttachmentPinned(file.path, false);
+        await sync.setAttachmentPinned(file.path,false,expectedStore:expectedStore);
       }
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -632,16 +634,19 @@ class _FileCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sync = ref.watch(syncControllerProvider);
+    final vault=ref.watch(vaultControllerProvider);
+    final store=vault.ready?vault.store:null;
     final pinned =
         sync.currentAttachmentPolicy?.pinnedPaths.contains(file.path) == true;
     final selectable =
         AttachmentPolicy.isAttachment(file.path) &&
         sync.activeProfile != null &&
+        store!=null&&
         !sync.busy;
     return Card(
       child: InkWell(
         onTap: file.remoteOnly && selectable
-            ? () => _act(context, ref, _OfflineFileAction.download)
+            ? () => _act(context,ref,_OfflineFileAction.download,store)
             : null,
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -672,7 +677,7 @@ class _FileCard extends ConsumerWidget {
                     PopupMenuButton<_OfflineFileAction>(
                       enabled: selectable,
                       tooltip: 'Доступность вложения',
-                      onSelected: (action) => _act(context, ref, action),
+                      onSelected: (action) {if(store!=null)_act(context,ref,action,store);},
                       itemBuilder: (_) => [
                         if (file.remoteOnly)
                           const PopupMenuItem(
