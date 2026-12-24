@@ -28,6 +28,8 @@ class _Sync extends SyncController {
 }
 void main(){
   testWidgets('native entity form preserves input on failure and refuses workspace replacement',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(800,1500));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
     final vault=_Vault()..ready=true..store=EncryptedObjectStore();
     final sync=_Sync(vault);
     await tester.pumpWidget(ProviderScope(overrides:[
@@ -41,7 +43,7 @@ void main(){
     await tester.enterText(find.byType(TextFormField).at(0),'Parallel');
     await tester.enterText(find.byType(TextFormField).at(1),'Author');
     final button=find.text('Создать');
-    await tester.ensureVisible(button);
+    await tester.ensureVisible(button);await tester.pumpAndSettle();
     sync.fail=true;
     await tester.tap(button);await tester.pumpAndSettle();
     expect(sync.writes,1);
