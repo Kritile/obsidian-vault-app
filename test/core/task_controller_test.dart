@@ -57,6 +57,16 @@ Future<({VaultController vault,_BoundarySync sync,TaskController controller})> _
 }
 
 void main() {
+  test('stale due-date form never overwrites a newer remote deadline',()async{
+    final f=await _boundaryFixture();
+    const path='Tasks/Date.md';
+    await f.vault.saveLocal(path,_task(id:'date',title:'Date',due:'2026-12-25'));
+    final stale=f.controller.tasks.single;
+    await f.vault.saveLocal(path,_task(id:'date',title:'Date',due:'2026-12-26'));
+    await expectLater(f.controller.setDate(stale,DateTime(2026,12,27)),throwsStateError);
+    expect(f.controller.tasks.single.due,DateTime(2026,12,26));
+  });
+
 
   test('Life Log preserves actual task completion and reopen transitions without repeating no-op clicks',()async{
     final f=await _boundaryFixture();
