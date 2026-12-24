@@ -44,6 +44,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final settings = ref.watch(settingsControllerProvider);
     final vault = ref.watch(vaultControllerProvider);
     final sync = ref.watch(syncControllerProvider);
+    final tasks=ref.watch(taskControllerProvider);
     final narrow = MediaQuery.sizeOf(context).width < 480;
     return PageScaffold(
       title: 'Настройки',
@@ -125,6 +126,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 22),
           _Header(icon: Icons.notifications_outlined, title: 'Задачи'),
           const SizedBox(height: 8),
+          if(tasks.notificationError!=null)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text(tasks.notificationError!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+            TextButton.icon(onPressed:tasks.notificationsUpdating?null:tasks.retryNotifications,icon:const Icon(Icons.refresh),label:const Text('Повторить напоминания')),
+          ]))),
           Card(
             child: Column(
               children: [
