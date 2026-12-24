@@ -225,9 +225,19 @@ class WebDavClient {
     );
   }
 
+  /// Validate only the configured collection. No recursive listing, downloads
+  /// or writes, so a denied root can be distinguished from a denied child.
   Future<void> probeRoot() async {
-    throw UnimplementedError('Read-only WebDAV probe');
+    final response = await _propfind(_base.toString(), '0');
+    final entries = _parseEntries(response.data ?? '', includeRoot: true);
+    if (entries.length != 1 || entries.single.path.isNotEmpty ||
+        !entries.single.isDirectory) {
+      throw const FormatException('WebDAV не подтвердил указанную папку');
+    }
   }
+
+  /// Releases the temporary HTTP client after a connection check.
+  void close() => _dio.close(force: true);
 
   Future<List<WebDavEntry>> listTree() async {
     AppLog.info(
@@ -268,13 +278,23 @@ class WebDavClient {
       path.startsWith('.trash/');
 
   Future<List<WebDavEntry>> _listDirectory(String directory) async {
+    final response = await _propfind(
+      directory.isEmpty ? _base.toString() : _url('$directory/'),
+      '1',
+    );
+    final entries = _parseEntries(response.data ?? '');
+    AppLog.debug('WebDAV', 'Каталог /$directory: ${entries.length} объектов');
+    return entries;
+  }
+
+  Future<Response<String>> _propfind(String url, String depth) async {
     final Response<String> response;
     try {
       response = await _dio.request<String>(
-        directory.isEmpty ? _base.toString() : _url('$directory/'),
+        url,
         options: Options(
           method: 'PROPFIND',
-          headers: {'Depth': '1', 'Content-Type': 'application/xml'},
+          headers: {'Depth': depth, 'Content-Type': 'application/xml'},
           responseType: ResponseType.plain,
           validateStatus: (status) => status == 207,
         ),
@@ -296,15 +316,13 @@ class WebDavClient {
           'Проверьте доступ к указанной папке и сеть (Wi-Fi/VPN).';
       Error.throwWithStackTrace(
         WebDavDirectoryReadException(
-          'HTTP $status · PROPFIND · Depth: 1 · $format\n'
+          'HTTP $status · PROPFIND · Depth: $depth · $format\n'
           '${_displayUri(error.requestOptions.uri)}\n$hint',
         ),
         stack,
       );
     }
-    final entries = _parseEntries(response.data ?? '');
-    AppLog.debug('WebDAV', 'Каталог /$directory: ${entries.length} объектов');
-    return entries;
+    return response;
   }
 
   Future<WebDavEntry?> entry(String path) async {
@@ -324,7 +342,7 @@ class WebDavClient {
     return entries.where((item) => item.path == path).firstOrNull;
   }
 
-  List<WebDavEntry> _parseEntries(String source) {
+  List<WebDavEntry> _parseEntries(String source, {bool includeRoot = false}) {
     if (source.trim().isEmpty) {
       throw const FormatException('Пустой ответ WebDAV 207; синхронизация остановлена');
     }
@@ -368,7 +386,7 @@ class WebDavClient {
       if (resourceType == null) {
         throw const FormatException('WebDAV не подтвердил тип ресурса; синхронизация остановлена');
       }
-      if (path.isEmpty) continue;
+      if (path.isEmpty && !includeRoot) continue;
       final isDirectory = resourceType
           .findAllElements('collection', namespace: 'DAV:')
           .isNotEmpty;
