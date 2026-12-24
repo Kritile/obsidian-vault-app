@@ -158,8 +158,9 @@ class WebDavListingCancelled implements Exception {
 }
 
 class WebDavClient {
-  WebDavClient(WebDavCredentials credentials)
-    : _base = _validatedBase(credentials.baseUrl),
+  WebDavClient(WebDavCredentials credentials,{bool? bodylessMetadata})
+    : bodylessMetadata=bodylessMetadata??usesBodylessMetadata(credentials.baseUrl),
+      _base = _validatedBase(credentials.baseUrl),
       _dio = Dio(
         BaseOptions(
           connectTimeout: const Duration(seconds: 20),
@@ -205,6 +206,13 @@ class WebDavClient {
     );
   }
 
+  /// Mail.ru's documented DAV endpoint and its legacy hostname support an
+  /// empty PROPFIND body, as used by Remotely Save. Other providers keep the
+  /// existing explicit-property request unless explicitly configured.
+  static bool usesBodylessMetadata(Uri uri)=>uri.scheme=='https'&&
+    const {'webdav.mail.ru','webdav.cloud.mail.ru'}.contains(uri.host.toLowerCase());
+
+  final bool bodylessMetadata;
   final Uri _base;
   static Uri _validatedBase(Uri uri) {
     if (!WebDavPathCodec.isAllowed(uri)) {
