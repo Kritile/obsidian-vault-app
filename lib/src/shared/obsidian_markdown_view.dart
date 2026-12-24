@@ -1,4 +1,5 @@
 import '../core/vault/life_hub.dart';
+import '../core/markdown/task_checkbox_mapping.dart';
 import '../core/vault/markdown_fences.dart';
 import '../features/life_hub/collections_hub_screen.dart';
 import '../features/life_hub/music_library_screen.dart';
@@ -26,7 +27,6 @@ class ObsidianMarkdownView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    var taskIndex = 0;
     final children = <Widget>[];
     var offset = 0;
     for (final match in markdownFences(
@@ -34,7 +34,7 @@ class ObsidianMarkdownView extends ConsumerWidget {
     ).where((fence) => fence.isDataview)) {
       if (match.start > offset) {
         children.add(
-          _markdown(source.substring(offset, match.start), () => taskIndex++),
+          _markdown(source.substring(offset, match.start), offset),
         );
       }
       children.add(
@@ -47,13 +47,18 @@ class ObsidianMarkdownView extends ConsumerWidget {
       offset = match.end;
     }
     if (offset < source.length) {
-      children.add(_markdown(source.substring(offset), () => taskIndex++));
+      children.add(_markdown(source.substring(offset), offset));
     }
     return ListView(padding: const EdgeInsets.all(16), children: children);
   }
 
-  Widget _markdown(String value, int Function() nextTask) => MarkdownBody(
-    data: convertObsidianMarkdown(value),
+  Widget _markdown(String value, int blockStart) {
+    final rendered = convertObsidianMarkdown(value);
+    final count = onToggleTask == null ? 0 : renderedCheckboxStates(rendered).length;
+    var ordinal = 0;
+    return MarkdownBody(
+    key: ValueKey((blockStart, value)),
+    data: rendered,
     selectable: true,
     imageBuilder: (uri, title, alt) {
       final value = uri.scheme == 'vault-image'
@@ -77,15 +82,20 @@ class ObsidianMarkdownView extends ConsumerWidget {
       }
     },
     checkboxBuilder: (checked) {
-      final index = nextTask();
+      // The package may rebuild a MarkdownBody on theme changes; each complete
+      // parse emits count checkboxes. Keep ordinal local to this source block.
+      final index = count == 0 ? -1 : ordinal++ % count;
       return Checkbox(
         value: checked,
-        onChanged: onToggleTask == null
-            ? null
-            : (value) => onToggleTask!(index, value ?? false),
+        onChanged: onToggleTask == null ? null : (next) {
+          final desired = next ?? false;
+          final marker = resolveRenderedCheckboxMarker(value, index, desired, convertObsidianMarkdown);
+          onToggleTask!(marker == null ? -1 : blockStart + marker, desired);
+        },
       );
     },
   );
+  }
 }
 
 class _NativeDataviewBlock extends ConsumerWidget {
