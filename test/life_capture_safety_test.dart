@@ -20,7 +20,7 @@ class _Recorder extends SyncController {
   @override
   Future<void> saveNote(String path,String source)async{unguarded++;writes[path]=source;}
   @override
-  Future<String> saveNewNoteIfAbsent(String path,String source,{required EncryptedObjectStore expectedStore})async{
+  Future<String> saveNewNoteQueued(String path,String source,{required EncryptedObjectStore expectedStore})async{
     if(fail)throw StateError('Test write failure');
     writes[path]=source;return 'hash';
   }
