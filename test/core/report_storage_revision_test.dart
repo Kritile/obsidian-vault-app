@@ -58,9 +58,10 @@ void main(){
     const other=ReportLayoutConfig(blocks:[ReportBlockDefinition(id:'notes',title:'Concurrent',kind:'notes')]);
     await vault.saveLocal(ReportLayoutConfig.path,original.encode());
     await report.refresh();
-    sync.racePath=ReportLayoutConfig.path;sync.raceSource=other.encode();
+    final concurrentSource=other.encode();
+    sync.racePath=ReportLayoutConfig.path;sync.raceSource=concurrentSource;
     await expectLater(report.saveLayout(next),throwsA(anything));
-    expect((await vault.read(ReportLayoutConfig.path))!.text,other.encode());
-    expect(report.layout.encode(),isNot(next.encode()));
+    expect((await vault.read(ReportLayoutConfig.path))!.text,concurrentSource);
+    expect(report.layout.blocks.map((block)=>block.title),isNot(contains('Mine')));
   });
 }
