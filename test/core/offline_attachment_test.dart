@@ -13,6 +13,30 @@ import 'package:pavel_vault/src/core/vault/encrypted_cached_repository.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 void main() {
+
+  test('initial sync overlaps at most four small Markdown downloads without fetching deferred attachments', () async {
+    final fixture=await _Fixture.open();
+    await fixture.engine.setAttachmentPolicy(const AttachmentPolicy(mode:AttachmentOfflineMode.onDemand));
+    for(var i=0;i<8;i++){fixture.remote.put('Notes/${i.toString().padLeft(2,'0')}.md','# Note $i');}
+    fixture.remote.put('Assets/large.pdf','deferred');
+    fixture.remote.gate=Completer<void>();
+    final operation=fixture.engine.synchronize();
+    await fixture.remote.started.future;
+    await Future<void>.delayed(Duration.zero);
+    final concurrent=fixture.remote.downloads.length;
+    fixture.remote.gate!.complete();
+    final result=await operation;
+    expect(concurrent,greaterThan(1));
+    expect(concurrent,lessThanOrEqualTo(4));
+    expect(result.downloaded,8);
+    expect(result.deferredAttachments,1);
+    expect(fixture.remote.downloads.toSet().length,8);
+    expect(fixture.remote.downloads,isNot(contains('Assets/large.pdf')));
+    expect(fixture.remote.uploads,isEmpty);
+    expect(fixture.remote.deletes,isEmpty);
+    for(var i=0;i<8;i++){expect((await fixture.repo.read('Notes/${i.toString().padLeft(2,'0')}.md'))?.text,'# Note $i');}
+  });
+
   test('policy is opt-in, protects structured files and folder boundaries', () {
     const defaultPolicy = AttachmentPolicy();
     expect(defaultPolicy.shouldDownload('Assets/book.pdf'), isTrue);
