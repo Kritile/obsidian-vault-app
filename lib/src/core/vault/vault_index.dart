@@ -1,6 +1,7 @@
 import '../markdown/obsidian_parser.dart';
 import '../markdown/work_entry_codec.dart';
 import 'vault_models.dart';
+import 'markdown_fences.dart';
 import 'workspace_navigation.dart';
 import '../../shared/app_log.dart';
 
@@ -220,13 +221,16 @@ class VaultIndex {
     return values.take(limit).map((item) => item.note).toList(growable: false);
   }
 
-  String _section(String body, String name) {
-    final match = RegExp(
-      '^#{1,6}\\s+${RegExp.escape(name)}\\s*\\r?\\n([\\s\\S]*?)(?=^#{1,6}\\s+|\\z)',
-      multiLine: true,
-      caseSensitive: false,
-    ).firstMatch(body);
-    return match?.group(1) ?? '';
+  String _section(String body,String name) {
+    final semantic=markdownWithoutFenceContent(body);
+    final headings=RegExp(r'^ {0,3}#{1,6}[ \t]+(.+)$',multiLine:true);
+    for(final heading in headings.allMatches(semantic)){
+      final label=heading[1]!.trim().replaceFirst(RegExp(r'[ \t]+#+$'),'').trimRight();
+      if(label.toLowerCase()==name.toLowerCase()){
+        return _parser.readSection(semantic,label);
+      }
+    }
+    return '';
   }
 }
 

@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 
 import 'vault_models.dart';
+import 'markdown_fences.dart';
 
 class ReportPeriodResolver {
   const ReportPeriodResolver();
@@ -461,7 +462,7 @@ class PeriodReportDataBuilder {
   }
 
   List<_TaskWithSection> _tasksWithSections(ParsedNote note) {
-    final lines = note.body.split(RegExp(r'\r?\n'));
+    final lines = markdownWithoutFenceContent(note.body).split(RegExp(r'\r?\n'));
     final headings = <int, String>{};
     var section = '';
     for (var index = 0; index < lines.length; index++) {
@@ -480,7 +481,7 @@ class PeriodReportDataBuilder {
   List<String> _listItemsInSection(String body, String sectionName) {
     final result = <String>[];
     var section = '';
-    for (final line in body.split(RegExp(r'\r?\n'))) {
+    for (final line in markdownWithoutFenceContent(body).split(RegExp(r'\r?\n'))) {
       final heading = RegExp(r'^#{1,6}\s+(.+)$').firstMatch(line);
       if (heading != null) {
         section = heading.group(1)!.trim().toLowerCase();
