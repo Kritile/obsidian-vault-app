@@ -76,8 +76,12 @@ void main() {
   });
 
   testWidgets('Desktop rail opens Overview without competing capture buttons', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(1240, 720));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    // Give MediaQuery the real wide logical viewport, not only a
+    // different render surface size.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1240, 720);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(ProviderScope(
       overrides: [vaultControllerProvider.overrideWith((ref) => VaultController())],
       child: const MaterialApp(home: AppShell()),
