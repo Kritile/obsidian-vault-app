@@ -210,7 +210,7 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                                           selected:[t],downloaded:!t.downloaded,expectedStore:store);
                                         if(result.error!=null)throw StateError(result.error!);
                                       } catch(error) {
-                                        if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось изменить статус: $error')));
+                                        if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось изменить статус: $error')));
                                       } finally {
                                         if (mounted) {
                                           setState(() => saving = false);
