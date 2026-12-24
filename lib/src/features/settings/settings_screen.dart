@@ -434,8 +434,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if(session.locked||session.busy||session.activeProfileId==profile.id)return;
     try {
       await session.switchWebDavProfile(profile.id,syncCurrent:false);
-      if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content:Text('Открыт локальный кеш. Данные могут быть неполными; синхронизация доступна отдельно.')));
+      if(mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content:Text('Открыт локальный кеш. Данные могут быть неполными; синхронизация доступна отдельно.')));
+      }
     } catch(error) {
       if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось открыть кеш: $error')));
     }
