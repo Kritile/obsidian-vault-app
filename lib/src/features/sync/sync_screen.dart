@@ -111,7 +111,8 @@ class SyncScreen extends ConsumerWidget {
                       : item.path,
                 ),
                 subtitle: Text(
-                  '${_queueLabel(item.state)}${item.error == null ? '' : '\n${item.error}'}',
+                  '${_queueLabel(item.state)}${item.error == null ? '' : '\n${item.error}'}'
+                  '${item.nextAutomaticRetryAt==null?'':'\nАвтоповтор не раньше ${TimeOfDay.fromDateTime(item.nextAutomaticRetryAt!.toLocal()).format(context)}'}',
                 ),
                 isThreeLine: item.error != null,
                 trailing: item.state == SyncQueueState.error
