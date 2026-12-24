@@ -38,7 +38,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
     final uri = WebDavPathCodec.parseBaseUrl(_url.text);
     String? error;
     if (uri == null) {
-      error = 'Укажи корректный URL WebDAV';
+      error = 'Укажи корректный URL WebDAV без логина, пароля, параметров и #фрагмента';
     } else if (_username.text.trim().isEmpty || _password.text.isEmpty) {
       error = 'Укажи логин и пароль WebDAV';
     } else if (requiresPin && !RegExp(r'^\d{4,}$').hasMatch(_pin.text)) {
