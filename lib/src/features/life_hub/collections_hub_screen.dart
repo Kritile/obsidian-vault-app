@@ -113,13 +113,62 @@ String _recentGroup(LifeSection s, ParsedNote n, List<LifeEvent> events) {
   return v.isEmpty ? 'Не указано' : v;
 }
 
-class CollectionsHubScreen extends ConsumerWidget {
+class CollectionsHubScreen extends ConsumerStatefulWidget {
   const CollectionsHubScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final idx = ref.watch(vaultControllerProvider).index;
+  ConsumerState<CollectionsHubScreen> createState()=>_CollectionsHubState();
+}
+
+class _CollectionsHubState extends ConsumerState<CollectionsHubScreen>{
+  String _query='';
+  bool _onlyPopulated=false,_recentFirst=false;
+  Object? _store;
+  String? _profile;
+  final _hubHistory=LifeHistoryCache();
+
+  @override
+  Widget build(BuildContext context) {
+    final vault = ref.watch(vaultControllerProvider);
+    final activeStore=vault.ready?vault.store:null;
+    final profile=ref.watch(sessionControllerProvider).activeProfileId;
+    if(!identical(_store,activeStore)||_profile!=profile){
+      _store=activeStore;_profile=profile;_query='';
+      _onlyPopulated=false;_recentFirst=false;_hubHistory.clear();
+    }
+    final idx = vault.index;
     final colors = Theme.of(context).colorScheme;
     final motion = ref.watch(settingsControllerProvider).motionPreference;
+    final events = _hubHistory.read(idx,const []);
+    final lastByPath=<String,DateTime>{};
+    DateTime? lastMusic;
+    final now=DateTime.now();
+    for(final event in events){
+      if(event.date.isAfter(now.add(const Duration(minutes:1)))||event.type=='edit')continue;
+      final previous=lastByPath[event.path];
+      if(previous==null||event.date.isAfter(previous))lastByPath[event.path]=event.date;
+      if(event.type=='music'&&(lastMusic==null||event.date.isAfter(lastMusic)))lastMusic=event.date;
+    }
+    final tiles=<({LifeSection? section,String name,int count,DateTime? last})>[];
+    for(final section in lifeSections){
+      final notes=idx.notes.where(section.includes).toList();
+      DateTime? last;
+      for(final note in notes){
+        final date=lastByPath[note.document.path];
+        if(date!=null&&(last==null||date.isAfter(last)))last=date;
+      }
+      tiles.add((section:section,name:section.title,count:notes.length,last:last));
+    }
+    tiles.add((section:null,name:'Музыка',count:loadMusicLibrary(idx.documents,idx.notes).length,last:lastMusic));
+    final needle=_query.trim().toLowerCase().replaceAll('ё','е');
+    final shown=tiles.where((tile)=>(!_onlyPopulated||tile.count>0)&&
+      tile.name.toLowerCase().replaceAll('ё','е').contains(needle)).toList();
+    if(_recentFirst)shown.sort((a,b){
+      final first=a.last,second=b.last;
+      if(first==null)return second==null?a.name.compareTo(b.name):1;
+      if(second==null)return -1;
+      final order=second.compareTo(first);
+      return order==0?a.name.compareTo(b.name):order;
+    });
     return Scaffold(
       appBar: AppBar(
         title: const Text('Личные коллекции'),
@@ -172,22 +221,39 @@ class CollectionsHubScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            SliverPadding(
+            SliverToBoxAdapter(child:Padding(
+              padding:const EdgeInsets.fromLTRB(12,0,12,8),
+              child:Column(children:[
+                SearchBar(
+                  key:ValueKey((_store,_profile)),
+                  leading:const Icon(Icons.search),
+                  hintText:'Найти раздел',
+                  onChanged:(value)=>setState(()=>_query=value),
+                ),
+                const SizedBox(height:6),
+                Wrap(spacing:6,runSpacing:4,children:[
+                  FilterChip(label:const Text('Только заполненные'),selected:_onlyPopulated,
+                    onSelected:(value)=>setState(()=>_onlyPopulated=value)),
+                  FilterChip(label:const Text('По активности'),selected:_recentFirst,
+                    onSelected:(value)=>setState(()=>_recentFirst=value)),
+                  Text('${shown.length} из ${tiles.length}'),
+                ]),
+              ]),
+            )),
+            if(shown.isEmpty)
+              const SliverFillRemaining(hasScrollBody:false,child:Center(child:Text('Нет подходящих разделов')))
+            else SliverPadding(
               padding: const EdgeInsets.all(12),
               sliver: SliverGrid(
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 330,
-                  mainAxisExtent: 118,
+                  mainAxisExtent: 128,
                   crossAxisSpacing: 10,
                   mainAxisSpacing: 10,
                 ),
                 delegate: SliverChildBuilderDelegate((context, i) {
-                  final s = i < lifeSections.length ? lifeSections[i] : null;
-                  final name = s?.title ?? 'Музыка',
-                      icon = _sectionIcon(s?.key ?? 'music');
-                  final count = s == null
-                      ? loadMusicLibrary(idx.documents, idx.notes).length
-                      : idx.notes.where(s.includes).length;
+                  final tile=shown[i],s=tile.section;
+                  final name=tile.name,icon=_sectionIcon(s?.key??'music'),count=tile.count;
                   return TweenAnimationBuilder<double>(
                     tween: Tween(begin: 0, end: 1),
                     duration: motionDuration(
@@ -243,6 +309,11 @@ class CollectionsHubScreen extends ConsumerWidget {
                                         context,
                                       ).textTheme.bodySmall,
                                     ),
+                                    if(tile.last!=null)Text(
+                                      'Активность: ${lifeDay(tile.last!)}',
+                                      maxLines:1,overflow:TextOverflow.ellipsis,
+                                      style:Theme.of(context).textTheme.labelSmall,
+                                    ),
                                   ],
                                 ),
                               ),
@@ -253,7 +324,7 @@ class CollectionsHubScreen extends ConsumerWidget {
                       ),
                     ),
                   );
-                }, childCount: lifeSections.length + 1),
+                }, childCount: shown.length),
               ),
             ),
           ],
