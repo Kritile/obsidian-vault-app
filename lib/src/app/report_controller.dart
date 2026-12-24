@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 
@@ -7,14 +10,20 @@ import '../core/vault/vault_models.dart';
 import '../core/vault/report_service.dart';
 import '../shared/app_log.dart';
 import 'vault_controller.dart';
+import 'sync_controller.dart';
+import '../core/crypto/encrypted_object_store.dart';
 
 typedef NoteWriter = Future<void> Function(String path, String source);
 
+typedef ReportLayoutRevision = ({EncryptedObjectStore? store,String? hash});
+
 class ReportController extends ChangeNotifier {
-  ReportController(this._vault);
+  ReportController(this._vault,{this.sync});
 
   final VaultController _vault;
-  NoteWriter? noteWriter;
+  final SyncController? sync;
+  ReportLayoutRevision _layoutRevision=(store:null,hash:null);
+  ReportLayoutRevision get layoutRevision=>_layoutRevision;
   ReportLayoutConfig layout = ReportLayoutConfig.defaults();
   final _builder = const PeriodReportDataBuilder();
   final _service = ReportService();
@@ -71,44 +80,88 @@ class ReportController extends ChangeNotifier {
   List<WorkEntry> workEntries(ReportPeriod period) =>
       _vault.index.workEntries(period);
 
+  Future<String?> _hash(VaultDocument? doc) async {
+    if(doc==null)return null;
+    return doc.contentHash??base64UrlEncode((await Sha256().hash(doc.bytes)).bytes);
+  }
+
+  bool _current(EncryptedObjectStore store)=>_vault.ready&&identical(_vault.store,store);
+
+  EncryptedObjectStore _requireStore([EncryptedObjectStore? expected]){
+    if(!_vault.ready||(expected!=null&&!identical(_vault.store,expected))){
+      throw StateError('Хранилище было переключено');
+    }
+    return _vault.store;
+  }
+
   Future<void> refresh() async {
-    final document = _vault.documents
-        .where((item) => item.path == ReportLayoutConfig.path)
-        .firstOrNull;
-    if (document == null) {
-      layout = ReportLayoutConfig.defaults();
-      notifyListeners();
-      return;
+    if(!_vault.ready){
+      _layoutRevision=(store:null,hash:null);
+      layout=ReportLayoutConfig.defaults();notifyListeners();return;
     }
-    try {
-      layout = ReportLayoutConfig.decode(document.text);
-    } catch (error, stackTrace) {
-      layout = ReportLayoutConfig.defaults();
-      AppLog.error(
-        'Reports',
-        'Конфигурация блоков повреждена; используется стандартная',
-        error,
-        stackTrace,
-      );
+    final store=_vault.store;
+    final document = _vault.documents.where((item)=>item.path==ReportLayoutConfig.path).firstOrNull;
+    final hash=await _hash(document);
+    if(!_current(store))return;
+    _layoutRevision=(store:store,hash:hash);
+    if(document==null){
+      layout=ReportLayoutConfig.defaults();notifyListeners();return;
+    }
+    try{
+      layout=ReportLayoutConfig.decode(document.text);
+    }catch(error,stackTrace){
+      layout=ReportLayoutConfig.defaults();
+      AppLog.error('Reports','Конфигурация блоков повреждена; используется стандартная',error,stackTrace);
     }
     notifyListeners();
   }
 
-  Future<void> saveLayout(ReportLayoutConfig value) async {
-    final writer = noteWriter;
-    if (writer == null) throw StateError('Note writer is not configured');
-    layout = value;
+  Future<void> saveLayout(ReportLayoutConfig value,{ReportLayoutRevision? baseRevision}) async {
+    final writer=sync;
+    if(writer==null)throw StateError('Note writer is not configured');
+    final base=baseRevision??_layoutRevision;
+    if(base.store==null)throw StateError('Откройте настройки отчётов заново');
+    final store=_requireStore(base.store);
+    final current=await _vault.read(ReportLayoutConfig.path);
+    _requireStore(store);
+    if(await _hash(current)!=base.hash)throw const NoteRevisionChanged();
+    _requireStore(store);
+    final hash=base.hash==null
+      ? await writer.saveNewNoteQueued(ReportLayoutConfig.path,value.encode(),expectedStore:store)
+      : await writer.saveEditedNoteQueued(ReportLayoutConfig.path,value.encode(),expectedHash:base.hash!,expectedStore:store);
+    if(!_current(store))return;
+    layout=value;
+    _layoutRevision=(store:store,hash:hash);
     notifyListeners();
-    await writer(ReportLayoutConfig.path, value.encode());
   }
 
-  Future<String> exportTemplate(String name) async {
-    final writer = noteWriter;
-    if (writer == null) throw StateError('Note writer is not configured');
-    final safeName = name
-        .trim()
-        .replaceAll(RegExp(r'[/\\:*?"<>|]'), '-')
-        .replaceAll(RegExp(r'\s+'), ' ');
+  Future<String> saveReportCopy(String path,String source,{EncryptedObjectStore? expectedStore}) async {
+    final writer=sync;
+    if(writer==null)throw StateError('Note writer is not configured');
+    final store=_requireStore(expectedStore);
+    if(!path.endsWith('.md')||!(path.startsWith('Templates/Reports/')||path.startsWith('Resources/Reports/'))||
+        path.split('/').any((part)=>part.isEmpty||part=='.'||part=='..')){
+      throw ArgumentError('Некорректный путь отчёта');
+    }
+    for(var index=1;index<=1000;index++){
+      _requireStore(store);
+      final candidate=index==1?path:'${path.substring(0,path.length-3)}-$index.md';
+      if(await _vault.read(candidate)!=null)continue;
+      _requireStore(store);
+      try{
+        await writer.saveNewNoteQueued(candidate,source,expectedStore:store);
+        return candidate;
+      }on NoteRevisionChanged{
+        // A report/template created meanwhile is kept intact.
+      }
+    }
+    throw StateError('Не удалось подобрать свободное имя отчёта');
+  }
+
+  Future<String> exportTemplate(String name,{EncryptedObjectStore? expectedStore}) async {
+    final store=_requireStore(expectedStore);
+    final safeName = name.trim().replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1f]'),'-')
+      .replaceAll(RegExp(r'\s+'),' ').replaceFirst(RegExp(r'[. ]+$'),'');
     final path = 'Templates/Reports/${safeName.isEmpty ? 'Report' : safeName}.md';
     final source = '''---
 type: report-template
@@ -123,56 +176,49 @@ tags: [report-template]
 ${layout.encode()}
 ```
 ''';
-    await writer(path, source);
-    return path;
+    return saveReportCopy(path,source,expectedStore:store);
   }
 
-  Future<void> importTemplate(ParsedNote note) async {
-    final match = RegExp(
-      r'```vellum-report\s*\n([\s\S]*?)\n```',
-    ).firstMatch(note.body);
-    if (match == null) throw const FormatException('В шаблоне нет vellum-report');
-    await saveLayout(ReportLayoutConfig.decode(match.group(1)!));
+  Future<void> importTemplate(ParsedNote note,{ReportLayoutRevision? baseRevision}) async {
+    final base=baseRevision??_layoutRevision;
+    if(base.store==null)throw StateError('Откройте шаблоны заново');
+    final store=_requireStore(base.store);
+    final current=await _vault.read(note.document.path);
+    _requireStore(store);
+    if(current==null||current.text!=note.document.text)throw const NoteRevisionChanged();
+    final match = RegExp(r'```vellum-report\s*\n([\s\S]*?)\n```').firstMatch(note.body);
+    if(match==null)throw const FormatException('В шаблоне нет vellum-report');
+    await saveLayout(ReportLayoutConfig.decode(match.group(1)!),baseRevision:base);
   }
 
   Future<void> ensurePeriodicReports({DateTime? now}) async {
-    if (_creatingPeriodicReports || noteWriter == null || !_vault.ready) return;
-    _creatingPeriodicReports = true;
-    try {
-      final today = DateTime(now?.year ?? DateTime.now().year, now?.month ?? DateTime.now().month, now?.day ?? DateTime.now().day);
-      final thisWeek = today.subtract(Duration(days: today.weekday - 1));
-      final previousWeek = ReportPeriod(
-        start: thisWeek.subtract(const Duration(days: 7)),
-        end: thisWeek.subtract(const Duration(milliseconds: 1)),
-        type: 'weekly',
-      );
-      final thisMonth = DateTime(today.year, today.month);
-      final previousMonth = ReportPeriod(
-        start: DateTime(today.year, today.month - 1),
-        end: thisMonth.subtract(const Duration(milliseconds: 1)),
-        type: 'monthly',
-      );
-      for (final period in [previousWeek, previousMonth]) {
-        if (_hasReport(period)) continue;
-        final data = build(period);
-        final entries = workEntries(period);
-        final folder = period.type == 'weekly' ? 'Weekly' : 'Month';
-        final name = period.type == 'weekly'
-            ? 'Week-${DateFormat('yyyyMMdd').format(period.start)}'
-            : DateFormat('MMMM yyyy', 'en').format(period.start);
-        await noteWriter!(
-          'Resources/Reports/$folder/$name.md',
-          _service.markdown(
-            entries,
-            period,
-            trainings: data.trainings.map((item) => item.note).toList(),
-            reportData: data,
-          ),
-        );
+    final writer=sync;
+    if(_creatingPeriodicReports||writer==null||!_vault.ready)return;
+    _creatingPeriodicReports=true;
+    final store=_vault.store;
+    try{
+      final today=DateTime(now?.year??DateTime.now().year,now?.month??DateTime.now().month,now?.day??DateTime.now().day);
+      final thisWeek=today.subtract(Duration(days:today.weekday-1));
+      final previousWeek=ReportPeriod(start:thisWeek.subtract(const Duration(days:7)),end:thisWeek.subtract(const Duration(milliseconds:1)),type:'weekly');
+      final thisMonth=DateTime(today.year,today.month);
+      final previousMonth=ReportPeriod(start:DateTime(today.year,today.month-1),end:thisMonth.subtract(const Duration(milliseconds:1)),type:'monthly');
+      for(final period in [previousWeek,previousMonth]){
+        if(!_current(store))return;
+        if(_hasReport(period))continue;
+        final folder=period.type=='weekly'?'Weekly':'Month';
+        final name=period.type=='weekly'?'Week-${DateFormat('yyyyMMdd').format(period.start)}':DateFormat('MMMM yyyy','en').format(period.start);
+        final path='Resources/Reports/$folder/$name.md';
+        if(await _vault.read(path)!=null)continue;
+        if(!_current(store))return;
+        final data=build(period),entries=workEntries(period);
+        try{
+          await writer.saveNewNoteQueued(path,_service.markdown(entries,period,
+            trainings:data.trainings.map((item)=>item.note).toList(),reportData:data),expectedStore:store);
+        }on NoteRevisionChanged{
+          // Another device created the canonical report. Never replace it.
+        }
       }
-    } finally {
-      _creatingPeriodicReports = false;
-    }
+    }finally{_creatingPeriodicReports=false;}
   }
 
   bool _hasReport(ReportPeriod period) {

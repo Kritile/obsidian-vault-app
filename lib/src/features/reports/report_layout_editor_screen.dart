@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../app/report_controller.dart';
 import '../../core/vault/report_layout.dart';
 
 class ReportLayoutEditorScreen extends ConsumerStatefulWidget {
@@ -16,11 +17,14 @@ class _ReportLayoutEditorScreenState
     extends ConsumerState<ReportLayoutEditorScreen> {
   late List<ReportBlockDefinition> _blocks;
   var _saving = false;
+  late final ReportLayoutRevision _base;
 
   @override
   void initState() {
     super.initState();
-    _blocks = [...ref.read(reportControllerProvider).layout.blocks];
+    final controller=ref.read(reportControllerProvider);
+    _blocks = [...controller.layout.blocks];
+    _base=controller.layoutRevision;
   }
 
   @override
@@ -181,13 +185,18 @@ class _ReportLayoutEditorScreenState
   }
 
   Future<void> _save() async {
-    setState(() => _saving = true);
-    await ref
-        .read(reportControllerProvider)
-        .saveLayout(ReportLayoutConfig(blocks: _blocks));
-    if (!mounted) return;
-    setState(() => _saving = false);
-    Navigator.pop(context);
+    if(_saving)return;
+    setState(()=>_saving=true);
+    try{
+      await ref.read(reportControllerProvider).saveLayout(ReportLayoutConfig(blocks:List.of(_blocks)),baseRevision:_base);
+      if(!mounted)return;
+      setState(()=>_saving=false);
+      Navigator.pop(context);
+    }catch(error){
+      if(!mounted)return;
+      setState(()=>_saving=false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось сохранить раскладку: $error')));
+    }
   }
 }
 

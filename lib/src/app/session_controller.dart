@@ -10,6 +10,7 @@ import '../core/crypto/encrypted_object_store.dart';
 import '../core/vault/cache_clear_safety.dart';
 import '../core/vault/encrypted_cached_repository.dart';
 import '../core/sync/webdav_client.dart';
+import '../core/sync/sync_run_summary.dart';
 import '../core/sync/attachment_policy.dart';
 import '../core/sync/webdav_profile.dart';
 import '../shared/app_log.dart';
@@ -56,6 +57,7 @@ class SessionController extends ChangeNotifier {
   bool _hasConfiguredPin = false;
   bool get hasConfiguredPin => _hasConfiguredPin;
   String? error;
+  SyncRunSummary? lastConnectionSummary;
   Duration autoLockDelay = const Duration(minutes: 5);
   List<WebDavProfile> webDavProfiles = const [];
   String? activeProfileId;
@@ -253,11 +255,18 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> _validateRemote(WebDavCredentials credentials) async {
-    final client = WebDavClient(credentials);
+    final started=DateTime.now().toUtc(),elapsed=Stopwatch()..start();
+    lastConnectionSummary=null;
+    WebDavClient? client;
     try {
-      await client.listTree();
+      client=WebDavClient(credentials);
+      await client.probeVaultAccess();
+      lastConnectionSummary=SyncRunSummary(startedAt:started,elapsed:elapsed.elapsed,outcome:SyncRunOutcome.completed);
+    } catch (error) {
+      lastConnectionSummary=SyncRunSummary.failure(started,elapsed.elapsed,error);
+      rethrow;
     } finally {
-      client.close();
+      client?.close();
     }
   }
 
