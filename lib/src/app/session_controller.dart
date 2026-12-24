@@ -261,6 +261,8 @@ class SessionController extends ChangeNotifier {
     }
   }
 
+  /// With syncCurrent=false, open only the target's local cache. No initial
+  /// synchronization is attempted on either workspace; queued writes are retained.
   Future<void> switchWebDavProfile(String id, {bool syncCurrent = true}) async {
     if (locked) throw StateError('Сначала разблокируйте Vellum');
     if (id == activeProfileId) return;
@@ -274,10 +276,10 @@ class SessionController extends ChangeNotifier {
     await _run('Переключение хранилища', () async {
       await _activateProfile(target);
       await _credentials.setActiveProfile(target.id);
-      _sync.resetForProfile('Выбрано хранилище ${target.name}');
+      _sync.resetForProfile(syncCurrent ? 'Выбрано хранилище ${target.name}' : 'Открыт локальный кеш ${target.name}');
     });
     if (error != null) throw StateError(error!);
-    await _sync.synchronize();
+    if (syncCurrent) await _sync.synchronize();
   }
 
   Future<void> clearCurrentOfflineCache({
