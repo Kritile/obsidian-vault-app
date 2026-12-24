@@ -19,7 +19,7 @@ class _ConflictRemote extends WebDavClient {
   @override
   Future<Uint8List> download(String path)async=>bytes;
   @override
-  Future<String?> upload(String path,Uint8List bytes,{String? expectedEtag,bool createOnly=false})async{
+  Future<String?> upload(String path,Uint8List bytes,{String? expectedEtag})async{
     uploads++;throw StateError('Must never overwrite the existing remote file');
   }
 }
