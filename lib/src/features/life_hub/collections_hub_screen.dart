@@ -494,19 +494,19 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                             ],
                             onChanged: (x) => setState(() => filter = x ?? ''),
                           )),
-                        DropdownButton<String>(
+                        SizedBox(width:filterWidth,child:DropdownButton<String>(
                           value: sort,
-                          isExpanded:false,
+                          isExpanded:true,
                           items: ['Название', 'Я–А', 'Недавние',
                             if(s.key=='arachnids')...['Корм: старые записи','Грунт: старые записи'],
                             if(s.key=='plants')'Полив: старые записи']
                               .map(
-                                (x) =>
-                                    DropdownMenuItem(value: x, child: Text(x)),
+                                (x) => DropdownMenuItem(value: x, child: Text(x,
+                                  maxLines:1,overflow:TextOverflow.ellipsis)),
                               )
                               .toList(),
                           onChanged: (x) => setState(() => sort = x ?? sort),
-                        ),
+                        )),
                         Text('${shown.length} из ${all.length}'),
                         if (canQr)
                           OutlinedButton.icon(
