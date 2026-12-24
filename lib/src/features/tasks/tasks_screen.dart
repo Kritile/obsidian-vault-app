@@ -260,7 +260,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         ),
         const SizedBox(height: 10),
         Expanded(
-          child: ListView(
+          child:LayoutBuilder(builder:(context,constraints){
+            final columnWidth=constraints.maxWidth<330?(constraints.maxWidth-24).clamp(120.0,290.0).toDouble():290.0;
+            return ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
             children: [
@@ -269,7 +271,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   onAcceptWithDetails: (details) =>
                       _setKanbanStatus(controller, details.data, column.id),
                   builder: (context, candidates, _) => Container(
-                    width: 290,
+                    width: columnWidth,
                     margin: const EdgeInsets.only(right: 10),
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
@@ -294,7 +296,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                               elevation: 8,
                               borderRadius: BorderRadius.circular(14),
                               child: SizedBox(
-                                width: 260,
+                                width: columnWidth-20,
                                 child: _KanbanCard(task: task),
                               ),
                             ),
@@ -302,14 +304,16 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                               opacity: .35,
                               child: _KanbanCard(task: task),
                             ),
-                            child: _KanbanCard(task: task),
+                            child: _KanbanCard(task:task,columns:columns,
+                              onStatus:(status)=>_setKanbanStatus(controller,task,status),
+                              onOpen:()=>_open(task.note)),
                           ),
                       ],
                     ),
                   ),
                 ),
             ],
-          ),
+          );}),
         ),
       ],
     );
@@ -665,27 +669,36 @@ class _TaskDatesDialogState extends State<_TaskDatesDialog>{
 }
 
 class _KanbanCard extends StatelessWidget {
-  const _KanbanCard({required this.task});
+  const _KanbanCard({required this.task,this.columns=const [],this.onStatus,this.onOpen});
   final TaskDefinition task;
+  final List<({String id,String title})> columns;
+  final ValueChanged<String>? onStatus;
+  final VoidCallback? onOpen;
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(task.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 5),
-          Text(
-            task.due == null
-                ? task.priority
-                : '${task.priority} · ${DateFormat('d MMM', 'ru').format(task.due!)}',
-          ),
-        ],
-      ),
-    ),
-  );
+  Widget build(BuildContext context)=>Card(child:InkWell(onTap:onOpen,
+    borderRadius:BorderRadius.circular(12),
+    child:Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Row(children:[
+        Expanded(child:Text(task.title,style:const TextStyle(fontWeight:FontWeight.w600))),
+        if(onStatus!=null)PopupMenuButton<String>(
+          tooltip:'Изменить статус Kanban',
+          padding:EdgeInsets.zero,
+          initialValue:task.statusId,
+          onSelected:onStatus,
+          itemBuilder:(_)=>[
+            for(final column in columns)PopupMenuItem(value:column.id,enabled:column.id!=task.statusId,
+              child:Row(children:[
+                if(column.id==task.statusId)...[const Icon(Icons.check,size:18),const SizedBox(width:8)],
+                Expanded(child:Text(column.title,maxLines:2,overflow:TextOverflow.ellipsis)),
+              ])),
+          ],
+        ),
+      ]),
+      const SizedBox(height:5),
+      Text(task.due==null?task.priority:'${task.priority} · ${DateFormat('d MMM','ru').format(task.due!)}'),
+    ])),
+  ));
 }
 
 String _viewLabel(TaskView view) => switch (view) {
