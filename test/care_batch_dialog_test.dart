@@ -27,7 +27,7 @@ class _RecordingSync extends SyncController {
   @override
   Future<void> saveNote(String path,String source)async{unguarded++;writes[path]=source;}
   @override
-  Future<String> saveEditedNote(String path,String source,{
+  Future<String> saveEditedNoteQueued(String path,String source,{
     required String expectedHash,required EncryptedObjectStore expectedStore,
   }) async {if(fail)throw StateError('Test storage failure');writes[path]=source;return 'new-revision';}
 }

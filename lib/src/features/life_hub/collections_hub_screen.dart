@@ -697,40 +697,34 @@ Future<void> showCollectionAction(
     ])),
   );
   if (choice == null || !context.mounted || !current()) return;
-  final draft = await showDialog<CollectionActionDetails>(
-    context: context,
-    builder: (_) => CollectionActionEditor(title: lifeTitle(note), action: choice, showResult: s.key == 'arachnids'),
+  final saved = await showDialog<bool>(
+    context: context, barrierDismissible: false,
+    builder: (_) => CollectionActionEditor(title: lifeTitle(note), action: choice,
+      showResult: s.key == 'arachnids', save: (draft) async {
+        if (!current()) throw StateError('Хранилище было переключено. Запись отменена.');
+        if (s.key == 'arachnids') {
+          await CareBatchService(vault,sync).record(
+            targets: [(path:note.document.path,id:_id(note))],action:choice,at:draft.at,
+            expectedStore:store,result:draft.result,comment:draft.comment);
+        } else {
+          final document = await vault.read(note.document.path);
+          if (!current() || document == null) throw StateError('Карточка недоступна');
+          final latest = vault.parser.validate(document);
+          if (!s.includes(latest) || latest.document.text != note.document.text) {
+            throw StateError('Карточка изменилась. Откройте её заново.');
+          }
+          final now=DateTime.now(),file='$actionJournalFolder/${lifeDay(draft.at)}-${s.key}-${lifeNewId(now)}.md';
+          await sync.saveNewNoteQueued(file,lifeMarkdown({
+            'type':'vault-action','section':s.key,'target_path':latest.document.path,
+            'target_title':lifeTitle(latest),'action':choice,'day':lifeDay(draft.at),
+            'occurred_at':lifeLocalTime(draft.at),'created':now.toUtc().toIso8601String(),
+            'comment':draft.comment,
+          },choice,draft.comment),expectedStore:store);
+        }
+      }),
   );
-  if (draft == null || !context.mounted) return;
-  if (!current()) {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Хранилище было переключено. Запись отменена.')));
-    return;
-  }
-  try {
-    if (s.key == 'arachnids') {
-      await CareBatchService(vault,sync).record(
-        targets: [(path:note.document.path,id:_id(note))],action:choice,at:draft.at,
-        expectedStore:store,result:draft.result,comment:draft.comment);
-    } else {
-      final document = await vault.read(note.document.path);
-      if (!current() || document == null) throw StateError('Карточка недоступна');
-      final latest = vault.parser.validate(document);
-      if (!s.includes(latest)) throw StateError('Карточка изменилась');
-      final now=DateTime.now(),file='$actionJournalFolder/${lifeDay(draft.at)}-${s.key}-${lifeNewId(now)}.md';
-      await sync.saveNewNoteIfAbsent(file,lifeMarkdown({
-        'type':'vault-action','section':s.key,'target_path':latest.document.path,
-        'target_title':lifeTitle(latest),'action':choice,'day':lifeDay(draft.at),
-        'occurred_at':lifeLocalTime(draft.at),'created':now.toUtc().toIso8601String(),
-        'comment':draft.comment,
-      },choice,draft.comment),expectedStore:store);
-    }
-    if(context.mounted&&current()){
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Записано локально')));
-    }
-  } catch(error) {
-    if(context.mounted){
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось записать: $error')));
-    }
+  if(saved==true&&context.mounted&&current()){
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Записано локально')));
   }
 }
 
