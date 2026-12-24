@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# Feature-branch pushes run analysis/tests. Full platform builds run on PRs
+# and main; tagged releases have an independent workflow and are not cancelled.
+concurrency:
+  group: flutter-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
     runs-on: ubuntu-latest
@@ -23,6 +29,7 @@ jobs:
       - run: flutter test
 
   release-android:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     needs: quality
     runs-on: ubuntu-latest
     steps:
@@ -43,6 +50,7 @@ jobs:
           if-no-files-found: error
 
   release-linux:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     needs: quality
     runs-on: ubuntu-24.04
     steps:
@@ -63,6 +71,7 @@ jobs:
           if-no-files-found: error
 
   release-windows:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     needs: quality
     runs-on: windows-2022
     steps:
