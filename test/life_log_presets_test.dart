@@ -108,7 +108,8 @@ void main(){
    expect(find.byType(SearchBar),findsNothing);
    expect(find.text('Поиск активен'),findsOneWidget);
    await tester.tap(find.byTooltip('Развернуть фильтры'));await tester.pumpAndSettle();
-   expect(tester.widget<TextField>(search).controller?.text,'Уход');
+   final editable=find.descendant(of:find.byType(SearchBar),matching:find.byType(EditableText));
+   expect(tester.widget<EditableText>(editable).controller.text,'Уход');
    expect(tester.takeException(),isNull);
  });
 }
