@@ -775,7 +775,21 @@ class SyncEngine {
               entry: remoteFile,
             );
           } else {
-            await _acceptRemote(path, bytes, remoteFile, state);
+            final accepted = await _acceptRemote(
+              path, bytes, remoteFile, state, expectedLocalHash: localHash,
+            );
+            if (!accepted) {
+              final latest = await _local.read(path);
+              if (latest != null) {
+                conflicts.add(SyncConflict(
+                  path: path,
+                  local: latest.bytes,
+                  remote: bytes,
+                  base: await _baseline(path, old),
+                ));
+              }
+              continue;
+            }
           }
           downloaded++;
           checkpoint++;
@@ -1040,17 +1054,21 @@ class SyncEngine {
   }
 
   Future<void> _writeResolvedLocal(VaultDocument document, String? expectedHash) async {
+    if (!await _replaceLocalIfUnchanged(document, expectedHash)) {
+      throw StateError('Local revision changed for ${document.path}');
+    }
+  }
+
+  Future<bool> _replaceLocalIfUnchanged(VaultDocument document, String? expectedHash) async {
     final local = _local;
     if (local is ConditionalVaultRepository) {
-      if (!await (local as ConditionalVaultRepository).replaceIfUnchanged(document, expectedHash)) {
-        throw StateError('Local revision changed for ${document.path}');
-      }
-      return;
+      return (local as ConditionalVaultRepository).replaceIfUnchanged(document, expectedHash);
     }
     final current = await local.read(document.path);
     final hash = current == null ? null : await _hash(current.bytes);
-    if (hash != expectedHash) throw StateError('Local revision changed for ${document.path}');
+    if (hash != expectedHash) return false;
     await local.write(document);
+    return true;
   }
 
   Future<void> _deleteResolvedLocal(String path, String? expectedHash) async {
@@ -1067,21 +1085,25 @@ class SyncEngine {
     await local.delete(path);
   }
 
-  Future<void> _acceptRemote(
+  Future<bool> _acceptRemote(
     String path,
     Uint8List bytes,
     WebDavEntry entry,
-    Map<String, _SyncRecord> state,
-  ) async {
-    await _local.write(
+    Map<String, _SyncRecord> state, {
+    required String? expectedLocalHash,
+  }) async {
+    final accepted = await _replaceLocalIfUnchanged(
       VaultDocument(
         path: path,
         bytes: bytes,
         modifiedAt: entry.modifiedAt,
         etag: entry.etag,
       ),
+      expectedLocalHash,
     );
+    if (!accepted) return false;
     await _record(path, bytes, entry.etag, state, entry: entry);
+    return true;
   }
 
   Future<Uint8List?> _baseline(String path, _SyncRecord? record) async {
