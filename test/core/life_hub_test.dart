@@ -22,6 +22,24 @@ ParsedNote note(String path, Map<String, Object?> fields, [String text = '']) =>
     );
 
 void main() {
+  test('care journal follows a renamed specimen only when historical ID is unique',(){
+    const old='Areas/Паукообразные/Животные/old.md';
+    const renamed='Areas/Паукообразные/Животные/renamed.md';
+    final care=appendCareJournal(
+      '# Care\n\n| Дата | Особь | Событие | Результат | Комментарий |\n| --- | --- | --- | --- | --- |\n',
+      path:old,id:'LP-01',action:'Наблюдение',at:DateTime(2026,12,23));
+    final journal=note(careJournalPath,{},care);
+    final specimen=note(renamed,{'type':'specimen','id':'LP-01'});
+    final event=lifeHistory([journal,specimen]).single;
+    expect(event.path,renamed);
+    expect(event.sourcePath,careJournalPath);
+    final duplicate=note('Areas/Паукообразные/Животные/duplicate.md',{'type':'specimen','id':'LP-01'});
+    expect(lifeHistory([journal,specimen,duplicate]).single.path,old);
+    final other=note('Areas/Растения/Plant.md',{'type':'plant','id':'LP-01'});
+    expect(lifeHistory([journal,specimen,other]).single.path,renamed);
+    expect(lifeHistory([journal,specimen],excluded:[renamed]),isEmpty);
+  });
+
 
   test('care and collection log rows identify actual journals separately from targets', () {
     const target = 'Areas/Паукообразные/Животные/A.md';
