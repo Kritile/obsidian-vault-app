@@ -30,8 +30,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     final projects = vault.index.projects
         .where((note) => note.frontmatter['archived'] != true)
         .map((note) => note.frontmatter['project']?.toString() ?? note.title)
-        .toList(growable: false);
-    _kanbanProject ??= projects.firstOrNull;
+        .where((name) => name.trim().isNotEmpty).toSet().toList(growable: false);
+    if (!projects.contains(_kanbanProject)) _kanbanProject = projects.firstOrNull;
     return PageScaffold(
       title: 'Задачи',
       subtitle:
@@ -218,7 +218,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     final tasks = controller.tasks
         .where((task) => task.project == selected)
         .toList();
-    final columns = _kanbanColumns(projectNote);
+    final columns = _kanbanColumns(projectNote).toList();
+    final known = columns.map((column) => column.id).toSet();
+    for (final status in tasks.map((task) => task.statusId).toSet()) {
+      if (!known.contains(status)) columns.add((id:status,title:'Статус: $status'));
+    }
     return Column(
       children: [
         Padding(
@@ -227,6 +231,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             children: [
               Expanded(
                 child: DropdownButtonFormField<String>(
+                  key: ValueKey(selected),
                   initialValue: selected,
                   decoration: const InputDecoration(labelText: 'Проект'),
                   items: projects
@@ -312,7 +317,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   ) async {
     try {
       await controller.setStatusId(task, status);
-    } on StateError {
+    } on TaskDependencyBlocked {
       if (!mounted) return;
       final force = await showDialog<bool>(
         context: context,
@@ -331,15 +336,22 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           ],
         ),
       );
-      if (force == true) {
-        await controller.setStatusId(task, status, force: true);
+      if (force == true && mounted) {
+        try {
+          await controller.setStatusId(task, status, force: true);
+        } catch (error) {
+          if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Не удалось изменить задачу: $error')));
+        }
       }
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Не удалось изменить задачу: $error')));
     }
   }
 
   List<({String id, String title})> _kanbanColumns(ParsedNote? project) {
     final raw = project?.frontmatter['kanban_columns'];
     if (raw is List) {
+      final seen = <String>{};
       final parsed = raw
           .whereType<Map>()
           .map((item) {
@@ -349,7 +361,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               title: map['title']?.toString() ?? '',
             );
           })
-          .where((item) => item.id.isNotEmpty && item.title.isNotEmpty)
+          .where((item) => item.id.trim().isNotEmpty && item.title.trim().isNotEmpty && seen.add(item.id))
           .toList();
       if (parsed.isNotEmpty) return parsed;
     }
@@ -366,59 +378,75 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     ParsedNote project,
     List<({String id, String title})> current,
   ) async {
-    final editors = current
-        .map(
-          (item) =>
-              (id: item.id, text: TextEditingController(text: item.title)),
-        )
-        .toList();
+    final vault = ref.read(vaultControllerProvider);
+    final session = ref.read(sessionControllerProvider);
+    if (!vault.ready || session.locked || session.busy) return;
+    final store = vault.store;
+    final profileId = session.activeProfileId;
     final result = await showDialog<List<({String id, String title})>>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Колонки Kanban'),
-        content: SizedBox(
-          width: 420,
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              for (final editor in editors)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: TextField(
-                    controller: editor.text,
-                    decoration: InputDecoration(labelText: editor.id),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(
-              context,
-              editors
-                  .map((item) => (id: item.id, title: item.text.text.trim()))
-                  .where((item) => item.title.isNotEmpty)
-                  .toList(),
-            ),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
+      builder: (_) => _KanbanColumnsDialog(columns: current),
     );
-    for (final editor in editors) {
-      editor.text.dispose();
+    if (!mounted || result == null || session.locked || session.busy ||
+        session.activeProfileId != profileId || !vault.ready || !identical(vault.store, store)) {
+      return;
     }
-    if (result != null) await controller.setKanbanColumns(project, result);
+    try {
+      await controller.setKanbanColumns(project, result);
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Не удалось сохранить колонки: $error')));
+    }
   }
 
   void _open(ParsedNote note) => Navigator.of(
     context,
   ).push(MaterialPageRoute(builder: (_) => NoteScreen(note: note)));
+}
+
+/// Column identifiers are stable. Clearing a label is an error, not an
+/// implicit deletion of a column and the tasks assigned to it.
+class _KanbanColumnsDialog extends StatefulWidget {
+  const _KanbanColumnsDialog({required this.columns});
+  final List<({String id,String title})> columns;
+  @override
+  State<_KanbanColumnsDialog> createState()=>_KanbanColumnsDialogState();
+}
+class _KanbanColumnsDialogState extends State<_KanbanColumnsDialog> {
+  late final List<({String id,TextEditingController text})> editors;
+  String? error;
+  @override
+  void initState() {
+    super.initState();
+    editors=widget.columns.map((item)=>(id:item.id,text:TextEditingController(text:item.title))).toList();
+  }
+  @override
+  void dispose() {
+    for(final editor in editors) {editor.text.dispose();}
+    super.dispose();
+  }
+  void submit() {
+    if (editors.any((item)=>item.text.text.trim().isEmpty)) {
+      setState(()=>error='Название каждой колонки должно быть заполнено.');
+      return;
+    }
+    Navigator.pop(context,editors.map((item)=>(id:item.id,title:item.text.text.trim())).toList());
+  }
+  @override
+  Widget build(BuildContext context)=>AlertDialog(
+    insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:16),
+    scrollable:true,
+    title:const Text('Колонки Kanban'),
+    content:SizedBox(width:420,child:Column(mainAxisSize:MainAxisSize.min,children:[
+      for(final editor in editors)
+        Padding(padding:const EdgeInsets.only(bottom:8),child:TextField(controller:editor.text,
+          decoration:InputDecoration(labelText:editor.id))),
+      if(error!=null) Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+    ])),
+    actions:[
+      TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:submit,child:const Text('Сохранить')),
+    ],
+  );
 }
 
 class _TaskTile extends ConsumerWidget {
@@ -438,7 +466,7 @@ class _TaskTile extends ConsumerWidget {
           onChanged: (value) async {
             try {
               await controller.setComplete(task, value ?? false);
-            } on StateError {
+            } on TaskDependencyBlocked {
               if (!context.mounted) return;
               final force = await showDialog<bool>(
                 context: context,
@@ -457,9 +485,15 @@ class _TaskTile extends ConsumerWidget {
                   ],
                 ),
               );
-              if (force == true) {
-                await controller.setComplete(task, true, force: true);
+              if (force == true && context.mounted) {
+                try {
+                  await controller.setComplete(task, true, force: true);
+                } catch (error) {
+                  if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Не удалось изменить задачу: $error')));
+                }
               }
+            } catch (error) {
+              if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Не удалось изменить задачу: $error')));
             }
           },
         ),
@@ -481,7 +515,10 @@ class _TaskTile extends ConsumerWidget {
             ? const Icon(Icons.chevron_right)
             : PopupMenuButton<String>(
                 tooltip: 'Назначить проект',
-                onSelected: (value) => controller.assignProject(task, value),
+                onSelected: (value) async {
+                  try { await controller.assignProject(task,value); }
+                  catch(error) { if(context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось назначить проект: $error'))); }
+                },
                 itemBuilder: (_) => [
                   for (final project in projects)
                     PopupMenuItem(value: project, child: Text(project)),
