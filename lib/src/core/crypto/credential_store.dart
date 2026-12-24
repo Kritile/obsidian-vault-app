@@ -183,6 +183,11 @@ class CredentialStore {
   Future<void> saveAttachmentFolder(String value) =>
       _storage.write(key: 'settings.attachmentFolder', value: value);
 
+  Future<AppThemePreference> readAppTheme() async=>AppThemePreference.system;
+  Future<AppAccentPreference> readAppAccent() async=>AppAccentPreference.original;
+  Future<void> saveAppTheme(AppThemePreference value) async {}
+  Future<void> saveAppAccent(AppAccentPreference value) async {}
+
   Future<MotionPreference> readMotionPreference() async {
     final value = await _storage.read(key: 'settings.motion');
     return MotionPreference.values
