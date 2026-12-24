@@ -28,13 +28,13 @@ class _RaceSync extends SyncController {
   _RaceSync(this.vault):super(vault);
   final VaultController vault;
   @override
-  Future<String> saveEditedNote(String path,String source,{
+  Future<String> saveEditedNoteQueued(String path,String source,{
     required String expectedHash,required EncryptedObjectStore expectedStore,
   }) async {
     final current=(await vault.read(path))!.text;
     await vault.saveLocal(path,appendCareJournal(current,path:c,id:'C',action:'Наблюдение',
       at:DateTime(2026,12,23,10)));
-    return super.saveEditedNote(path,source,expectedHash:expectedHash,expectedStore:expectedStore);
+    return super.saveEditedNoteQueued(path,source,expectedHash:expectedHash,expectedStore:expectedStore);
   }
 }
 
