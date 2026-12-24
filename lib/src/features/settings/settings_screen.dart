@@ -439,13 +439,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final mode = sync.activeProfile?.id == profile.id ? sync.currentAttachmentPolicy?.mode : null;
       final template = ConnectionTemplate.fromProfile(profile,offlineMode:mode);
       await Clipboard.setData(ClipboardData(text:template.encode()));
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
-        content:Text('Адрес и логин скопированы. Пароль и PIN не включены.'),
-      ));
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+          content:Text('Адрес и логин скопированы. Пароль и PIN не включены.'),
+        ));
+      }
     } catch (_) {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
-        content:Text('Не удалось скопировать настройки подключения'),
-      ));
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+          content:Text('Не удалось скопировать настройки подключения'),
+        ));
+      }
     }
   }
 
