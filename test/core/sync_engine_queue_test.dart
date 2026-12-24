@@ -29,8 +29,8 @@ void main() {
     // Keep the worker moving even when the identity assertion would fail.
     final distinct=!identical(upload,deletion);
     final kind=engine.queue.single.kind;
-    final consumedUpload=upload.then<void>((_) {},onError:(Object _,StackTrace __){});
-    final consumedDelete=deletion.then<void>((_) {},onError:(Object _,StackTrace __){});
+    final consumedUpload=upload.then<void>((_) {},onError:(Object _,StackTrace _){});
+    final consumedDelete=deletion.then<void>((_) {},onError:(Object _,StackTrace _){});
     remote.listGate!.complete();
     await full;await consumedUpload;await consumedDelete;
     expect(distinct,isTrue);
@@ -54,8 +54,8 @@ void main() {
     final moving=engine.synchronizeMove('old.md','new.md');
     final distinct=!identical(upload,moving);
     final kind=engine.queue.single.kind;
-    final consumedUpload=upload.then<void>((_) {},onError:(Object _,StackTrace __){});
-    final consumedMove=moving.then<void>((_) {},onError:(Object _,StackTrace __){});
+    final consumedUpload=upload.then<void>((_) {},onError:(Object _,StackTrace _){});
+    final consumedMove=moving.then<void>((_) {},onError:(Object _,StackTrace _){});
     remote.listGate!.complete();
     await full;await consumedUpload;await consumedMove;
     expect(distinct,isTrue);
@@ -80,8 +80,8 @@ void main() {
     local.put('note.md','recreated');
     final upload=engine.synchronizeFile('note.md');
     final distinct=!identical(upload,deletion);
-    final consumedUpload=upload.then<void>((_) {},onError:(Object _,StackTrace __){});
-    final consumedDelete=deletion.then<void>((_) {},onError:(Object _,StackTrace __){});
+    final consumedUpload=upload.then<void>((_) {},onError:(Object _,StackTrace _){});
+    final consumedDelete=deletion.then<void>((_) {},onError:(Object _,StackTrace _){});
     remote.listGate!.complete();
     await full;await consumedUpload;await consumedDelete;
     expect(distinct,isTrue);
