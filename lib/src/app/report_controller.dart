@@ -126,11 +126,19 @@ class ReportController extends ChangeNotifier {
     _requireStore(store);
     if(await _hash(current)!=base.hash)throw const NoteRevisionChanged();
     _requireStore(store);
-    final hash=base.hash==null
-      ? await writer.saveNewNoteQueued(ReportLayoutConfig.path,value.encode(),expectedStore:store)
-      : await writer.saveEditedNoteQueued(ReportLayoutConfig.path,value.encode(),expectedHash:base.hash!,expectedStore:store);
+    ReportLayoutConfig previous=ReportLayoutConfig.defaults();
+    if(current!=null){
+      try{previous=ReportLayoutConfig.decode(current.text);}catch(_){}
+    }
+    final revised=previous.withEdits(value);
+    final source=revised.encode();
+    final hash=current?.text==source
+      ? base.hash
+      : base.hash==null
+          ? await writer.saveNewNoteQueued(ReportLayoutConfig.path,source,expectedStore:store)
+          : await writer.saveEditedNoteQueued(ReportLayoutConfig.path,source,expectedHash:base.hash!,expectedStore:store);
     if(!_current(store))return;
-    layout=value;
+    layout=revised;
     _layoutRevision=(store:store,hash:hash);
     notifyListeners();
   }
