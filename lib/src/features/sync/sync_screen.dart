@@ -1,10 +1,9 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/sync/sync_models.dart';
+import '../../core/sync/conflict_review.dart';
 import '../../shared/page_scaffold.dart';
 
 class SyncScreen extends ConsumerWidget {
@@ -120,13 +119,22 @@ class SyncScreen extends ConsumerWidget {
             ),
           for (final conflict in controller.conflicts)
             Card(
-              child: ListTile(
-                leading: const Icon(Icons.compare_arrows),
-                title: Text(conflict.path),
-                subtitle: const Text('Файл изменён в приложении и на сервере'),
-                trailing: FilledButton.tonal(
-                  onPressed: () => _resolve(context, ref, conflict),
-                  child: const Text('Сравнить'),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(conflict.path, style: Theme.of(context).textTheme.titleMedium),
+                    const Text('Файл изменён в приложении и на сервере'),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: FilledButton.tonal(
+                        onPressed: () => _resolve(context, ref, conflict),
+                        child: const Text('Сравнить'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -152,92 +160,128 @@ class SyncScreen extends ConsumerWidget {
     WidgetRef ref,
     SyncConflict conflict,
   ) async {
-    final local = utf8.decode(conflict.local, allowMalformed: true);
-    final remote = utf8.decode(conflict.remote, allowMalformed: true);
-    final merged = TextEditingController(text: local);
-    final choice = await showDialog<ConflictResolution>(
+    final session = ref.read(sessionControllerProvider);
+    final profileId = session.activeProfileId;
+    final controller = ref.read(syncControllerProvider);
+    final result = await showDialog<_Resolution>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(conflict.path),
-        content: SizedBox(
-          width: 900,
-          height: 520,
-          child: Column(
-            children: [
-              const Text(
-                'Отредактируйте итоговый текст или выберите готовую версию.',
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _Version(title: 'Локальная', source: local),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _Version(title: 'Серверная', source: remote),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: TextField(
-                  controller: merged,
-                  expands: true,
-                  maxLines: null,
-                  minLines: null,
-                  style: const TextStyle(fontFamily: 'monospace'),
-                  decoration: const InputDecoration(
-                    labelText: 'Итоговая версия',
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(context, ConflictResolution.deferred),
-            child: const Text('Отложить'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, ConflictResolution.remote),
-            child: const Text('Серверная'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, ConflictResolution.local),
-            child: const Text('Локальная'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, ConflictResolution.merged),
-            child: const Text('Сохранить итог'),
-          ),
-        ],
-      ),
+      builder: (context) => _ConflictDialog(conflict: conflict),
     );
-    if (choice != null && choice != ConflictResolution.deferred) {
-      await ref
-          .read(syncControllerProvider)
-          .resolveConflict(conflict, choice, merged: merged.text);
+    if (!context.mounted || result == null ||
+        result.choice == ConflictResolution.deferred ||
+        session.locked || session.activeProfileId != profileId ||
+        !identical(ref.read(syncControllerProvider), controller)) {
+      return;
     }
+    await controller.resolveConflict(conflict, result.choice, merged: result.text);
   }
 }
 
-class _Version extends StatelessWidget {
-  const _Version({required this.title, required this.source});
-  final String title;
-  final String source;
+class _Resolution {
+  const _Resolution(this.choice, [this.text]);
+  final ConflictResolution choice;
+  final String? text;
+}
+
+class _ConflictDialog extends StatefulWidget {
+  const _ConflictDialog({required this.conflict});
+  final SyncConflict conflict;
+
   @override
-  Widget build(BuildContext context) => TextField(
-    controller: TextEditingController(text: source),
-    readOnly: true,
-    expands: true,
-    maxLines: null,
-    minLines: null,
-    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-    decoration: InputDecoration(labelText: title),
+  State<_ConflictDialog> createState() => _ConflictDialogState();
+}
+
+class _ConflictDialogState extends State<_ConflictDialog> {
+  late final ConflictReview review;
+  late final TextEditingController editor;
+  int selected = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    review = inspectConflict(widget.conflict);
+    editor = TextEditingController(text: review.suggestedText ?? review.localText);
+  }
+
+  @override
+  void dispose() {
+    editor.dispose();
+    super.dispose();
+  }
+
+  void finish(ConflictResolution choice) => Navigator.pop(
+    context,
+    _Resolution(choice, choice == ConflictResolution.merged ? editor.text : null),
+  );
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+    scrollable: true,
+    title: Text(widget.conflict.path),
+    content: SizedBox(
+      width: 720,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!review.textEditable)
+            Text('Двоичный файл или текст неизвестной кодировки. '
+                'Выберите целую версию без преобразования.\n'
+                'Локальная: ${widget.conflict.local.length} байт\n'
+                'Серверная: ${widget.conflict.remote.length} байт')
+          else ...[
+            const Text('Сравните версии и выберите, какую сохранить.'),
+            if (review.suggestedText != null)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text('Объединены только новые строки журнала ухода. '
+                    'Проверьте предложенный итог перед сохранением.'),
+              ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final (index, label) in [
+                  (0, 'Локальный текст'),
+                  (1, 'Текст сервера'),
+                  if (review.baseText != null) (2, 'Исходный текст'),
+                ])
+                  ChoiceChip(label: Text(label), selected: selected == index,
+                    onSelected: (_) => setState(() => selected = index)),
+              ],
+            ),
+            Container(
+              constraints: const BoxConstraints(maxHeight: 140),
+              decoration: BoxDecoration(border: Border.all(color: Theme.of(context).dividerColor),
+                borderRadius: BorderRadius.circular(8)),
+              padding: const EdgeInsets.all(8),
+              child: SingleChildScrollView(
+                child: SelectableText(switch (selected) {
+                  1 => review.remoteText!,
+                  2 => review.baseText!,
+                  _ => review.localText!,
+                }, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: editor,
+              minLines: 3,
+              maxLines: 6,
+              style: const TextStyle(fontFamily: 'monospace'),
+              decoration: const InputDecoration(labelText: 'Итоговая версия'),
+            ),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => finish(ConflictResolution.deferred), child: const Text('Отложить')),
+      TextButton(onPressed: () => finish(ConflictResolution.remote), child: const Text('Серверная')),
+      TextButton(onPressed: () => finish(ConflictResolution.local), child: const Text('Локальная')),
+      if (review.textEditable)
+        FilledButton(onPressed: () => finish(ConflictResolution.merged), child: const Text('Сохранить итог')),
+    ],
   );
 }
