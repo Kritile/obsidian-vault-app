@@ -14,6 +14,42 @@ import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
 
+  test('safe run history survives reopening a profile and never crosses to another profile',()async{
+    final store=_MemoryStore();
+    final first=SyncEngine(local:_EmptyVault(),store:store,remote:_GatedWebDav());
+    final second=SyncEngine(local:_EmptyVault(),store:_MemoryStore(),remote:_GatedWebDav());
+    final entry=SyncRunSummary(startedAt:DateTime.utc(2026),elapsed:Duration.zero,outcome:SyncRunOutcome.stopped);
+    await Future.wait([first.recordRunSummary(entry),first.recordRunSummary(entry)]);
+    expect(await first.readRunHistory(),hasLength(2));
+    await first.close();
+    final reopened=SyncEngine(local:_EmptyVault(),store:store,remote:_GatedWebDav());
+    expect((await reopened.readRunHistory()).map((item)=>item.outcome),[SyncRunOutcome.stopped,SyncRunOutcome.stopped]);
+    expect(await second.readRunHistory(),isEmpty);
+    await reopened.clearRunHistory();
+    expect(await reopened.readRunHistory(),isEmpty);
+    await reopened.close();await second.close();
+  });
+
+  test('derived update failure is recorded as failure rather than successful synchronization',()async{
+    final remote=_GatedWebDav(),store=_MemoryStore();
+    final engine=SyncEngine(local:_EmptyVault(),store:store,remote:remote);
+    final controller=SyncController(_TestVault()..ready=true,engineFactory:(_,_)=>engine);
+    controller.configure(WebDavProfile(id:'test',name:'Test',baseUrl:Uri.parse('https://example.test/'),
+      username:'user',password:'secret'));
+    controller.onVaultChanged=()async=>throw StateError('private note contents');
+    final work=controller.synchronize();
+    await remote.firstStarted.future;remote.firstGate.complete();
+    await work;
+    final run=controller.recentSyncRuns.single;
+    expect(run.outcome,SyncRunOutcome.failed);
+    expect(run.safeText,isNot(contains('private')));
+    expect((await engine.readRunHistory()).single.outcome,SyncRunOutcome.failed);
+    await controller.clearRunHistory();
+    expect(controller.recentSyncRuns,isEmpty);
+    expect(await engine.readRunHistory(),isEmpty);
+    await controller.close();controller.dispose();
+  });
+
   test('stopped full sync does not mark last successful sync or trigger derived reports',()async{
     final vault=_TestVault()..ready=true;
     final remote=_GatedWebDav();

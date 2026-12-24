@@ -55,6 +55,7 @@ class SyncController extends ChangeNotifier {
   String? error;
   String? syncMessage;
   List<SyncRunSummary> recentSyncRuns=const [];
+  int _runHistorySequence=0;
   List<SyncConflict> conflicts = const [];
   List<SyncQueueEntry> queue = const [];
   SyncProgress? progress;
@@ -74,6 +75,7 @@ class SyncController extends ChangeNotifier {
       throw StateError('Закройте текущий SyncEngine перед перенастройкой');
     }
     activeProfile = profile;
+    _runHistorySequence++;
     recentSyncRuns=const [];
     _closingWorkspace = false;
     currentAttachmentPolicy = null;
@@ -106,6 +108,7 @@ class SyncController extends ChangeNotifier {
       // Initial policy is profile-local. Never let a delayed read from a
       // previous profile populate the active UI.
       unawaited(_refreshAttachmentPolicy(engine));
+      unawaited(_refreshRunHistory(engine));
       unawaited(engine.restorePending());
       _retryTimer?.cancel();
       _retryTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -113,6 +116,28 @@ class SyncController extends ChangeNotifier {
       });
     }
     notifyListeners();
+  }
+
+  Future<void> _refreshRunHistory(SyncEngine engine)async{
+    final sequence=++_runHistorySequence;
+    try {
+      final runs=await engine.readRunHistory();
+      if(_disposed||!identical(_engine,engine)||sequence!=_runHistorySequence)return;
+      recentSyncRuns=runs;notifyListeners();
+    } catch(_) { /* local diagnostics must not block opening a workspace */ }
+  }
+
+  Future<void> clearRunHistory()async{
+    final engine=_engine;
+    if(engine==null||busy||fullSyncActive)throw StateError('Дождитесь окончания синхронизации');
+    _beginOperation();
+    final sequence=++_runHistorySequence;
+    try {
+      await engine.clearRunHistory();
+      if(!_disposed&&identical(_engine,engine)&&sequence==_runHistorySequence){
+        recentSyncRuns=const [];notifyListeners();
+      }
+    } finally { _endOperation(); }
   }
 
   Future<AttachmentPolicy> readAttachmentPolicy() =>
@@ -177,17 +202,8 @@ class SyncController extends ChangeNotifier {
     SyncRunSummary? summary;
     try {
       await _run('Синхронизация', () async {
-        final SyncResult result;
         try {
-          result=await engine.synchronize(stop:stop);
-        } catch(error) {
-          summary=SyncRunSummary.failure(started,elapsed.elapsed,error);
-          rethrow;
-        }
-        summary=SyncRunSummary(startedAt:started,elapsed:elapsed.elapsed,
-          outcome:result.cancelled?SyncRunOutcome.stopped:SyncRunOutcome.completed,
-          downloaded:result.downloaded,uploaded:result.uploaded,deferred:result.deferredAttachments,
-          conflicts:result.conflicts.length);
+        final result=await engine.synchronize(stop:stop);
         if (_disposed || !identical(_engine, engine)) return;
         _lastFullSyncCancelled=result.cancelled;
         if(result.cancelled){
@@ -197,6 +213,8 @@ class SyncController extends ChangeNotifier {
           syncMessage='Остановлено · Загружено: ${result.downloaded} · отправлено: ${result.uploaded}';
           await _vault.refreshIndex();
           // Do not mark a partial sync as completed or start derived reports.
+          summary=SyncRunSummary(startedAt:started,elapsed:elapsed.elapsed,outcome:SyncRunOutcome.stopped,
+            downloaded:result.downloaded,uploaded:result.uploaded,deferred:result.deferredAttachments,conflicts:result.conflicts.length);
           return;
         }
         final unresolved = <SyncConflict>[];
@@ -239,11 +257,23 @@ class SyncController extends ChangeNotifier {
         await onVaultChanged?.call();
         final now = DateTime.now().toUtc();
         await onSynchronized?.call(now);
+        summary=SyncRunSummary(startedAt:started,elapsed:elapsed.elapsed,outcome:SyncRunOutcome.completed,
+          downloaded:result.downloaded,uploaded:result.uploaded,deferred:result.deferredAttachments,conflicts:unresolved.length);
+        } catch(error) {
+          summary=SyncRunSummary.failure(started,elapsed.elapsed,error);
+          rethrow;
+        }
       });
     } finally {
       final completed=summary;
       if(completed!=null&&!_disposed&&identical(_engine,engine)){
-        recentSyncRuns=List.unmodifiable([completed,...recentSyncRuns].take(12));
+        final sequence=++_runHistorySequence;
+        List<SyncRunSummary> runs;
+        try { runs=await engine.recordRunSummary(completed); }
+        catch(_) { runs=List.unmodifiable([completed,...recentSyncRuns].take(12)); }
+        if(!_disposed&&identical(_engine,engine)&&sequence==_runHistorySequence){
+          recentSyncRuns=runs;
+        }
       }
       _fullSyncStops.remove(stop);
       if(_fullSyncStops.isEmpty)progress = null;
@@ -619,6 +649,8 @@ class SyncController extends ChangeNotifier {
 
   void resetForProfile(String message) {
     recentSyncRuns=const [];
+    final historyEngine=_engine;
+    if(historyEngine!=null)unawaited(_refreshRunHistory(historyEngine));
     _lastFullSyncCancelled=false;
     conflicts = const [];
     syncMessage = message;

@@ -1,3 +1,6 @@
+enum AppThemePreference { system, light, dark }
+enum AppAccentPreference { original, warm, emerald, blue }
+
 enum MotionPreference { expressive, balanced, minimal }
 
 class StorageUsage {

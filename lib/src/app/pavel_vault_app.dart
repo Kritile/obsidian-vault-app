@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/settings/connect_screen.dart';
 import '../shared/app_lock_screen.dart';
+import '../shared/app_appearance.dart';
 import '../shared/sync_progress_overlay.dart';
 import 'app_shell.dart';
 import 'providers.dart';
@@ -38,9 +39,9 @@ class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindi
     return MaterialApp(
       title: 'Vellum',
       debugShowCheckedModeBanner: false,
-      themeMode: ThemeMode.system,
-      theme: _theme(Brightness.light, settings.motionPreference),
-      darkTheme: _theme(Brightness.dark, settings.motionPreference),
+      themeMode: appThemeMode(settings.appTheme),
+      theme: _theme(Brightness.light, settings.appAccent),
+      darkTheme: _theme(Brightness.dark, settings.appAccent),
       builder: (context, child) {
         final content = ColoredBox(
           color: Theme.of(context).scaffoldBackgroundColor,
@@ -66,7 +67,13 @@ class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindi
             Offstage(offstage:locked,child:TickerMode(enabled:!locked,child:
               ExcludeSemantics(excluding:locked,child:ExcludeFocus(excluding:locked,child:
                 IgnorePointer(ignoring:locked,child:content))))),
-            if(locked)const Positioned.fill(child:AppLockScreen()),
+            if(locked)Positioned.fill(child:HeroControllerScope.none(
+              // EditableText needs its own Overlay; the private Navigator remains offstage.
+              child:Navigator(onGenerateRoute:(_)=>PageRouteBuilder<void>(
+                transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
+                pageBuilder:(_,_,_)=>const PopScope(canPop:false,child:AppLockScreen()),
+              )),
+            )),
             if (progress != null) SyncProgressOverlay(progress: progress,
               onStop: sync.fullSyncActive ? sync.stopFullSync : null,
               stopping: sync.fullSyncStopping),
@@ -109,9 +116,9 @@ class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindi
     );
   }
 
-  ThemeData _theme(Brightness brightness, MotionPreference motion) {
+  ThemeData _theme(Brightness brightness, AppAccentPreference accent) {
     final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xff6d5dfc),
+      seedColor: appAccentColor(accent),
       brightness: brightness,
     );
     return ThemeData(

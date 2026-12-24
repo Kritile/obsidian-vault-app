@@ -35,6 +35,27 @@ class _Sync extends SyncController{
 
 void main(){
   setUpAll(()=>initializeDateFormatting('ru'));
+  testWidgets('cold locked start mounts only PIN surface, not private app shell',(tester)async{
+    final vault=VaultController(),store=CredentialStore();
+    final settings=SettingsController(store,vault),sync=_Sync(vault);
+    final session=_Session(vault,store,settings,sync)..initialized=true..activeProfileId=localWorkspaceId..locked=true;
+    sync.showPrivateProgress(true);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      settingsControllerProvider.overrideWith((ref)=>settings),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:const PavelVaultApp()));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppLockScreen),findsOneWidget);
+    expect(find.byType(AppShell,skipOffstage:false),findsNothing);
+    expect(find.text('Private filename'),findsNothing);
+    sync.showPrivateProgress(false);await tester.pump();
+    await tester.enterText(find.byType(TextField),'1234');
+    await tester.tap(find.text('Разблокировать'));await tester.pumpAndSettle();
+    expect(find.byType(AppShell),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('PIN covers pushed private routes and sync messages without losing the draft',(tester)async{
     final vault=VaultController(),store=CredentialStore();
     final settings=SettingsController(store,vault),sync=_Sync(vault);
@@ -61,6 +82,8 @@ void main(){
     expect(find.text('Private filename'),findsNothing);
     expect(find.text('Private notice'),findsNothing);
     expect(find.byType(SyncProgressOverlay),findsNothing);
+    await tester.binding.handlePopRoute();await tester.pumpAndSettle();
+    expect(find.byType(AppLockScreen),findsOneWidget);
     sync.showPrivateProgress(false);await tester.pump();
     await tester.enterText(find.byType(TextField),'1234');
     await tester.tap(find.text('Разблокировать'));await tester.pumpAndSettle();

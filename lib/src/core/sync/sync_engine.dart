@@ -13,6 +13,8 @@ import '../crypto/encrypted_object_store.dart';
 import '../vault/vault_models.dart';
 import '../vault/vault_repository.dart';
 import 'sync_models.dart';
+import 'sync_run_summary.dart';
+import 'sync_history_codec.dart';
 import 'attachment_policy.dart';
 import 'storage_capacity_service.dart';
 import 'webdav_client.dart';
@@ -55,6 +57,26 @@ class SyncEngine {
   bool _closed = false;
   Completer<void>? _idleCompleter;
   Future<void>? _closeFuture;
+
+  Future<void> _historyTail=Future.value();
+  Future<T> _historyOperation<T>(Future<T> Function() task){
+    if(_closed)return Future.error(_closedError());
+    final operation=_historyTail.then((_)=>task());
+    _historyTail=operation.then<void>((_){},onError:(Object _,StackTrace _){});
+    return operation;
+  }
+  Future<List<SyncRunSummary>> _readRunHistory() async {
+    try { return SyncHistoryCodec.decode(await _store.read(safeSyncHistoryKey)); }
+    catch(_) { return const []; }
+  }
+  Future<List<SyncRunSummary>> readRunHistory()=>_historyOperation(_readRunHistory);
+  Future<List<SyncRunSummary>> recordRunSummary(SyncRunSummary summary)=>_historyOperation(()async{
+    final old=await _readRunHistory();
+    final bytes=SyncHistoryCodec.encode([summary,...old]);
+    await _store.write(safeSyncHistoryKey,bytes);
+    return SyncHistoryCodec.decode(bytes);
+  });
+  Future<void> clearRunHistory()=>_historyOperation(()=>_store.remove(safeSyncHistoryKey));
 
   Future<SyncResult> synchronize({SyncStopSignal? stop}) {
     if (_closed) return Future.error(_closedError());
@@ -351,6 +373,7 @@ class SyncEngine {
         await (_idleCompleter ??= Completer<void>()).future;
       }
       await _outboxWrite;
+      await _historyTail;
     } finally {
       onQueueChanged = null;
       if (_ownsRemote) _remote.close();
