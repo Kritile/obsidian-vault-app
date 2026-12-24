@@ -41,6 +41,20 @@ void main() {
     expect((await local.read('Folder/new.md'))!.text,'original');
   });
 
+  test('nested move does not remove source changed remotely during MKCOL',()async{
+    final local=_MemoryVault()..put('old.md','original');
+    final remote=_DirectoryRaceWebDav()..put('old.md','original');
+    final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    addTearDown(engine.close);
+    await engine.synchronize();
+    await local.move('old.md','Folder/new.md');
+    remote.racePath='old.md';
+    await expectLater(engine.synchronizeMove('old.md','Folder/new.md'),throwsA(isA<WebDavPreconditionFailed>()));
+    expect(utf8.decode(remote.values['old.md']!),'other device');
+    expect(remote.values.containsKey('Folder/new.md'),isFalse);
+    expect((await local.read('Folder/new.md'))!.text,'original');
+  });
+
   test('existing nested file update does not recreate its known parent directories',()async{
     const path='Folder/old.md';
     final local=_MemoryVault()..put(path,'original');
