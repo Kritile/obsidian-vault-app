@@ -2,7 +2,47 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/vault/project_note_definition.dart';
+
+mixin _WorkspaceForm<T extends ConsumerStatefulWidget> on ConsumerState<T> {
+  EncryptedObjectStore? _formStore;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final vault = ref.read(vaultControllerProvider);
+    _formStore = vault.ready ? vault.store : null;
+  }
+
+  void _requireWorkspace() {
+    final vault = ref.read(vaultControllerProvider);
+    if (_formStore == null || !vault.ready || !identical(vault.store, _formStore)) {
+      throw StateError('Хранилище было переключено. Откройте форму заново.');
+    }
+  }
+
+  Future<void> _submit(Future<void> Function() action) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      _requireWorkspace();
+      await action();
+      if (!mounted) return;
+      _requireWorkspace();
+      Navigator.pop(context);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось создать: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+}
 
 class CreateProjectScreen extends ConsumerStatefulWidget {
   const CreateProjectScreen({super.key});
@@ -11,11 +51,18 @@ class CreateProjectScreen extends ConsumerStatefulWidget {
       _CreateProjectScreenState();
 }
 
-class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
+class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> with _WorkspaceForm<CreateProjectScreen> {
   final _form = GlobalKey<FormState>();
   final _title = TextEditingController();
   final _description = TextEditingController();
   var _status = 'active';
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _description.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -60,7 +107,7 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
-            onPressed: _save,
+            onPressed: _saving ? null : _save,
             icon: const Icon(Icons.create_new_folder_outlined),
             label: const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
@@ -74,14 +121,11 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    await ref
-        .read(projectServiceProvider)
-        .createProject(
-          title: _title.text.trim(),
-          status: _status,
-          description: _description.text.trim(),
-        );
-    if (mounted) Navigator.pop(context);
+    await _submit(() async {
+      await ref.read(projectServiceProvider).createProject(
+        title: _title.text.trim(), status: _status, description: _description.text.trim(),
+      );
+    });
   }
 }
 
@@ -101,7 +145,7 @@ class CreateTaskScreen extends ConsumerStatefulWidget {
   ConsumerState<CreateTaskScreen> createState() => _CreateTaskScreenState();
 }
 
-class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> {
+class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> with _WorkspaceForm<CreateTaskScreen> {
   final _form = GlobalKey<FormState>();
   late final TextEditingController _title = TextEditingController(
     text: widget.initialTitle,
@@ -115,6 +159,14 @@ class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> {
   String? _recurrence;
   String? _daily;
   final Set<String> _dependencies = {};
+  List<String> get _projects => widget.projects.toSet().toList();
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _description.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -132,12 +184,15 @@ class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> {
                 value: null,
                 child: Text('Inbox — без проекта'),
               ),
-              ...widget.projects.map(
+              if (_project != null && !_projects.contains(_project))
+                DropdownMenuItem(value: _project, enabled: false, child: const Text('Проект недоступен')),
+              ..._projects.map(
                 (project) =>
                     DropdownMenuItem(value: project, child: Text(project)),
               ),
             ],
             onChanged: (value) => setState(() => _project = value),
+            validator: (value) => value != null && !_projects.contains(value) ? 'Выберите доступный проект' : null,
           ),
           const SizedBox(height: 12),
           TextFormField(
@@ -184,7 +239,7 @@ class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> {
                 lastDate: DateTime.now().add(const Duration(days: 3650)),
                 initialDate: _due ?? DateTime.now(),
               );
-              if (value != null) setState(() => _due = value);
+              if (mounted && value != null) setState(() => _due = value);
             },
           ),
           const SizedBox(height: 12),
@@ -317,7 +372,7 @@ class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> {
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
-            onPressed: _save,
+            onPressed: _saving ? null : _save,
             icon: const Icon(Icons.add_task),
             label: const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
@@ -331,22 +386,26 @@ class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> {
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    await ref
-        .read(taskControllerProvider)
-        .create(
-          project: _project,
-          title: _title.text.trim(),
-          priority: _priority,
-          due: _due,
-          scheduled: _scheduled,
-          remindAt: _remindAt,
-          recurrence: _recurrence,
-          daily: _daily,
-          dependencies: _dependencies.toList(growable: false),
-          description: _description.text.trim(),
-          source: widget.source,
-        );
-    if (mounted) Navigator.pop(context);
+    await _submit(() async {
+      if (_project != null && !_projects.contains(_project)) {
+        throw StateError('Проект недоступен');
+      }
+      await ref
+          .read(taskControllerProvider)
+          .create(
+            project: _project,
+            title: _title.text.trim(),
+            priority: _priority,
+            due: _due,
+            scheduled: _scheduled,
+            remindAt: _remindAt,
+            recurrence: _recurrence,
+            daily: _daily,
+            dependencies: _dependencies.toList(growable: false),
+            description: _description.text.trim(),
+            source: widget.source,
+          );
+    });
   }
 
   Future<void> _pickDate(
@@ -359,7 +418,7 @@ class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> {
       lastDate: DateTime.now().add(const Duration(days: 3650)),
       initialDate: initial ?? DateTime.now(),
     );
-    if (value != null) onSelected(value);
+    if (mounted && value != null) onSelected(value);
   }
 
   Future<void> _pickReminder() async {
@@ -367,7 +426,8 @@ class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> {
       context: context,
       firstDate: DateTime.now(),
       lastDate: DateTime.now().add(const Duration(days: 3650)),
-      initialDate: _remindAt ?? _due ?? DateTime.now(),
+      initialDate: (_remindAt ?? _due ?? DateTime.now()).isBefore(DateTime.now())
+          ? DateTime.now() : (_remindAt ?? _due ?? DateTime.now()),
     );
     if (date == null || !mounted) return;
     final time = await showTimePicker(
@@ -382,7 +442,7 @@ class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> {
             ),
       ),
     );
-    if (time != null) {
+    if (mounted && time != null) {
       setState(
         () => _remindAt = DateTime(
           date.year,
@@ -416,14 +476,13 @@ class CreateProjectNoteScreen extends ConsumerStatefulWidget {
 }
 
 class _CreateProjectNoteScreenState
-    extends ConsumerState<CreateProjectNoteScreen> {
+    extends ConsumerState<CreateProjectNoteScreen> with _WorkspaceForm<CreateProjectNoteScreen> {
   final _form = GlobalKey<FormState>();
   final _title = TextEditingController();
   final Map<String, TextEditingController> _sections = {};
   late String? _project = widget.initialProject ?? widget.projects.firstOrNull;
   late String _type = widget.initialType;
-  var _saving = false;
-
+  List<String> get _projects => widget.projects.toSet().toList();
   ProjectNoteDefinition get _definition => projectNoteDefinition(_type);
 
   @override
@@ -478,14 +537,13 @@ class _CreateProjectNoteScreenState
           DropdownButtonFormField<String>(
             initialValue: _project,
             decoration: const InputDecoration(labelText: 'Проект'),
-            items: widget.projects
-                .map(
-                  (project) =>
-                      DropdownMenuItem(value: project, child: Text(project)),
-                )
-                .toList(growable: false),
+            items: [
+              if (_project != null && !_projects.contains(_project))
+                DropdownMenuItem(value: _project, enabled: false, child: const Text('Проект недоступен')),
+              ..._projects.map((project) => DropdownMenuItem(value: project, child: Text(project))),
+            ],
             onChanged: (value) => setState(() => _project = value),
-            validator: (value) => value == null ? 'Выберите проект' : null,
+            validator: (value) => value == null || !_projects.contains(value) ? 'Выберите проект' : null,
           ),
           const SizedBox(height: 12),
           TextFormField(
@@ -548,8 +606,10 @@ class _CreateProjectNoteScreenState
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    setState(() => _saving = true);
-    try {
+    await _submit(() async {
+      if (_project == null || !_projects.contains(_project)) {
+        throw StateError('Проект недоступен');
+      }
       await ref
           .read(projectServiceProvider)
           .createNote(
@@ -561,14 +621,7 @@ class _CreateProjectNoteScreenState
                 section.heading: _sections[section.heading]!.text,
             },
           );
-      if (mounted) Navigator.pop(context);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Не удалось создать: $error')));
-    }
+    });
   }
 }
 
