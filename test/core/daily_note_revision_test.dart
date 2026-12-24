@@ -47,6 +47,19 @@ void main(){
     await expectLater(service.create(date:date,calories:'-4'),throwsArgumentError);
     expect(await vault.read(path),isNull);
   });
+  test('measured zero survives daily YAML and comma sleep is normalized',()async{
+    final (vault,_,service)=await fixture();
+    final zeroPath=await service.create(date:date,steps:'0',sleep:'0',calories:'0');
+    final zero=vault.parser.parse((await vault.read(zeroPath))!).frontmatter;
+    expect(double.tryParse(zero['step'].toString()),0);
+    expect(double.tryParse(zero['sleep'].toString()),0);
+    expect(double.tryParse(zero['calories'].toString()),0);
+    final secondPath=await service.create(date:date.add(const Duration(days:1)),sleep:'7,5');
+    final second=vault.parser.parse((await vault.read(secondPath))!).frontmatter;
+    expect(double.tryParse(second['sleep'].toString()),7.5);
+    expect(second['step'],isNull);
+    expect(second['calories'],isNull);
+  });
   test('daily work append re-reads on race and preserves concurrent work and watch data',()async{
     final (vault,sync,service)=await fixture();
     await vault.saveLocal(path,original);
