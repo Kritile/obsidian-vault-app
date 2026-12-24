@@ -4,6 +4,7 @@ import 'package:pavel_vault/src/app/sync_controller.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/project_service.dart';
+import 'package:pavel_vault/src/core/vault/project_note_definition.dart';
 
 class RaceSync extends SyncController {
   RaceSync(this.vault):super(vault);
@@ -38,9 +39,20 @@ Future<(VaultController,RaceSync,ProjectService)> fixture()async{
   final vault=VaultController();
   await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:dir));
   final sync=RaceSync(vault);sync.configure(null);addTearDown(sync.dispose);
-  return (vault,sync,ProjectService(vault,sync.saveNote));
+  return (vault,sync,ProjectService(vault,sync));
 }
 void main(){
+  test('built-in fallback creates all expected material sections without an external vault',()async{
+    final (vault,_,service)=await fixture();
+    for(final definition in projectNoteDefinitions){
+      final path=await service.createNote(project:'Parallel',title:definition.label,noteType:definition.key);
+      final note=vault.index.byPath(path)!;
+      expect(note.frontmatter['note_type'],definition.key);
+      for(final section in definition.sections){
+        expect(note.document.text,contains('## ${section.heading}'));
+      }
+    }
+  });
   test('project creation never overwrites a project created during save',()async{
     final (vault,sync,service)=await fixture();
     const path='Projects/Parallel/_Project.md';
