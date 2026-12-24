@@ -137,9 +137,12 @@ class TaskController extends ChangeNotifier {
   Future<void> retryNotifications()=>_notificationsInitialized?reconcileNotifications():initializeNotifications();
 
   Future<void> configureNotifications(bool enabled) async {
-    notificationsEnabled = enabled;
-    await _notifications.reconcile(enabled ? tasks : const <TaskDefinition>[]);
+    if(_disposed)return;
+    notificationsEnabled=enabled;
     notifyListeners();
+    // Use the same serialized lane as task saves so a late schedule cannot
+    // resurrect reminders after the user disables them.
+    await reconcileNotifications();
   }
 
   List<TaskDefinition> select(TaskView view, {DateTime? now}) {
