@@ -24,12 +24,7 @@ class WebDavPathCodec {
   static Uri? parseBaseUrl(String raw) {
     final sanitized = _sanitizePercent(raw.trim()).replaceAll(' ', '%20');
     final uri = Uri.tryParse(sanitized);
-    if (uri == null ||
-        !uri.hasAuthority ||
-        (uri.scheme != 'https' && uri.scheme != 'http')) {
-      return null;
-    }
-    if (uri.scheme == 'http' && !_isLocalHost(uri.host)) return null;
+    if (uri == null || !isAllowed(uri)) return null;
     return uri.path.endsWith('/') ? uri : uri.replace(path: '${uri.path}/');
   }
 
@@ -37,8 +32,19 @@ class WebDavPathCodec {
       ? 'HTTP разрешён только для localhost и локальной сети. Данные WebDAV передаются без TLS.'
       : null;
 
-  static bool isAllowed(Uri uri) =>
-      uri.scheme == 'https' || (uri.scheme == 'http' && _isLocalHost(uri.host));
+  static bool isAllowed(Uri uri) {
+    if (!uri.hasAuthority || uri.host.isEmpty || uri.userInfo.isNotEmpty ||
+        uri.hasQuery || uri.hasFragment ||
+        !(uri.scheme == 'https' || (uri.scheme == 'http' && _isLocalHost(uri.host)))) {
+      return false;
+    }
+    try {
+      _pathSegments(uri);
+      return true;
+    } on FormatException {
+      return false;
+    }
+  }
 
   static bool _isLocalHost(String source) {
     final host = source.toLowerCase();
@@ -149,27 +155,21 @@ class WebDavQuota {
 
 class WebDavClient {
   WebDavClient(WebDavCredentials credentials)
-    : _base = credentials.baseUrl.path.endsWith('/')
-          ? credentials.baseUrl
-          : credentials.baseUrl.replace(path: '${credentials.baseUrl.path}/'),
+    : _base = _validatedBase(credentials.baseUrl),
       _dio = Dio(
         BaseOptions(
           connectTimeout: const Duration(seconds: 20),
           receiveTimeout: const Duration(minutes: 2),
           sendTimeout: const Duration(minutes: 2),
+          // Do not let a server redirect a Basic-authenticated DAV request
+          // to a different host, port or path. Configure the final URL explicitly.
+          followRedirects: false,
           headers: {
             'Authorization':
                 'Basic ${base64Encode(utf8.encode('${credentials.username}:${credentials.password}'))}',
           },
         ),
       ) {
-    if (!WebDavPathCodec.isAllowed(_base)) {
-      throw ArgumentError.value(
-        _base,
-        'baseUrl',
-        'Публичный WebDAV должен использовать HTTPS',
-      );
-    }
     final warning = WebDavPathCodec.securityWarning(_base);
     if (warning != null) AppLog.warning('WebDAV', warning);
     AppLog.info('WebDAV', 'Клиент настроен: ${_displayUri(_base)}');
@@ -202,6 +202,14 @@ class WebDavClient {
   }
 
   final Uri _base;
+  static Uri _validatedBase(Uri uri) {
+    if (!WebDavPathCodec.isAllowed(uri)) {
+      // Do not interpolate a rejected URL; it might itself contain credentials.
+      throw ArgumentError('Недопустимый URL WebDAV. Используйте HTTPS, без встроенного логина, пароля, параметров и фрагмента.');
+    }
+    return uri.path.endsWith('/') ? uri : uri.replace(path: '${uri.path}/');
+  }
+
   final Dio _dio;
 
   Future<WebDavQuota> quota() async {
@@ -303,6 +311,13 @@ class WebDavClient {
       );
     } on DioException catch (error, stack) {
       final status = error.response?.statusCode;
+      if (status != null && status >= 300 && status < 400) {
+        Error.throwWithStackTrace(WebDavDirectoryReadException(
+          'HTTP $status · PROPFIND · Depth: $depth\n'
+          '${_displayUri(error.requestOptions.uri)}\n'
+          'Сервер перенаправляет запрос. Автоматический переход отключён для защиты учётных данных. Укажите конечный адрес WebDAV.',
+        ), stack);
+      }
       // Keep other status codes as DioException so synchronization's retry policy
       // still sees HTTP 408, 429 and 5xx.
       if (status != 403) rethrow;
