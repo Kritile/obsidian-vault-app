@@ -101,6 +101,28 @@ void main() {
     await tester.pumpWidget(const SizedBox());await tester.pump();
   });
 
+  testWidgets('Markdown toolbar updates the active draft selection on a narrow phone',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    final vault=VaultController()..ready=true..store=_DraftStore();
+    final note=vault.parser.parse(VaultDocument(path:'Toolbar.md',bytes:vault.parser.encode('# Test'),
+      modifiedAt:DateTime(2026),contentHash:'original-hash'));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>_RevisionSync(vault)),
+    ],child:MaterialApp(home:NoteScreen(note:note))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.edit_outlined));await tester.pumpAndSettle();
+    final field=find.byType(TextField);
+    await tester.enterText(field,'# Test');
+    final controller=tester.widget<TextField>(field).controller!;
+    controller.selection=const TextSelection(baseOffset:2,extentOffset:6);
+    await tester.tap(find.byTooltip('Полужирный'));await tester.pumpAndSettle();
+    expect(controller.text,'# **Test**');
+    expect(controller.selection.start,4);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('dirty note disables destructive actions until saved', (tester) async {
     final vault = VaultController()..ready=true..store=_DraftStore();
     final note=vault.parser.parse(VaultDocument(path:'Note.md',bytes:vault.parser.encode('# Original'),

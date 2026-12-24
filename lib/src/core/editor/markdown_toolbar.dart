@@ -30,7 +30,14 @@ TextEditingValue _wrap(TextEditingValue value,int start,int end,String prefix,St
   final selected=text.substring(start,end);
   // Toggle surrounding markers off only when a nonempty selection is between
   // the exact delimiters; caret insertion leaves two markers and an editable gap.
-  if(start<end&&start>=prefix.length&&end+suffix.length<=text.length&&
+  var allowUnwrap=true;
+  if(prefix=='*'&&suffix=='*'){
+    var left=0,right=0;
+    for(var i=start-1;i>=0&&text[i]=='*';i--){left++;}
+    for(var i=end;i<text.length&&text[i]=='*';i++){right++;}
+    allowUnwrap=left.isOdd&&right.isOdd;
+  }
+  if(allowUnwrap&&start<end&&start>=prefix.length&&end+suffix.length<=text.length&&
       text.substring(start-prefix.length,start)==prefix&&
       text.substring(end,end+suffix.length)==suffix){
     final next=text.replaceRange(start-prefix.length,end+suffix.length,selected);
@@ -51,13 +58,19 @@ TextEditingValue _linePrefix(TextEditingValue value,int start,int end,String pre
     ? line.startsWith('- [ ] ')||line.startsWith('- [x] ')||line.startsWith('- [X] ')
     : line.startsWith(prefix);
   final remove=lines.every(marked);
-  final nextLines=lines.map((line)=>remove?line.substring(prefix.length):
-      marked(line)?line:'$prefix$line').toList();
+  final nextLines=lines.map((line){
+    if(remove)return line.substring(prefix.length);
+    if(marked(line))return line;
+    if(prefix=='## '){
+      return '$prefix${line.replaceFirst(RegExp(r'^#{1,6} '),'')}';
+    }
+    return '$prefix$line';
+  }).toList();
   final replacement=nextLines.join('\n');
   final updated=text.replaceRange(first,last,replacement);
   if(start==end){
-    final offset=(start+(remove?-prefix.length:
-      marked(lines.first)?0:prefix.length)).clamp(first,first+replacement.length);
+    final delta=nextLines.first.length-lines.first.length;
+    final offset=(start+delta).clamp(first,first+replacement.length);
     return _result(updated,offset,offset);
   }
   return _result(updated,first,first+replacement.length);

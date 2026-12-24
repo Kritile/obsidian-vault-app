@@ -32,4 +32,16 @@ void main(){
    expect(toggled.text,'first\n- [ ] ');
    expect(toggled.selection.start,toggled.text.length);
  });
+ test('italic inside bold adds a marker instead of removing bold',(){
+   final initial=value('**abc**',2,5);
+   final formatted=applyMarkdownEdit(initial,MarkdownEditAction.italic);
+   expect(formatted.text,'***abc***');
+   expect(applyMarkdownEdit(formatted,MarkdownEditAction.italic).text,'**abc**');
+ });
+ test('heading command changes an existing level without doubling prefixes',(){
+   final formatted=applyMarkdownEdit(value('# Title',7,7),MarkdownEditAction.heading);
+   expect(formatted.text,'## Title');
+   expect(formatted.selection.start,8);
+ });
+
 }
