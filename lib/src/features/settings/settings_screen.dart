@@ -408,7 +408,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         builder: (context) => AlertDialog(
           title: const Text('Не удалось синхронизировать'),
           content: Text(
-            '$error\n\nМожно открыть локальный кеш без сетевого ожидания. Локальные изменения останутся в своём профиле; кеш выбранного профиля может быть неполным.',
+            '$error\n\nМожно открыть локальный кеш, пропустив начальный сетевой обмен. Локальные изменения останутся в своём профиле; кеш выбранного профиля может быть неполным.',
           ),
           actions: [
             TextButton(
@@ -436,7 +436,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       await session.switchWebDavProfile(profile.id,syncCurrent:false);
       if(mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content:Text('Открыт локальный кеш. Данные могут быть неполными; синхронизация доступна отдельно.')));
+          content:Text('Открыт локальный кеш. Начальный обмен пропущен; очередь отправки может повторяться в фоне.')));
       }
     } catch(error) {
       if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось открыть кеш: $error')));
@@ -749,7 +749,7 @@ class _ProfileCard extends StatelessWidget {
           else if (value == 'delete') { onDelete(); }
         },
         itemBuilder: (_) => [
-          if(!active) const PopupMenuItem(value:'cache',child:Text('Открыть кеш без синхронизации')),
+          if(!active) const PopupMenuItem(value:'cache',child:Text('Открыть кеш без начальной синхронизации')),
           const PopupMenuItem(value: 'edit', child: Text('Изменить')),
           const PopupMenuItem(value: 'copy', child: Text('Копировать настройки (без пароля)')),
           const PopupMenuItem(value: 'delete', child: Text('Удалить')),
