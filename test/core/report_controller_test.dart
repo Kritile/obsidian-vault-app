@@ -35,6 +35,34 @@ void main() {
     expect(year.end.year, 2025);
   });
 
+  test('numeric reports distinguish missing values, measured zero and missing comparison', () async {
+    final root=await Directory.systemTemp.createTemp('vellum-metric-missing-');
+    addTearDown(()=>root.delete(recursive:true));
+    final vault=VaultController();
+    await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:root));
+    await vault.saveLocal('Daily/19 July 2026.md','---\ncreated: 2026-07-19\n---\n# Day');
+    final controller=ReportController(vault);
+    final period=ReportPeriod(start:DateTime(2026,7,1),end:DateTime(2026,7,31,23,59),type:'monthly');
+    ReportBlockDefinition metric(ReportAggregation aggregation,{String? formula,ReportComparison compare=ReportComparison.none})=>
+        ReportBlockDefinition(id:'steps',title:'Steps',kind:'custom',source:ReportDataSource.daily,
+          valueField:'steps',aggregation:aggregation,metricFormula:formula,comparison:compare);
+    for(final op in [ReportAggregation.sum,ReportAggregation.average,ReportAggregation.minimum,ReportAggregation.maximum]){
+      final result=controller.evaluateMetric(metric(op),period);
+      expect(result.value,isNull,reason:'missing steps must not become zero for $op');
+      expect(result.missingRows,1);
+    }
+    expect(controller.evaluateMetric(metric(ReportAggregation.count),period).value,1);
+    await vault.saveLocal('Daily/20 July 2026.md','---\ncreated: 2026-07-20\nstep: 0\n---\n# Day 2');
+    final measured=controller.evaluateMetric(metric(ReportAggregation.average,compare:ReportComparison.previousPeriod),period);
+    expect(measured.value,0);
+    expect(measured.previous,isNull);
+    expect(measured.missingRows,1);
+    final delta=controller.evaluateMetric(metric(ReportAggregation.average,compare:ReportComparison.previousPeriod,formula:'value - previous'),period);
+    expect(delta.value,isNull);
+    final doubled=controller.evaluateMetric(metric(ReportAggregation.average,formula:'value * 2'),period);
+    expect(doubled.value,0);
+  });
+
   test('periodic report creation is idempotent', () async {
     final root = await Directory.systemTemp.createTemp('vellum-auto-reports-');
     addTearDown(() async {
