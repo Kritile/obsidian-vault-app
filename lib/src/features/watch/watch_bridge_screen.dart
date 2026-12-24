@@ -11,8 +11,12 @@ import '../../core/watch/watch_bridge_server.dart';
 
 /// Explicitly enabled local companion service. Leaving this screen, locking
 /// Vellum or switching its vault profile revokes this running listener.
+typedef WatchBridgeStarter=Future<WatchBridgeServer> Function({required WatchBridgeBackend backend,required String token});
+
 class WatchBridgeScreen extends ConsumerStatefulWidget {
-  const WatchBridgeScreen({super.key});
+  const WatchBridgeScreen({super.key,this.androidAvailable,this.startServer});
+  @visibleForTesting final bool? androidAvailable;
+  @visibleForTesting final WatchBridgeStarter? startServer;
 
   @override
   ConsumerState<WatchBridgeScreen> createState() => _WatchBridgeScreenState();
@@ -30,8 +34,10 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
   String? _pairedDevice;
   WatchBridgeDiagnostics _diagnostics = const WatchBridgeDiagnostics();
 
+  bool get _androidAvailable=>widget.androidAvailable??Platform.isAndroid;
+
   Future<void> _start() async {
-    if (_busy || _server != null || !Platform.isAndroid) return;
+    if (_busy || _server != null || !_androidAvailable) return;
     final session = ref.read(sessionControllerProvider);
     final vault = ref.read(vaultControllerProvider);
     if (!vault.ready || session.locked) {
@@ -55,7 +61,8 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
       final token = await backend.pairing.token();
       final paired = await backend.pairing.device();
       if (!mounted || !backend.available) return;
-      server = await WatchBridgeServer.start(backend: backend, token: token);
+      final starter=widget.startServer;
+      server=starter==null?await WatchBridgeServer.start(backend:backend,token:token):await starter(backend:backend,token:token);
       if (!mounted || !backend.available) {
         await server.close();
         return;
@@ -233,7 +240,7 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    Platform.isAndroid
+                    _androidAvailable
                         ? 'Сначала заполните настройки Zepp. Затем вернитесь к мосту Vellum и запустите синхронизацию на часах, пока телефон разблокирован.'
                         : 'Настройка выполняется в Vellum на Android-телефоне, где установлен Zepp. Компьютер не может принять запрос локального Zepp на другом устройстве.',
                   ),
@@ -243,7 +250,7 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
                     runSpacing: 8,
                     children: [
                       FilledButton.icon(
-                        onPressed: _busy || !Platform.isAndroid
+                        onPressed: _busy || !_androidAvailable
                             ? null
                             : (ready ? _stop : _start),
                         icon: Icon(
@@ -254,7 +261,7 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
                         label: Text(ready ? 'Остановить' : 'Запустить'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: _busy || !Platform.isAndroid
+                        onPressed: _busy || !_androidAvailable
                             ? null
                             : _resetPairing,
                         icon: const Icon(Icons.key_off_outlined),
