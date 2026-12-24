@@ -9,6 +9,8 @@ import '../sync/webdav_profile.dart';
 import '../cache/storage_models.dart';
 import '../../shared/app_log.dart';
 
+const localWorkspaceId = '__vellum_local_workspace__';
+
 class CredentialStore {
   CredentialStore({FlutterSecureStorage? storage})
     : _storage = storage ?? const FlutterSecureStorage();

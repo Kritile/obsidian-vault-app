@@ -61,6 +61,11 @@ class SessionController extends ChangeNotifier {
   WebDavProfile? get activeProfile =>
       webDavProfiles.where((item) => item.id == activeProfileId).firstOrNull;
   WebDavCredentials? get webDav => activeProfile?.credentials;
+  bool get localWorkspaceActive => activeProfileId == localWorkspaceId;
+
+  Future<void> startLocalWorkspace({required String pin, bool syncCurrent = true}) async {
+    throw UnimplementedError('Local workspace');
+  }
 
   Future<void> initialize() async {
     AppLog.info('App', 'Инициализация сессии');
