@@ -982,7 +982,6 @@ class SyncEngine {
     if (resolution == ConflictResolution.remote) {
       if (existing == null) {
         await _deleteResolvedLocal(conflict.path, localHash);
-        await _deleteResolvedLocal(conflict.path, localHash);
         state.remove(conflict.path);
         await _store.remove(_baseKey(conflict.path));
       } else {
@@ -993,7 +992,7 @@ class SyncEngine {
           etag: existing.etag,
         );
         await _writeResolvedLocal(document, localHash);
-        await _record(conflict.path, currentRemote, existing.etag, state, entry: existing);
+        await _record(conflict.path, document.bytes, existing.etag, state, entry: existing);
       }
     } else {
       final bytes = resolution == ConflictResolution.merged
@@ -1007,6 +1006,7 @@ class SyncEngine {
             throw WebDavPreconditionFailed(conflict.path);
           }
         }
+        await _deleteResolvedLocal(conflict.path, localHash);
         state.remove(conflict.path);
         await _store.remove(_baseKey(conflict.path));
       } else {
