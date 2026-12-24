@@ -17,6 +17,28 @@ class AttachmentDownloadPlan {
 
   static AttachmentDownloadPlan fromCatalogue(
     Iterable<VaultFileMetadata> catalogue, AttachmentPolicy policy,
-  ) => const AttachmentDownloadPlan(alreadyLocal:0, selectedCloud:0,
-    remainingCloud:0, knownBytes:0, unknownSizes:0);
+  ) {
+    final seen = <String>{};
+    var alreadyLocal = 0, selectedCloud = 0, remainingCloud = 0,
+        knownBytes = 0, unknownSizes = 0;
+    for (final item in catalogue) {
+      if (!AttachmentPolicy.isAttachment(item.path) || !seen.add(item.path)) continue;
+      if (!item.remoteOnly) {
+        alreadyLocal++;
+      } else if (policy.shouldDownload(item.path)) {
+        selectedCloud++;
+        final size = item.size;
+        if (size == null || size < 0) {
+          unknownSizes++;
+        } else {
+          knownBytes += size;
+        }
+      } else {
+        remainingCloud++;
+      }
+    }
+    return AttachmentDownloadPlan(alreadyLocal: alreadyLocal,
+      selectedCloud: selectedCloud, remainingCloud: remainingCloud,
+      knownBytes: knownBytes, unknownSizes: unknownSizes);
+  }
 }

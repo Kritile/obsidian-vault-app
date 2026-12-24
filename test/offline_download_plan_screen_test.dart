@@ -25,6 +25,12 @@ class _LocalPolicySync extends SyncController {
   Future<void> setAttachmentPolicy(AttachmentPolicy policy) async { changes++; }
 }
 
+class _UsageSettings extends SettingsController {
+  _UsageSettings(super.credentials, super.vault);
+  @override
+  Future<StorageUsage> storageUsage() async => const StorageUsage(currentVaultBytes:0,inactiveVaultBytes:0,imageBytes:0);
+}
+
 void main() {
   testWidgets('offline settings preview cloud download volume without saving or connecting', (tester) async {
     final vault = VaultController();
@@ -40,7 +46,7 @@ void main() {
     });
     addTearDown(()=>root!.delete(recursive:true));
     final credential=CredentialStore();
-    final settings=SettingsController(credential,vault);
+    final settings=_UsageSettings(credential,vault);
     final sync=_LocalPolicySync(vault);
     final profile=WebDavProfile(id:'profile-test',name:'Test',
       baseUrl:Uri.parse('https://example.invalid'),username:'test',password:'test');
@@ -56,23 +62,23 @@ void main() {
       syncControllerProvider.overrideWith((ref)=>sync),
       sessionControllerProvider.overrideWith((ref)=>session),
     ], child:const MaterialApp(home:SettingsScreen())));
-    await tester.pumpAndSettle();
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 350));
     await tester.scrollUntilVisible(find.text('Офлайн-доступ'),200,scrollable:find.byType(Scrollable).first);
     await tester.tap(find.text('Офлайн-доступ'));
-    await tester.pumpAndSettle();
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 350));
     expect(find.textContaining('Выбрано к загрузке: 0'),findsOneWidget);
     final dialog=find.byType(AlertDialog);
     final dropdown=find.descendant(of:dialog,matching:find.byType(DropdownButtonFormField<AttachmentOfflineMode>));
     await tester.tap(dropdown);
-    await tester.pumpAndSettle();
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(find.text('Все вложения офлайн').last);
-    await tester.pumpAndSettle();
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 350));
     expect(find.textContaining('Выбрано к загрузке: 2'),findsOneWidget);
     expect(find.textContaining('1.0 МБ'),findsOneWidget);
     expect(find.textContaining('Без известного размера: 1'),findsOneWidget);
     expect(sync.changes,0);
     await tester.tap(find.text('Отмена'));
-    await tester.pumpAndSettle();
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 350));
     expect(sync.changes,0);
     expect(tester.takeException(),isNull);
   });

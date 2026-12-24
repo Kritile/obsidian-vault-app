@@ -10,6 +10,8 @@ import '../../core/cache/storage_models.dart';
 import '../../core/vault/portable_notes_backup.dart';
 import '../../core/sync/webdav_client.dart';
 import '../../core/sync/attachment_policy.dart';
+import '../../core/sync/attachment_download_plan.dart';
+import '../../core/vault/vault_models.dart';
 import '../../core/sync/webdav_profile.dart';
 import '../../core/sync/connection_template.dart';
 import '../../shared/page_scaffold.dart';
@@ -1031,12 +1033,26 @@ class _OfflinePolicyCardState extends ConsumerState<_OfflinePolicyCard> {
   }
 
   Future<void> _edit(AttachmentPolicy initial, String profile) async {
+    final vault = ref.read(vaultControllerProvider);
+    final session = ref.read(sessionControllerProvider);
+    final sync = ref.read(syncControllerProvider);
+    if (!vault.ready || session.locked || sync.activeProfile?.id != profile) return;
+    final store = vault.store;
+    bool availableHere() => mounted && vault.ready && identical(vault.store, store) &&
+        !session.locked && !session.busy && !sync.busy && sync.activeProfile?.id == profile;
+    List<VaultFileMetadata> catalogue;
+    try {
+      catalogue = await vault.cache.listMetadata();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не удалось прочитать локальный каталог вложений')));
+      }
+      return;
+    }
+    if (!availableHere()) return;
     var mode = initial.mode;
     final folders = {...initial.offlineFolders};
-    final paths = ref
-        .read(vaultControllerProvider)
-        .documents
-        .map((file) => file.path);
+    final paths = catalogue.map((file) => file.path);
     final available = <String>{...folders};
     for (final path in paths.where(AttachmentPolicy.isAttachment)) {
       final parts = path.split('/');
@@ -1080,6 +1096,30 @@ class _OfflinePolicyCardState extends ConsumerState<_OfflinePolicyCard> {
                     'Уже скачанные файлы и несинхронизированные изменения '
                     'сохраняются. Политика применяется со следующей синхронизации.',
                   ),
+                  const SizedBox(height: 12),
+                  Builder(builder: (context) {
+                    final plan = AttachmentDownloadPlan.fromCatalogue(
+                      catalogue, initial.copyWith(mode: mode, offlineFolders: folders),
+                    );
+                    return Card(
+                      margin: EdgeInsets.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Выбрано к загрузке: ${plan.selectedCloud}',
+                              style: Theme.of(context).textTheme.titleSmall),
+                            Text('Известный объём: ${_size(plan.knownBytes)}'),
+                            if (plan.unknownSizes > 0) Text('Без известного размера: ${plan.unknownSizes}'),
+                            Text('Уже офлайн: ${plan.alreadyLocal} · Останется в облаке: ${plan.remainingCloud}'),
+                            const SizedBox(height: 4),
+                            const Text('Оценка по локальному каталогу. Новые серверные файлы и служебный запас не учтены.'),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
                   if (mode == AttachmentOfflineMode.hybrid) ...[
                     const SizedBox(height: 12),
                     const Text('Папки для офлайн-доступа:'),
@@ -1128,13 +1168,11 @@ class _OfflinePolicyCardState extends ConsumerState<_OfflinePolicyCard> {
         ),
       ),
     );
-    if (selected == null || !mounted) return;
-    final sync = ref.read(syncControllerProvider);
-    if (sync.activeProfile?.id != profile) return;
+    if (selected == null || !availableHere()) return;
     try {
       // Preserve pins potentially changed while the dialog was open.
       final current = await sync.readAttachmentPolicy();
-      if (sync.activeProfile?.id != profile) return;
+      if (!availableHere()) return;
       await sync.setAttachmentPolicy(
         selected.copyWith(pinnedPaths: current.pinnedPaths),
       );
