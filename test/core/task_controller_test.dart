@@ -57,6 +57,26 @@ Future<({VaultController vault,_BoundarySync sync,TaskController controller})> _
 }
 
 void main() {
+  test('changing due alone preserves a newer plan and changing both saves one revision',()async{
+    final f=await _boundaryFixture();
+    const path='Tasks/Dates.md';
+    await f.vault.saveLocal(path,_task(id:'dates',title:'Dates',due:'2026-12-25',scheduled:'2026-12-24'));
+    final stale=f.controller.tasks.single;
+    await f.vault.saveLocal(path,_task(id:'dates',title:'Dates',due:'2026-12-25',scheduled:'2026-12-23')+'\nNewer body');
+    await f.controller.setSchedule(stale,due:DateTime(2026,12,26),scheduled:stale.scheduled);
+    final latest=f.controller.tasks.single;
+    expect(latest.due,DateTime(2026,12,26));
+    expect(latest.scheduled,DateTime(2026,12,23));
+    expect(latest.note.document.text,contains('Newer body'));
+    f.sync.raceEdit=true;
+    await expectLater(f.controller.setSchedule(latest,due:DateTime(2026,12,27),scheduled:DateTime(2026,12,24)),throwsA(isA<NoteRevisionChanged>()));
+    expect(f.controller.tasks.single.due,DateTime(2026,12,26));
+    expect(f.controller.tasks.single.scheduled,DateTime(2026,12,23));
+    await f.controller.setSchedule(f.controller.tasks.single,due:null,scheduled:DateTime(2026,12,24));
+    expect(f.controller.tasks.single.due,isNull);
+    expect(f.controller.tasks.single.scheduled,DateTime(2026,12,24));
+  });
+
   test('Today and Week include deadlines even when the planned date is earlier',()async{
     final f=await _boundaryFixture();
     await f.vault.saveLocal('Tasks/Deadline.md',_task(id:'deadline',title:'Deadline',scheduled:'2026-12-20',due:'2026-12-24'));

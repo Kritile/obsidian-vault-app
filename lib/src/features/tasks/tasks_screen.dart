@@ -511,25 +511,95 @@ class _TaskTile extends ConsumerWidget {
             if (task.recurrence != null) 'повторяется',
           ].join(' · '),
         ),
-        trailing: projects.isEmpty
-            ? const Icon(Icons.chevron_right)
-            : PopupMenuButton<String>(
-                tooltip: 'Назначить проект',
-                onSelected: (value) async {
-                  try { await controller.assignProject(task,value); }
-                  catch(error) { if(context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось назначить проект: $error'))); }
-                },
-                itemBuilder: (_) => [
-                  for (final project in projects)
-                    PopupMenuItem(value: project, child: Text(project)),
-                ],
-              ),
+        trailing: PopupMenuButton<String>(
+          tooltip:'Действия задачи',
+          onSelected:(value)async{
+            if(value=='dates'){
+              await showDialog<void>(context:context,barrierDismissible:false,builder:(_)=>_TaskDatesDialog(task:task,
+                onSave:(due,scheduled)=>controller.setSchedule(task,due:due,scheduled:scheduled)));
+              return;
+            }
+            if(value.startsWith('project:')){
+              try{await controller.assignProject(task,value.substring(8));}
+              catch(error){if(context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось назначить проект: $error')));}
+            }
+          },
+          itemBuilder:(_)=>[
+            const PopupMenuItem(value:'dates',child:Text('План и срок')),
+            if(projects.isNotEmpty)const PopupMenuDivider(),
+            for(final project in projects)PopupMenuItem(value:'project:$project',child:Text('Проект: $project')),
+          ],
+        ),
         onTap: () => Navigator.of(
           context,
         ).push(MaterialPageRoute(builder: (_) => NoteScreen(note: task.note))),
       ),
     );
   }
+}
+
+class _TaskDatesDialog extends StatefulWidget {
+  const _TaskDatesDialog({required this.task,required this.onSave});
+  final TaskDefinition task;
+  final Future<void> Function(DateTime? due,DateTime? scheduled) onSave;
+  @override State<_TaskDatesDialog> createState()=>_TaskDatesDialogState();
+}
+class _TaskDatesDialogState extends State<_TaskDatesDialog>{
+  final _form=GlobalKey<FormState>();
+  late final _scheduled=TextEditingController(text:_format(widget.task.scheduled));
+  late final _due=TextEditingController(text:_format(widget.task.due));
+  bool _saving=false;
+  String? _error;
+  static String _format(DateTime? value)=>value==null?'':DateFormat('yyyy-MM-dd').format(value);
+  @override
+  void dispose(){
+    _scheduled.dispose();_due.dispose();super.dispose();
+  }
+  DateTime? _parse(String text)=>DateTime.tryParse(text.trim());
+  String? _validate(String? value){
+    final text=(value??'').trim();
+    if(text.isEmpty)return null;
+    final date=_parse(text);
+    return date!=null&&RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text)&&_format(date)==text
+        ?null:'Введите корректную дату';
+  }
+  Future<void> _save()async{
+    if(_saving||!_form.currentState!.validate())return;
+    setState((){_saving=true;_error=null;});
+    try{
+      await widget.onSave(_parse(_due.text),_parse(_scheduled.text));
+      if(mounted)Navigator.pop(context);
+    }catch(error){
+      if(mounted)setState(()=>_error='Не удалось сохранить: $error');
+    }finally{
+      if(mounted)setState(()=>_saving=false);
+    }
+  }
+  @override
+  Widget build(BuildContext context)=>PopScope(canPop:!_saving,child:AlertDialog(
+    insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:16),scrollable:true,
+    title:const Text('План и срок'),
+    content:SizedBox(width:420,child:Form(key:_form,child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Text(widget.task.title,maxLines:2,overflow:TextOverflow.ellipsis),
+      const SizedBox(height:8),
+      const Text('ГГГГ-ММ-ДД. Пустое поле снимает дату. Напоминание не меняется.'),
+      const SizedBox(height:12),
+      TextFormField(controller:_scheduled,enabled:!_saving,validator:_validate,keyboardType:TextInputType.datetime,
+        decoration:InputDecoration(labelText:'Плановая дата',suffixIcon:_scheduled.text.isEmpty?null:IconButton(
+          tooltip:'Снять плановую дату',onPressed:_saving?null:()=>setState(_scheduled.clear),icon:const Icon(Icons.clear))),
+        onChanged:(_)=>setState((){})),
+      const SizedBox(height:10),
+      TextFormField(controller:_due,enabled:!_saving,validator:_validate,keyboardType:TextInputType.datetime,
+        decoration:InputDecoration(labelText:'Срок',suffixIcon:_due.text.isEmpty?null:IconButton(
+          tooltip:'Снять срок',onPressed:_saving?null:()=>setState(_due.clear),icon:const Icon(Icons.clear))),
+        onChanged:(_)=>setState((){})),
+      if(_error!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
+    ]))),
+    actions:[
+      TextButton(onPressed:_saving?null:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:_saving?null:_save,child:Text(_saving?'Сохранение…':'Сохранить')),
+    ],
+  ));
 }
 
 class _KanbanCard extends StatelessWidget {
