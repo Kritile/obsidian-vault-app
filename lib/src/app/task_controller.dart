@@ -27,6 +27,10 @@ class TaskController extends ChangeNotifier {
   static const _captureChannel = MethodChannel('dev.pavelvault/quick_capture');
   String? pendingExternalSelection;
   bool notificationsEnabled = true;
+  bool notificationsUpdating=false;
+  String? notificationError;
+  bool _notificationsInitialized=false,_disposed=false;
+  Future<void> _notificationTail=Future.value();
   String? _pendingOpenedTaskId;
   final _taskOrigins = Expando<EncryptedObjectStore>('task-workspace');
   final _recurrenceWork = Expando<Map<String,Future<void>>>('task-recurrence');
@@ -90,11 +94,19 @@ class TaskController extends ChangeNotifier {
         for (final task in note.tasks) EmbeddedTask(note: note, task: task),
   ];
 
-  Future<void> initializeNotifications() async {
-    await _notifications.initialize((taskId) {
-      _pendingOpenedTaskId = taskId;
-      notifyListeners();
-    });
+  Future<void> initializeNotifications()async{
+    if(_disposed)return;
+    try{
+      await _notifications.initialize((taskId){
+        if(_disposed)return;
+        _pendingOpenedTaskId=taskId;notifyListeners();
+      });
+      _notificationsInitialized=true;
+      if(!_disposed&&notificationError!=null){notificationError=null;notifyListeners();}
+    }catch(_){
+      if(!_disposed){notificationError='Не удалось инициализировать системные напоминания. Задачи остаются сохранены.';notifyListeners();}
+      return;
+    }
     await reconcileNotifications();
   }
 
@@ -105,9 +117,24 @@ class TaskController extends ChangeNotifier {
     return tasks.where((task) => task.id == id).firstOrNull;
   }
 
-  Future<void> reconcileNotifications() => _notifications.reconcile(
-    notificationsEnabled ? tasks : const <TaskDefinition>[],
-  );
+  Future<void> reconcileNotifications(){
+    final operation=_notificationTail.then((_)async{
+      if(_disposed||notificationsEnabled&&!_vault.ready)return;
+      notificationsUpdating=true;notifyListeners();
+      try{
+        await _notifications.reconcile(notificationsEnabled?tasks:const <TaskDefinition>[]);
+        if(!_disposed)notificationError=null;
+      }catch(_){
+        if(!_disposed)notificationError='Не удалось обновить системные напоминания. Задачи остаются сохранены.';
+      }finally{
+        if(!_disposed){notificationsUpdating=false;notifyListeners();}
+      }
+    });
+    _notificationTail=operation.then<void>((_){},onError:(Object _,StackTrace _){});
+    return operation;
+  }
+
+  Future<void> retryNotifications()=>_notificationsInitialized?reconcileNotifications():initializeNotifications();
 
   Future<void> configureNotifications(bool enabled) async {
     notificationsEnabled = enabled;
@@ -473,6 +500,7 @@ ${description?.trim() ?? ''}
 
   @override
   void dispose() {
+    _disposed=true;
     _notifications.dispose();
     super.dispose();
   }
