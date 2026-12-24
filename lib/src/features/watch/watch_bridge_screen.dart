@@ -95,9 +95,9 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
       await server?.close();
       if (mounted) {
         setState(() {
+          final wasEnabled=_enabled;
           _enabled = false;
-          _error =
-              'Не удалось запустить локальное подключение. Проверьте порт 8765.';
+          if(wasEnabled){_error='Не удалось запустить локальное подключение. Проверьте порт 8765.';}
         });
       }
     } finally {
