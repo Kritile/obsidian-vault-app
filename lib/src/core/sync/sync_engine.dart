@@ -109,6 +109,8 @@ class SyncEngine {
     return operation.future;
   }
 
+  Future<void> setAttachmentsPinned(Iterable<String> paths,bool pinned)async{}
+
   Future<void> setAttachmentPinned(String path, bool pinned) {
     if (_closed) return Future.error(_closedError());
     final operation = _QueuedOperation<void>(() async {
