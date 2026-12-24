@@ -115,7 +115,7 @@ class SyncController extends ChangeNotifier {
       // previous profile populate the active UI.
       unawaited(_refreshAttachmentPolicy(engine));
       unawaited(_refreshRunHistory(engine));
-      unawaited(engine.restorePending().then<void>((_) {},onError:(Object _,StackTrace __){
+      unawaited(engine.restorePending().then<void>((_) {},onError:(Object _,StackTrace _){
         if(!_disposed&&identical(_engine,engine)){
           error='Не удалось восстановить очередь синхронизации. Исходные данные не заменены.';
           notifyListeners();
