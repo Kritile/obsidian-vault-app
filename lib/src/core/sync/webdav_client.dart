@@ -100,7 +100,7 @@ class WebDavPathCodec {
   static void _validateSegments(List<String> segments) {
     for (final segment in segments) {
       if (segment.isEmpty || segment == '.' || segment == '..' ||
-          segment.contains('/') || segment.contains('\\\\') ||
+          segment.contains('/') || segment.codeUnits.contains(92) ||
           segment.codeUnits.any((unit) => unit < 32 || unit == 127)) {
         throw const FormatException('Недопустимый сегмент пути WebDAV');
       }
@@ -330,7 +330,11 @@ class WebDavClient {
       throw const FormatException('Некорректный ответ WebDAV 207');
     }
     final entries = <WebDavEntry>[];
-    for (final item in root.findElements('response', namespace: 'DAV:')) {
+    final responses = root.findElements('response', namespace: 'DAV:').toList();
+    if (responses.isEmpty) {
+      throw const FormatException('Ответ WebDAV 207 не содержит ресурсов');
+    }
+    for (final item in responses) {
       final href = item.getElement('href', namespace: 'DAV:')?.innerText;
       if (href == null || href.trim().isEmpty) {
         throw const FormatException('Ответ WebDAV не содержит путь ресурса');
