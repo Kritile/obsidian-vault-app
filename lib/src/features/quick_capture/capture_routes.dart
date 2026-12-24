@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/crypto/encrypted_object_store.dart';
+import '../../core/vault/vault_models.dart';
 import '../projects/project_forms.dart';
 import '../vault/note_screen.dart';
 import 'capture_bridge.dart';
@@ -37,6 +39,7 @@ Future<bool> handleCaptureRequest(
       return _pushGuarded(
         context,
         profileId: active,
+        store: _captureStore(ref),
         child: CreateTaskScreen(
           projects: projects,
           initialTitle: request.text.trim(),
@@ -58,6 +61,17 @@ bool _canOpen(WidgetRef ref) {
   return session.initialized &&
       !session.locked &&
       (session.activeProfile != null || session.localWorkspaceActive);
+}
+
+EncryptedObjectStore? _captureStore(WidgetRef ref) {
+  final vault = ref.read(vaultControllerProvider);
+  return vault.ready ? vault.store : null;
+}
+
+bool _sameWorkspace(WidgetRef ref, String? profileId, EncryptedObjectStore? store) {
+  final vault = ref.read(vaultControllerProvider);
+  return _canOpen(ref) && ref.read(sessionControllerProvider).activeProfileId == profileId &&
+      (store == null ? !vault.ready : vault.ready && identical(vault.store, store));
 }
 
 void _message(BuildContext context, String message) {
@@ -150,46 +164,47 @@ Future<void> openQrScanner(
 }
 
 Future<void> _pasteQr(BuildContext context, WidgetRef ref) async {
-  final controller = TextEditingController();
-  try {
-    final raw = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Ссылка QR'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(hintText: 'obsidian://open?...'),
-          onSubmitted: (value) => Navigator.pop(context, value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
-              if (context.mounted && clipboard?.text != null) {
-                controller.text = clipboard!.text!;
-              }
-            },
-            child: const Text('Вставить'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text),
-            child: const Text('Открыть'),
-          ),
-        ],
-      ),
-    );
-    if (raw != null && context.mounted && _canOpen(ref)) {
-      await openCollectionQr(context, ref, raw);
-    }
-  } finally {
-    controller.dispose();
+  final profile = ref.read(sessionControllerProvider).activeProfileId;
+  final store = _captureStore(ref);
+  final raw = await showDialog<String>(
+    context: context,
+    builder: (_) => const _PasteQrDialog(),
+  );
+  if (raw != null && context.mounted && _sameWorkspace(ref, profile, store)) {
+    await openCollectionQr(context, ref, raw);
   }
+}
+
+class _PasteQrDialog extends StatefulWidget {
+  const _PasteQrDialog();
+  @override
+  State<_PasteQrDialog> createState() => _PasteQrDialogState();
+}
+class _PasteQrDialogState extends State<_PasteQrDialog> {
+  final _controller = TextEditingController();
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+  Future<void> _paste() async {
+    final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
+    if (mounted && clipboard?.text != null) {
+      _controller.text = clipboard!.text!;
+    }
+  }
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Ссылка QR'),
+    content: TextField(controller:_controller,autofocus:true,keyboardType:TextInputType.url,
+      decoration:const InputDecoration(hintText:'obsidian://open?...'),
+      onSubmitted:(value)=>Navigator.pop(context,value)),
+    actions:[
+      TextButton(onPressed:_paste,child:const Text('Вставить')),
+      TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:()=>Navigator.pop(context,_controller.text),child:const Text('Открыть')),
+    ],
+  );
 }
 
 Future<bool> openCollectionQr(
@@ -206,6 +221,7 @@ Future<bool> openCollectionQr(
   final session = ref.read(sessionControllerProvider);
   final profile = session.activeProfile;
   final profileId = session.activeProfileId;
+  final store = _captureStore(ref);
   final profileName = profile?.name ?? 'Локальное хранилище';
   final aliases = <String>{
     if (profile != null) ...[
@@ -236,9 +252,7 @@ Future<bool> openCollectionQr(
         ],
       ),
     );
-    if (!context.mounted ||
-        !_canOpen(ref) ||
-        ref.read(sessionControllerProvider).activeProfileId != profileId) {
+    if (!context.mounted || !_sameWorkspace(ref, profileId, store)) {
       return false;
     }
     if (accept != true) return true;
@@ -252,6 +266,7 @@ Future<bool> openCollectionQr(
       return _pushGuarded(
         context,
         profileId: profileId,
+        store: store,
         child: NoteScreen(note: result.note!),
       );
     case QrLookupStatus.missing:
@@ -270,11 +285,12 @@ Future<bool> openCollectionQr(
 Future<bool> _pushGuarded(
   BuildContext context, {
   required String? profileId,
+  required EncryptedObjectStore? store,
   required Widget child,
 }) async {
   final deferred = await Navigator.of(context).push<bool>(
     MaterialPageRoute(
-      builder: (_) => _UnlockedCaptureRoute(profileId: profileId, child: child),
+      builder: (_) => _UnlockedCaptureRoute(profileId: profileId, store:store, child: child),
     ),
   );
   return deferred != false;
@@ -283,15 +299,17 @@ Future<bool> _pushGuarded(
 /// Never leave a newly introduced capture route displaying private content
 /// while the app is locked or the selected vault has changed.
 class _UnlockedCaptureRoute extends ConsumerWidget {
-  const _UnlockedCaptureRoute({required this.profileId, required this.child});
+  const _UnlockedCaptureRoute({required this.profileId, required this.store, required this.child});
 
   final String? profileId;
+  final EncryptedObjectStore? store;
   final Widget child;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(sessionControllerProvider);
-    if (!session.locked && session.activeProfileId == profileId) return child;
+    ref.watch(sessionControllerProvider);
+    ref.watch(vaultControllerProvider);
+    if (_sameWorkspace(ref,profileId,store)) return child;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (context.mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.of(context).pop(false);
@@ -341,6 +359,7 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
   );
   late final _body = TextEditingController(text: widget.initialText);
   late final _profile = ref.read(sessionControllerProvider).activeProfileId;
+  late final _originStore = _captureStore(ref);
   DateTime? _created;
   String? _savedPath;
   var _saving = false;
@@ -355,53 +374,54 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
 
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
-    if (!_canOpen(ref) ||
-        ref.read(sessionControllerProvider).activeProfileId != _profile) {
-      return;
-    }
+    if (_originStore == null || !_sameWorkspace(ref,_profile,_originStore)) return;
     setState(() {
-      _saving = true;
-      _error = null;
+      _saving=true;
+      _error=null;
     });
     try {
-      final draft = QuickNoteDraft(
-        title: _title.text,
-        body: _body.text,
-        created: _created ??= DateTime.now(),
-        shared: widget.shared,
-      );
-      final vault = ref.read(vaultControllerProvider);
-      final sync = ref.read(syncControllerProvider);
-      // A retry after a local save but a later sync/index failure uses the
-      // same filename. Never overwrite another note with a colliding path.
-      var path = _savedPath ?? draft.path;
-      var existing = await vault.read(path);
-      var suffix = 2;
-      while (existing != null && existing.text != draft.markdown) {
-        path = draft.path.replaceFirst(RegExp(r'\.md$'), '-${suffix++}.md');
-        existing = await vault.read(path);
+      final draft = QuickNoteDraft(title:_title.text,body:_body.text,
+        created:_created ??= DateTime.now(),shared:widget.shared);
+      final vault=ref.read(vaultControllerProvider);
+      final sync=ref.read(syncControllerProvider);
+      var path=_savedPath??draft.path;
+      var suffix=2;
+      for(var attempt=0;attempt<1000;attempt++){
+        if(!mounted||!_sameWorkspace(ref,_profile,_originStore))return;
+        final existing=await vault.read(path);
+        if(!mounted||!_sameWorkspace(ref,_profile,_originStore))return;
+        if(existing!=null){
+          if(existing.text==draft.markdown){
+            if(mounted)Navigator.of(context).pop(true);
+            return;
+          }
+          path=draft.path.replaceFirst(RegExp(r'\.md$'),'-${suffix++}.md');
+          continue;
+        }
+        _savedPath=path;
+        try{
+          await sync.saveNewNoteIfAbsent(path,draft.markdown,expectedStore:_originStore);
+          if(mounted)Navigator.of(context).pop(true);
+          return;
+        }on NoteRevisionChanged{
+          // A note may have appeared after our lookup. Read that exact path
+          // again and retry under a unique name rather than replacing it.
+          continue;
+        }
       }
-      _savedPath = path;
-      if (!mounted ||
-          !_canOpen(ref) ||
-          ref.read(sessionControllerProvider).activeProfileId != _profile) {
-        return;
-      }
-      if (existing == null) await sync.saveNote(path, draft.markdown);
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (exception) {
-      if (mounted) {
-        setState(() => _error = 'Не удалось сохранить заметку: $exception');
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
+      throw StateError('Не удалось подобрать свободное имя заметки');
+    }catch(exception){
+      if(mounted)setState(()=>_error='Не удалось сохранить заметку: $exception');
+    }finally{
+      if(mounted)setState(()=>_saving=false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final session = ref.watch(sessionControllerProvider);
-    if (session.locked || session.activeProfileId != _profile) {
+    ref.watch(sessionControllerProvider);
+    ref.watch(vaultControllerProvider);
+    if (_originStore == null || !_sameWorkspace(ref,_profile,_originStore)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_saving && ModalRoute.of(context)?.isCurrent == true) {
           Navigator.of(context).pop(false);
