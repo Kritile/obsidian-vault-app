@@ -88,3 +88,61 @@ String markdownWithoutFenceContent(String source) {
   result.write(source.substring(offset));
   return result.toString();
 }
+
+
+/// Apply a text rewrite only to Markdown prose, preserving literal code
+/// blocks and matched inline backtick spans byte for byte.
+String transformOutsideMarkdownCode(
+  String source,
+  String Function(String) transform,
+) {
+  final output = StringBuffer();
+  var offset = 0;
+  for (final fence in markdownFences(source)) {
+    output.write(_transformOutsideInlineCode(
+      source.substring(offset, fence.start), transform,
+    ));
+    output.write(source.substring(fence.start, fence.end));
+    offset = fence.end;
+  }
+  output.write(_transformOutsideInlineCode(source.substring(offset), transform));
+  return output.toString();
+}
+
+String _transformOutsideInlineCode(
+  String source,
+  String Function(String) transform,
+) {
+  final ticks = RegExp(r'`+').allMatches(source).toList(growable: false);
+  final output = StringBuffer();
+  var offset = 0;
+  var index = 0;
+  while (index < ticks.length) {
+    final opener = ticks[index];
+    var backslashes = 0;
+    for (var p = opener.start - 1; p >= 0 && source.codeUnitAt(p) == 92; p--) {
+      backslashes++;
+    }
+    if (backslashes.isOdd) {
+      index++;
+      continue;
+    }
+    final length = opener.end - opener.start;
+    var closing = index + 1;
+    while (closing < ticks.length &&
+        ticks[closing].end - ticks[closing].start != length) {
+      closing++;
+    }
+    if (closing == ticks.length) {
+      index++;
+      continue;
+    }
+    final end = ticks[closing].end;
+    output.write(transform(source.substring(offset, opener.start)));
+    output.write(source.substring(opener.start, end));
+    offset = end;
+    index = closing + 1;
+  }
+  output.write(transform(source.substring(offset)));
+  return output.toString();
+}

@@ -16,6 +16,7 @@ import '../core/vault/vault_index.dart';
 import '../core/vault/vault_models.dart';
 import '../core/vault/vault_repository.dart';
 import '../core/vault/life_hub.dart';
+import '../core/vault/markdown_fences.dart';
 import '../shared/app_log.dart';
 
 class VaultController extends ChangeNotifier {
@@ -146,31 +147,32 @@ class VaultController extends ChangeNotifier {
     return changed;
   }
 
-  String _rewriteLinks(ParsedNote source, String from, String to) {
-    var text = source.document.text.replaceAllMapped(
-      RegExp(r'(!?\[\[)([^\]|#]+)(#[^\]|]+)?(\|[^\]]+)?(\]\])'),
-      (match) {
-        final resolved = index.resolveLink(
-          match.group(2)!,
-          fromPath: source.document.path,
+  String _rewriteLinks(ParsedNote source, String from, String to) =>
+      transformOutsideMarkdownCode(source.document.text, (prose) {
+        var text = prose.replaceAllMapped(
+          RegExp(r'(!?\[\[)([^\]|#]+)(#[^\]|]+)?(\|[^\]]+)?(\]\])'),
+          (match) {
+            final resolved = index.resolveLink(
+              match.group(2)!,
+              fromPath: source.document.path,
+            );
+            if (resolved?.document.path != from) return match.group(0)!;
+            final target = to.replaceFirst(RegExp(r'\.md$'), '');
+            return '${match.group(1)}$target${match.group(3) ?? ''}${match.group(4) ?? ''}${match.group(5)}';
+          },
         );
-        if (resolved?.document.path != from) return match.group(0)!;
-        final target = to.replaceFirst(RegExp(r'\.md$'), '');
-        return '${match.group(1)}$target${match.group(3) ?? ''}${match.group(4) ?? ''}${match.group(5)}';
-      },
-    );
-    text = text.replaceAllMapped(
-      RegExp(r'(!?\[[^\]]*\]\()([^)#]+)(#[^)]*)?(\))'),
-      (match) {
-        final raw = match.group(2)!;
-        if (Uri.tryParse(raw)?.hasScheme ?? false) return match.group(0)!;
-        final resolved = index.resolveLink(raw, fromPath: source.document.path);
-        if (resolved?.document.path != from) return match.group(0)!;
-        return '${match.group(1)}$to${match.group(3) ?? ''}${match.group(4)}';
-      },
-    );
-    return text;
-  }
+        text = text.replaceAllMapped(
+          RegExp(r'(!?\[[^\]]*\]\()([^)#]+)(#[^)]*)?(\))'),
+          (match) {
+            final raw = match.group(2)!;
+            if (Uri.tryParse(raw)?.hasScheme ?? false) return match.group(0)!;
+            final resolved = index.resolveLink(raw, fromPath: source.document.path);
+            if (resolved?.document.path != from) return match.group(0)!;
+            return '${match.group(1)}$to${match.group(3) ?? ''}${match.group(4)}';
+          },
+        );
+        return text;
+      });
 
   Future<void> refreshIndex() async {
     // Decrypt changed text/metadata only. Attachment bytes remain available
