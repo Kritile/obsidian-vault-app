@@ -46,6 +46,8 @@ assessment:
     expect(prepareReportRows(data,block),isEmpty);
     expect(aggregateReportRows([{'not-recorded':double.nan},{'not-recorded':0}],block),0);
     expect(aggregateReportRows([{'not-recorded':double.infinity},{'not-recorded':null}],block),isNull);
+    expect(aggregateReportRows([{'not-recorded':'45 мин'},{'not-recorded':'2026-07-19'}],block),45);
+    expect(aggregateReportRows([{'not-recorded':'not measured 12'}],block),isNull);
   });
 
   test('explicit count on an empty set is zero but numeric aggregates have no data',(){
