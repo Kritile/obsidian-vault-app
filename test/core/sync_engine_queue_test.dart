@@ -14,6 +14,48 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('new nested upload never overwrites a file created remotely during MKCOL',()async{
+    const path='Folder/new.md';
+    final local=_MemoryVault()..put(path,'local draft');
+    final remote=_DirectoryRaceWebDav()..racePath=path;
+    final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    addTearDown(engine.close);
+    final result=await engine.synchronizeFile(path);
+    expect(result.conflicts.single.path,path);
+    expect(utf8.decode(remote.values[path]!),'other device');
+    expect(remote.uploads,isEmpty);
+    expect((await local.read(path))!.text,'local draft');
+  });
+
+  test('nested move does not overwrite destination created during MKCOL',()async{
+    final local=_MemoryVault()..put('old.md','original');
+    final remote=_DirectoryRaceWebDav()..put('old.md','original');
+    final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    addTearDown(engine.close);
+    await engine.synchronize();
+    await local.move('old.md','Folder/new.md');
+    remote.racePath='Folder/new.md';
+    await expectLater(engine.synchronizeMove('old.md','Folder/new.md'),throwsA(isA<WebDavPreconditionFailed>()));
+    expect(utf8.decode(remote.values['old.md']!),'original');
+    expect(utf8.decode(remote.values['Folder/new.md']!),'other device');
+    expect((await local.read('Folder/new.md'))!.text,'original');
+  });
+
+  test('existing nested file update does not recreate its known parent directories',()async{
+    const path='Folder/old.md';
+    final local=_MemoryVault()..put(path,'original');
+    final remote=_DirectoryRaceWebDav()..put(path,'original');
+    final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    addTearDown(engine.close);
+    await engine.synchronize();
+    local.put(path,'edited');
+    final result=await engine.synchronizeFile(path);
+    expect(result.uploaded,1);
+    expect(remote.directoryCalls,0);
+    expect(utf8.decode(remote.values[path]!),'edited');
+  });
+
+
   test('automatic retry delay is capped and never schedules a nonretryable conflict',(){
     final now=DateTime.utc(2026,12,24);
     SyncQueueEntry row(int attempts,{bool retryable=true})=>SyncQueueEntry(path:'note.md',state:SyncQueueState.error,
@@ -836,5 +878,16 @@ class _FakeWebDav extends WebDavClient {
   @override
   Future<void> delete(String path, {String? expectedEtag}) async {
     values.remove(path);
+  }
+}
+
+class _DirectoryRaceWebDav extends _FakeWebDav {
+  String? racePath;
+  int directoryCalls=0;
+  @override
+  Future<void> createDirectory(String path)async{
+    directoryCalls++;
+    final target=racePath;
+    if(target!=null){racePath=null;put(target,'other device');}
   }
 }
