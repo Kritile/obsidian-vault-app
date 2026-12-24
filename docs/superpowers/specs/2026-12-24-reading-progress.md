@@ -1,0 +1,2 @@
+# Reading progress
+Record actual book page numbers in native Vellum; optional total pages (no inferred percentage), exact book path, timestamp, comment. Separate existing vault-action journal record, unchanged book metadata, no automatic finished status at last page. Latest factual valid entry appears on book card even offline; invalid/future records do not affect progress. User explicitly saves, guard profile and current target, no external sources.
