@@ -1,0 +1,2 @@
+# Offline Life Log CSV
+Export the exact filtered list (or visible limit) only on explicit selection; warn about unencrypted personal data. Preserve source order and blank time for date-only records. Use a user-chosen local destination, no network/automatic sharing. Guard active profile/lock during dialog. Formula-like spreadsheet fields must be literal and quoted. No change to source notes, journal or history.
