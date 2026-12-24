@@ -12,7 +12,57 @@ import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/features/life_hub/label_dialog.dart';
 
+
+class _IdentityVault extends VaultController {
+  _IdentityVault(){ready=true;store=EncryptedObjectStore();}
+  final files=<String,VaultDocument>{};
+  void add(String path,String source){
+    files[path]=VaultDocument(path:path,bytes:parser.encode(source),modifiedAt:DateTime(2026,12,24),contentHash:'hash-${source.length}');
+    index.rebuild(files.values.toList());notifyListeners();
+  }
+  @override
+  Future<VaultDocument?> read(String path)async=>files[path];
+  @override
+  Future<String?> recordLifeFileEvent({required String type,required String path,String oldPath=''})async=>null;
+  @override
+  Future<String> saveLocalIfUnchanged(String path,String source,{required String? expectedHash,required EncryptedObjectStore expectedStore})async{
+    if(!identical(expectedStore,store)||files[path]?.contentHash!=expectedHash)throw const NoteRevisionChanged();
+    add(path,source);return files[path]!.contentHash!;
+  }
+}
+
 void main() {
+
+  testWidgets('explicit missing plant ID updates QR before export without altering body',(tester)async{
+    final vault=_IdentityVault();
+    const path='Areas/Растения/Monstera.md';
+    vault.add(path,'---\ntype: plant\nlatin: Monstera\n---\n# Monstera\nKeep this');
+    final credentials=CredentialStore(),sync=SyncController(vault);
+    final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+      settings:SettingsController(credentials,vault),reports:ReportController(vault))..activeProfileId=localWorkspaceId;
+    final exports=<String>[];
+    await tester.binding.setSurfaceSize(const Size(400,900));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:MaterialApp(home:Consumer(builder:(context,ref,_)=>Scaffold(
+      body:FilledButton(onPressed:()=>showLabels(context,ref,[vault.index.byPath(path)!],
+        pdfExport:(notes,uris,current)async{exports.addAll(uris);return 'label.pdf';}),child:const Text('Бирка')),
+    )))));
+    await tester.tap(find.text('Бирка'));await tester.pumpAndSettle();
+    await tester.enterText(find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText=='Имя Vault в Obsidian'),'pavel-vault');
+    final assign=find.text('Назначить ID (1)');
+    await tester.ensureVisible(assign);await tester.tap(assign);await tester.pumpAndSettle();
+    final id=vault.index.byPath(path)!.frontmatter['id'] as String;
+    expect(id,startsWith('PL-'));expect((await vault.read(path))!.text,contains('Keep this'));
+    await tester.tap(find.text('PDF A4'));await tester.pumpAndSettle();
+    expect(Uri.parse(exports.single).queryParameters['vellum_id'],id);
+    expect(Uri.parse(exports.single).queryParameters['vellum_section'],'plants');
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('A4 PDF and SVG stay separate, duplicate basename resolves exact note, stale profile cannot export', (tester) async {
     final vault=VaultController()..ready=true..store=EncryptedObjectStore();
     const target='Areas/Растения/Monstera.md';
