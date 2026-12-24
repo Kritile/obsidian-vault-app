@@ -70,7 +70,7 @@ void main() {
     await tester.enterText(field,'Areas/Private');
     await tester.tap(find.text('Сохранить'));await tester.pump();
     expect(old.writeStarted.isCompleted,isTrue);
-    expect(tester.widget<IconButton>(find.byTooltip('Компактный журнал')).onPressed,isNull);
+    expect(tester.widget<IconButton>(find.byWidgetPredicate((w)=>w is IconButton&&w.tooltip=='Компактный журнал',skipOffstage:false)).onPressed,isNull);
     old.writeGate!.completeError(StateError('write failed'));
     await tester.pumpAndSettle();
     expect(find.text('Настройки лога'),findsOneWidget);
