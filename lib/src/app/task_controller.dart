@@ -10,6 +10,10 @@ import '../core/vault/vault_models.dart';
 import 'sync_controller.dart';
 import 'vault_controller.dart';
 
+class TaskDependencyBlocked extends StateError {
+  TaskDependencyBlocked() : super('Сначала завершите зависимости задачи');
+}
+
 class TaskController extends ChangeNotifier {
   TaskController(this._vault, this._sync, this._notifications);
 
@@ -20,6 +24,7 @@ class TaskController extends ChangeNotifier {
   String? pendingExternalSelection;
   bool notificationsEnabled = true;
   String? _pendingOpenedTaskId;
+  final _taskOrigins = Expando<Object>('task-workspace');
 
   Future<String?> takeExternalSelection() async {
     if (!Platform.isAndroid) return null;
@@ -35,8 +40,32 @@ class TaskController extends ChangeNotifier {
     return value?.trim().isEmpty == true ? null : value?.trim();
   }
 
-  List<TaskDefinition> get tasks =>
-      _vault.index.tasks.map(TaskDefinition.fromNote).toList(growable: false);
+  List<TaskDefinition> get tasks => _vault.index.tasks.map((note) {
+    final task = TaskDefinition.fromNote(note);
+    if (_vault.ready) _taskOrigins[task] = _vault.store;
+    return task;
+  }).toList(growable: false);
+
+  /// A card/dialog may outlive a refresh or profile switch. Read the actual
+  /// latest note before changing fields, and never write an old task snapshot.
+  Future<TaskDefinition> _currentTask(TaskDefinition task) async {
+    if (!_vault.ready) throw StateError('Хранилище не открыто');
+    final store = _vault.store;
+    final origin = _taskOrigins[task];
+    if (origin != null && !identical(origin, store)) {
+      throw StateError('Задача относится к другому хранилищу');
+    }
+    final document = await _vault.read(task.path);
+    if (!identical(_vault.store, store) || document == null) {
+      throw StateError('Задача больше не доступна');
+    }
+    final note = _vault.parser.parse(document);
+    if (note.type != VaultEntityType.task) throw StateError('Файл больше не является задачей');
+    final latest = TaskDefinition.fromNote(note);
+    if (latest.id != task.id) throw StateError('Задача под этим путём изменилась');
+    _taskOrigins[latest] = store;
+    return latest;
+  }
 
   List<EmbeddedTask> get embedded => [
     for (final note in _vault.index.notes)
@@ -120,6 +149,8 @@ class TaskController extends ChangeNotifier {
     String? seriesId,
     String? previousOccurrence,
   }) async {
+    if (!_vault.ready) throw StateError('Хранилище не открыто');
+    final store = _vault.store;
     final id = _newId();
     final folder = project == null || project.trim().isEmpty
         ? 'Tasks'
@@ -160,7 +191,9 @@ ${description?.trim() ?? ''}
 
 - [ ]
 ''';
+    if (!identical(_vault.store, store)) throw StateError('Хранилище изменилось');
     await _sync.saveNote(path, text);
+    if (!identical(_vault.store, store)) return path;
     await reconcileNotifications();
     notifyListeners();
     return path;
@@ -171,8 +204,10 @@ ${description?.trim() ?? ''}
     bool complete, {
     bool force = false,
   }) async {
+    task = await _currentTask(task);
+    final store = _vault.store;
     if (complete && isBlocked(task) && !force) {
-      throw StateError('Сначала завершите зависимости задачи');
+      throw TaskDependencyBlocked();
     }
     var source = _withPersistentId(task, task.note.document.text);
     source = _vault.parser.updateFrontmatter(source, ['complete'], complete);
@@ -180,6 +215,12 @@ ${description?.trim() ?? ''}
       'status',
     ], complete ? 'done' : 'todo');
     await _sync.saveNote(task.path, source);
+    if (!identical(_vault.store, store)) {
+      if (complete && task.recurrence != null) {
+        throw StateError('Задача сохранена, но повторение не создано: хранилище изменилось');
+      }
+      return;
+    }
     if (complete && task.recurrence != null) await _createNext(task);
     await reconcileNotifications();
     notifyListeners();
@@ -204,12 +245,15 @@ ${description?.trim() ?? ''}
       await setComplete(task, true, force: force);
       return;
     }
+    task = await _currentTask(task);
+    final store = _vault.store;
     var source = _withPersistentId(task, task.note.document.text);
     source = _vault.parser.updateFrontmatter(source, ['status'], value);
     source = _vault.parser.updateFrontmatter(source, [
       'complete',
     ], value == 'done');
     await _sync.saveNote(task.path, source);
+    if (!identical(_vault.store, store)) return;
     await reconcileNotifications();
     notifyListeners();
   }
@@ -218,8 +262,22 @@ ${description?.trim() ?? ''}
     ParsedNote project,
     List<({String id, String title})> columns,
   ) async {
+    if (!_vault.ready) throw StateError('Хранилище не открыто');
+    if (columns.isEmpty || columns.any((item) => item.id.trim().isEmpty || item.title.trim().isEmpty) ||
+        columns.map((item) => item.id).toSet().length != columns.length) {
+      throw ArgumentError('Некорректные колонки Kanban');
+    }
+    final store = _vault.store;
+    final document = await _vault.read(project.document.path);
+    if (document == null || !identical(_vault.store, store)) throw StateError('Проект больше не доступен');
+    final latest = _vault.parser.parse(document);
+    if (latest.type != VaultEntityType.project ||
+        (latest.frontmatter['project']?.toString() ?? latest.title) !=
+        (project.frontmatter['project']?.toString() ?? project.title)) {
+      throw StateError('Проект изменился');
+    }
     final source = _vault.parser.updateFrontmatter(
-      project.document.text,
+      latest.document.text,
       ['kanban_columns'],
       columns
           .map((item) => <String, Object?>{'id': item.id, 'title': item.title})
@@ -230,12 +288,17 @@ ${description?.trim() ?? ''}
   }
 
   Future<void> assignProject(TaskDefinition task, String project) async {
+    task = await _currentTask(task);
+    final store = _vault.store;
     final source = _vault.parser.updateFrontmatter(
       _withPersistentId(task, task.note.document.text),
       ['project'],
       project,
     );
     await _sync.saveNote(task.path, source);
+    if (!identical(_vault.store, store)) {
+      throw StateError('Задача сохранена, но перенос не выполнен: хранилище изменилось');
+    }
     final target =
         'Projects/${_safeFileName(project)}/${task.path.split('/').last}';
     if (target != task.path) await _sync.moveNote(task.path, target);
@@ -244,12 +307,15 @@ ${description?.trim() ?? ''}
   }
 
   Future<void> setDate(TaskDefinition task, DateTime? value) async {
+    task = await _currentTask(task);
+    final store = _vault.store;
     final source = _vault.parser.updateFrontmatter(
       _withPersistentId(task, task.note.document.text),
       ['due'],
       value == null ? null : DateFormat('yyyy-MM-dd').format(value),
     );
     await _sync.saveNote(task.path, source);
+    if (!identical(_vault.store, store)) return;
     await reconcileNotifications();
     notifyListeners();
   }
