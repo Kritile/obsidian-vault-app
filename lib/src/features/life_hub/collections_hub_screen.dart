@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
+import '../../core/vault/care_overview.dart';
 import '../../core/vault/vault_models.dart';
 import '../../shared/app_motion.dart';
 import '../../shared/cached_vault_image.dart';
@@ -431,6 +432,14 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                           onChanged: (x) => setState(() => sort = x ?? sort),
                         ),
                         Text('${shown.length} из ${all.length}'),
+                        if (canQr)
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.fact_check_outlined),
+                            label: const Text('Контроль ухода'),
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => CareOverviewScreen(section: s)),
+                            ),
+                          ),
                       ],
                     ],
                   ),
@@ -783,4 +792,138 @@ Future<void> showCollectionAction(
   }
   memo.dispose();
   result.dispose();
+}
+
+
+/// A factual, action-specific view of the existing care journal. It does not
+/// invent treatment schedules or mark an animal as needing a particular action.
+class CareOverviewScreen extends ConsumerStatefulWidget {
+  const CareOverviewScreen({required this.section, super.key});
+  final LifeSection section;
+
+  @override
+  ConsumerState<CareOverviewScreen> createState() => _CareOverviewState();
+}
+
+class _CareOverviewState extends ConsumerState<CareOverviewScreen> {
+  late String _action;
+  String _query = '';
+  bool _onlyMissing = false;
+
+  List<String> get _actions =>
+      widget.section.key == 'arachnids' ? careActions : widget.section.actions;
+
+  @override
+  void initState() {
+    super.initState();
+    _action = _actions.first;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final index = ref.watch(vaultControllerProvider).index;
+    final rows = careOverview(
+      notes: index.notes,
+      section: widget.section,
+      events: lifeHistory(index.notes),
+      action: _action,
+      now: DateTime.now(),
+    );
+    final needle = _query.trim().toLowerCase();
+    final filtered = rows.where((row) {
+      final haystack = [
+        lifeTitle(row.note),
+        row.note.document.path,
+        ...widget.section.fields.map((field) => lifeText(lifeField(row.note, field))),
+      ].join(' ').toLowerCase();
+      return (!_onlyMissing || row.last == null) && haystack.contains(needle);
+    }).toList();
+    final missing = rows.where((row) => row.last == null).length;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Контроль ухода')),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(widget.section.title, style: Theme.of(context).textTheme.titleLarge),
+                  const Text(
+                    'Фактические записи журнала, не график кормления или полива.',
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    initialValue: _action,
+                    decoration: const InputDecoration(labelText: 'Действие'),
+                    items: [
+                      for (final action in _actions)
+                        DropdownMenuItem(value: action, child: Text(action, overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) setState(() => _action = value);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    onChanged: (value) => setState(() => _query = value),
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'Поиск по особям',
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      FilterChip(
+                        label: Text('Без записи: $missing'),
+                        selected: _onlyMissing,
+                        onSelected: (value) => setState(() => _onlyMissing = value),
+                      ),
+                      Text('${filtered.length} из ${rows.length}'),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: filtered.isEmpty
+                  ? const Center(child: Text('Нет записей по фильтру'))
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        final row = filtered[index];
+                        final days = row.daysSince;
+                        final age = days == null ? 'Нет записи'
+                            : days == 0 ? 'Сегодня'
+                            : '$days дн. назад';
+                        final last = row.last;
+                        return Card(
+                          key: ValueKey(row.note.document.path),
+                          child: ListTile(
+                            title: Text(lifeTitle(row.note)),
+                            subtitle: Text(last == null ? age : '$age · ${lifeDay(last.date)}'),
+                            trailing: IconButton(
+                              tooltip: 'Записать уход',
+                              icon: const Icon(Icons.add_task),
+                              onPressed: () => showCollectionAction(context, ref, widget.section, row.note),
+                            ),
+                            onTap: () => openLifeNote(context, ref, row.note.document.path),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
