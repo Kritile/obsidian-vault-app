@@ -244,6 +244,8 @@ class WebDavClient {
     }
   }
 
+  Future<void> probeVaultAccess() async { await listTree(); }
+
   /// Releases the temporary HTTP client after a connection check.
   void close() => _dio.close(force: true);
 
