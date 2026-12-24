@@ -243,10 +243,14 @@ class LifeEvent {
     required this.date,
     this.hasTime = false,
     this.detail = '',
+    this.recordPath,
   });
   final String type, title, path, detail;
+  final String? recordPath;
   final DateTime date;
   final bool hasTime;
+  /// Actual Markdown record, as distinct from the object it describes.
+  String get sourcePath => recordPath ?? path;
 }
 
 DateTime? _date(Object? x) {
@@ -271,6 +275,7 @@ LifeEvent? _event(
   String path,
   Object? when, [
   String detail = '',
+  String? recordPath,
 ]) {
   final d = _date(when);
   return d == null
@@ -282,6 +287,7 @@ LifeEvent? _event(
           date: d,
           hasTime: _hasTime(when),
           detail: detail,
+          recordPath: recordPath,
         );
 }
 
@@ -398,6 +404,7 @@ List<LifeEvent> readCareJournal(String source) {
       path,
       _unescape(c[0]),
       details,
+      careJournalPath,
     );
     if (event != null) result.add(event);
   }
@@ -553,6 +560,7 @@ List<LifeEvent> lifeHistory(
               target,
               a['at'],
               old.isEmpty ? '' : '$old → $target',
+              p,
             ),
           );
         } catch (_) {}
@@ -584,6 +592,7 @@ List<LifeEvent> lifeHistory(
           target,
           when,
           progress == null ? lifeText(f['comment']) : readingProgressDetail(progress),
+          p,
         ),
       );
       continue;
@@ -632,14 +641,25 @@ List<LifeEvent> lifeHistory(
     }
     if (type == 'task' || n.type == VaultEntityType.task) {
       add(_event('task', 'Создана задача · $title', p, f['created']));
-      add(
-        _event(
-          'task',
-          'Завершена задача · $title',
-          p,
-          f['completed_at'] ?? f['completion_date'] ?? f['completion'],
-        ),
-      );
+      final lifecycle = <LifeEvent>[];
+      final raw = f['vellum_task_history'];
+      if (raw is List) {
+        for (final row in raw.whereType<Map>()) {
+          final kind = row['event'];
+          if (kind != 'completed' && kind != 'reopened') continue;
+          final entry = _event('task',kind == 'completed'
+            ? 'Завершена задача · $title' : 'Возобновлена задача · $title',
+            p,row['at']);
+          if (entry == null || lifecycle.any((e)=>e.title==entry.title &&
+              e.date.isAtSameMomentAs(entry.date) && e.hasTime==entry.hasTime)) continue;
+          lifecycle.add(entry);
+        }
+      }
+      final legacy = _event('task','Завершена задача · $title',p,
+        f['completed_at'] ?? f['completion_date'] ?? f['completion']);
+      if (legacy != null && !lifecycle.any((e)=>e.title==legacy.title &&
+          e.date.isAtSameMomentAs(legacy.date) && e.hasTime==legacy.hasTime)) lifecycle.add(legacy);
+      out.addAll(lifecycle);
       continue;
     }
     if (type == 'specimen' || type == 'plant') {
