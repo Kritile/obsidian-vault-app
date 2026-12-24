@@ -5,6 +5,22 @@ import 'package:pavel_vault/src/core/sync/webdav_client.dart';
 
 void main(){
   final now=DateTime.utc(2026,12,24,8);
+  test('403 guidance distinguishes root from listing, and never guesses a successful connection',(){
+    SyncRunSummary failed(int status,{String? depth,String method='PROPFIND'})=>SyncRunSummary(
+      startedAt:now,elapsed:Duration.zero,outcome:SyncRunOutcome.failed,errorKind:SyncFailureKind.http,
+      httpStatus:status,method:method,depth:depth);
+    expect(failed(403,depth:'0').suggestion,contains('корневой папки'));
+    expect(failed(403,depth:'1').suggestion,contains('списка файлов'));
+    expect(failed(403,depth:'0').suggestion,isNot(failed(403,depth:'1').suggestion));
+    expect(failed(302).suggestion,contains('конечный HTTPS'));
+    expect(failed(401).suggestion,contains('пароль приложения'));
+    expect(failed(429).suggestion,contains('позже'));
+    final certificate=SyncRunSummary(startedAt:now,elapsed:Duration.zero,outcome:SyncRunOutcome.failed,errorKind:SyncFailureKind.certificate);
+    expect(certificate.suggestion,contains('сертификат'));
+    expect(certificate.suggestion,isNot(contains('отключите')));
+    expect(SyncRunSummary(startedAt:now,elapsed:Duration.zero,outcome:SyncRunOutcome.completed).suggestion,isNull);
+    expect(failed(403,depth:'0').safeText,isNot(contains('корневой папки')));
+  });
   test('diagnostic copy contains only safe status, method and depth, never path or credentials',(){
     final request=RequestOptions(path:'https://private-host.invalid/private-vault?token=TOKEN_SECRET',
       method:'PROPFIND',headers:{'Depth':'1','Authorization':'Basic AUTH_SECRET'});

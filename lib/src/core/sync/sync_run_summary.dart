@@ -59,6 +59,8 @@ class SyncRunSummary {
       errorKind:kind,httpStatus:status,method:method,depth:depth);
   }
 
+  String? get suggestion=>null;
+
   String get outcomeLabel=>switch(outcome){
     SyncRunOutcome.completed=>'Завершено',
     SyncRunOutcome.stopped=>'Остановлено',
