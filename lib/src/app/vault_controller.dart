@@ -320,7 +320,7 @@ class VaultController extends ChangeNotifier {
     final pending = previous.then((_) => _recordLifeFileEvent(
       originStore, originCache, type: type, path: path, oldPath: oldPath,
     ));
-    _lifeWriteTails[originStore] = pending.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    _lifeWriteTails[originStore] = pending.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return pending;
   }
 
@@ -394,7 +394,7 @@ class VaultController extends ChangeNotifier {
             final row = jsonDecode(raw) as Map;
             final at = DateTime.tryParse(row['at']?.toString() ?? '');
             if (row['type'] == 'edit' && row['path'] == path && at != null &&
-                !now.isBefore(at) && now.difference(at) < const Duration(minutes:5)) return null;
+                !now.isBefore(at) && now.difference(at) < const Duration(minutes:5)) { return null; }
           } catch (_) {}
         }
       }
