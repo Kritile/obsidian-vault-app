@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/providers.dart';
+import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/vault/vault_models.dart';
 import '../../core/editor/note_editing_controller.dart';
 import '../../shared/obsidian_markdown_view.dart';
@@ -30,6 +32,8 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   var _saving = false;
   late ParsedNote _note;
   late final NoteEditingController _editor;
+  EncryptedObjectStore? _originStore;
+  bool _recoveredUnknownBase = false;
   final _search = TextEditingController();
   final _replacement = TextEditingController();
   var _searching = false;
@@ -42,11 +46,12 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
     WidgetsBinding.instance.addObserver(this);
     _note = widget.note;
     final vault = ref.read(vaultControllerProvider);
+    _originStore = vault.ready ? vault.store : null;
     _editor = NoteEditingController(
       path: _note.document.path,
       source: _note.document.text,
       baseHash: _note.document.contentHash,
-      store: vault.ready ? vault.store : null,
+      store: _originStore,
     )..addListener(_editorChanged);
     unawaited(_loadDraft());
   }
@@ -67,7 +72,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      unawaited(_editor.saveDraft());
+      unawaited(_editor.saveDraft().catchError((Object _) {}));
     }
   }
 
@@ -270,25 +275,63 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   ReportPeriod? get _reportPeriod =>
       const ReportPeriodResolver().fromNote(_note);
 
+  EncryptedObjectStore _requireOriginalStore() {
+    final vault = ref.read(vaultControllerProvider);
+    final store = _originStore;
+    if (store == null || !vault.ready || !identical(vault.store, store)) {
+      throw StateError('Хранилище было переключено');
+    }
+    return store;
+  }
+
+  Future<String> _documentHash(VaultDocument document) async =>
+      document.contentHash ?? base64UrlEncode((await Sha256().hash(document.bytes)).bytes);
+
+  void _saveError(Object error) {
+    if (!mounted) return;
+    final changed = error is NoteRevisionChanged;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(changed
+          ? 'Заметка изменилась после открытия. Черновик сохранён; откройте актуальную версию для сравнения.'
+          : 'Не удалось сохранить: $error'),
+      action: changed && _editor.dirty
+          ? SnackBarAction(label: 'Копировать', onPressed: () {
+              Clipboard.setData(ClipboardData(text: _source.text));
+            })
+          : null,
+    ));
+  }
+
   Future<void> _save() async {
+    if (_saving) return;
     setState(() => _saving = true);
     final sync = ref.read(syncControllerProvider);
     final vault = ref.read(vaultControllerProvider);
+    final submitted = _source.text;
     try {
-      await sync.saveNote(_note.document.path, _source.text);
-      await _editor.markSaved();
+      final store = _requireOriginalStore();
+      if (_recoveredUnknownBase) throw const NoteRevisionChanged();
+      final hash = _editor.baseHash ?? await _documentHash(_note.document);
       if (!mounted) return;
+      _requireOriginalStore();
+      final savedHash = await sync.saveEditedNote(
+        _note.document.path, submitted, expectedHash: hash, expectedStore: store,
+      );
+      if (!mounted) return;
+      await _editor.markSaved(source: submitted, newBaseHash: savedHash);
+      if (!mounted) return;
+      _requireOriginalStore();
       setState(() {
         _note = vault.index.byPath(_note.document.path) ?? _note;
-        _editing = false;
-        _saving = false;
+        _editing = _editor.dirty;
       });
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Не удалось сохранить: $error')));
+      if (mounted && _editor.dirty) {
+        try { await _editor.saveDraft(); } catch (_) {}
+      }
+      _saveError(error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -297,15 +340,15 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   }
 
   Future<void> _loadDraft() async {
-    await _editor.initialize();
+    try { await _editor.initialize(); } catch (_) { return; }
     if (!mounted || _editor.recoveredSource == null) return;
     final restore = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Найден автосохранённый черновик'),
-        content: const Text(
-          'Восстановить изменения, не сохранённые в заметку?',
-        ),
+        content: Text(_editor.recoveredIsStale
+            ? 'С момента создания черновика заметка изменилась. Можно восстановить текст для сравнения, но перезаписать актуальную заметку этим черновиком нельзя.'
+            : 'Восстановить изменения, не сохранённые в заметку?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -318,10 +361,13 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
         ],
       ),
     );
+    if (!mounted) return;
+    try { _requireOriginalStore(); } catch (_) { return; }
     if (restore == true) {
       _editor.recoverDraft();
+      _recoveredUnknownBase = _editor.baseHash == null;
       setState(() => _editing = true);
-    } else {
+    } else if (restore == false) {
       _editor.discardRecoveredDraft();
     }
   }
@@ -539,27 +585,42 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   }
 
   Future<void> _toggleTask(int index, bool checked) async {
-    var seen = 0;
-    final source = _note.document.text.replaceAllMapped(
-      RegExp(r'^(\s*-\s+\[)([ xX-])(\])', multiLine: true),
-      (match) {
-        if (seen++ != index) return match.group(0)!;
-        return '${match.group(1)}${checked ? 'x' : ' '}${match.group(3)}';
-      },
-    );
-    await ref
-        .read(syncControllerProvider)
-        .saveNote(_note.document.path, source);
-    final updated = ref
-        .read(vaultControllerProvider)
-        .index
-        .byPath(_note.document.path);
-    if (mounted && updated != null) {
-      setState(() {
-        _note = updated;
-        _editor.replaceValue(TextEditingValue(text: source), recordUndo: true);
-      });
-      await _editor.markSaved();
+    if (_saving || _editor.dirty) return;
+    setState(() => _saving = true);
+    try {
+      final store = _requireOriginalStore();
+      final sync = ref.read(syncControllerProvider);
+      final vault = ref.read(vaultControllerProvider);
+      final document = _note.document;
+      final hash = await _documentHash(document);
+      if (!mounted) return;
+      _requireOriginalStore();
+      var seen = 0;
+      final source = _note.document.text.replaceAllMapped(
+        RegExp(r'^(\s*-\s+\[)([ xX-])(\])', multiLine: true),
+        (match) {
+          if (seen++ != index) return match.group(0)!;
+          return '${match.group(1)}${checked ? 'x' : ' '}${match.group(3)}';
+        },
+      );
+
+      if (source == document.text) return;
+      final savedHash = await sync.saveEditedNote(document.path, source,
+          expectedHash: hash, expectedStore: store);
+      if (!mounted) return;
+      _requireOriginalStore();
+      final updated = vault.index.byPath(document.path);
+      if (updated != null) {
+        setState(() {
+          _note = updated;
+          _editor.replaceValue(TextEditingValue(text: source), recordUndo: true);
+        });
+        await _editor.markSaved(source: source, newBaseHash: savedHash);
+      }
+    } catch (error) {
+      _saveError(error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
