@@ -53,10 +53,34 @@ jobs:
           flutter-version: 3.44.7
           channel: stable
           cache: true
+      # Dependency downloads only; never cache build output, project Gradle
+      # properties, keystores, signing inputs or credentials.
+      - name: Restore public Gradle downloads
+        id: gradle-downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+            !~/.gradle/wrapper/dists/**/*.lck
+          key: ${{ runner.os }}-${{ runner.arch }}-vellum-gradle-3.44.7-${{ hashFiles('android/**/*.gradle', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
       - run: flutter pub get
       - run: flutter build apk --release
         env:
           VELLUM_PREVIEW_PACKAGE_SUFFIX: preview.v0_0_0
+      - name: Cache public Gradle downloads from trusted main
+        if: github.ref == 'refs/heads/main' && steps.gradle-downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+            !~/.gradle/wrapper/dists/**/*.lck
+          key: ${{ steps.gradle-downloads.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: vellum-android-test
