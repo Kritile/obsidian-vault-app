@@ -185,3 +185,8 @@ class NoteRevisionChanged implements Exception {
   @override
   String toString()=>'Заметка изменилась после открытия';
 }
+
+/// A local or catalogue-only object already owns the requested path.
+class VaultPathOccupied extends StateError {
+  VaultPathOccupied(String path) : super('Файл уже существует: $path');
+}

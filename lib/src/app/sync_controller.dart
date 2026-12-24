@@ -343,6 +343,27 @@ class SyncController extends ChangeNotifier {
     }
   }
 
+  Future<void> saveAttachmentIfAbsent(String path, Uint8List bytes, {
+    required EncryptedObjectStore expectedStore,
+  }) async {
+    _beginOperation();
+    try {
+      await _vault.createAttachment(path, bytes, expectedStore: expectedStore);
+      if (!identical(_vault.store, expectedStore)) throw StateError('Хранилище было переключено');
+      await onVaultChanged?.call();
+      final engine = _engine;
+      if (engine == null) return;
+      try {
+        await engine.synchronizeFile(path);
+      } catch (exception, stackTrace) {
+        error = exception.toString();
+        AppLog.error('Attachment', 'Вложение осталось в outbox: $path', exception, stackTrace);
+      }
+    } finally {
+      _endOperation();
+    }
+  }
+
   Future<void> saveAttachment(String path, Uint8List bytes) async {
     _beginOperation();
     try {

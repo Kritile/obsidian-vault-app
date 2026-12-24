@@ -21,8 +21,9 @@ import '../../core/vault/training_yaml.dart';
 import '../../shared/rich_clipboard.dart';
 
 class NoteScreen extends ConsumerStatefulWidget {
-  const NoteScreen({required this.note, super.key});
+  const NoteScreen({required this.note, this.pickAttachment, super.key});
   final ParsedNote note;
+  final Future<FilePickerResult?> Function()? pickAttachment;
   @override
   ConsumerState<NoteScreen> createState() => _NoteScreenState();
 }
@@ -31,6 +32,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
     with WidgetsBindingObserver {
   var _editing = false;
   var _saving = false;
+  bool _pickingAttachment = false;
   late ParsedNote _note;
   late final NoteEditingController _editor;
   EncryptedObjectStore? _originStore;
@@ -111,7 +113,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
           ),
           IconButton(
             tooltip: 'Вставить вложение',
-            onPressed: _insertAttachment,
+            onPressed: _saving || _pickingAttachment ? null : _insertAttachment,
             icon: const Icon(Icons.attach_file),
           ),
         ],
@@ -121,17 +123,17 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
         ),
         IconButton(
           tooltip: 'Переименовать или переместить',
-          onPressed: _saving || _editor.dirty ? null : _moveNote,
+          onPressed: _saving || _pickingAttachment || _editor.dirty ? null : _moveNote,
           icon: const Icon(Icons.drive_file_move_outline),
         ),
         IconButton(
           tooltip: 'Удалить заметку',
-          onPressed: _saving || _editor.dirty ? null : _deleteNote,
+          onPressed: _saving || _pickingAttachment || _editor.dirty ? null : _deleteNote,
           icon: const Icon(Icons.delete_outline),
         ),
         if (_editing)
           IconButton(
-            onPressed: _saving ? null : _save,
+            onPressed: _saving || _pickingAttachment ? null : _save,
             icon: _saving
                 ? const SizedBox(
                     width: 20,
@@ -470,29 +472,45 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   }
 
   Future<void> _insertAttachment() async {
-    final result = await FilePicker.platform.pickFiles(withData: true);
-    final file = result?.files.singleOrNull;
-    final bytes = file?.bytes;
-    if (file == null || bytes == null) return;
-    final settings = ref.read(settingsControllerProvider);
-    final vault = ref.read(vaultControllerProvider);
-    final sync = ref.read(syncControllerProvider);
-    final safeName = file.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-    var path = p.posix.join(settings.attachmentFolder, safeName);
-    var suffix = 2;
-    while (await vault.read(path) != null) {
-      path = p.posix.join(
-        settings.attachmentFolder,
-        '${p.basenameWithoutExtension(safeName)}-$suffix${p.extension(safeName)}',
-      );
-      suffix++;
+    if (_saving || _pickingAttachment) return;
+    setState(() => _pickingAttachment = true);
+    try {
+      final store = _requireOriginalStore();
+      final folder = ref.read(settingsControllerProvider).attachmentFolder;
+      final sync = ref.read(syncControllerProvider);
+      if (!AttachmentPolicy.safePath(folder)) throw StateError('Некорректная папка вложений');
+      final picked = await (widget.pickAttachment?.call() ?? FilePicker.platform.pickFiles(withData: true));
+      if (!mounted || picked == null) return;
+      _requireOriginalStore();
+      final file = picked.files.singleOrNull;
+      final bytes = file?.bytes;
+      if (file == null || bytes == null) throw StateError('Не удалось прочитать выбранный файл');
+      final name = file.name.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_').trim();
+      if (name.isEmpty || name == '.' || name == '..') throw StateError('Некорректное имя файла');
+      String? savedPath;
+      for (var suffix = 1; suffix <= 1000; suffix++) {
+        if (!mounted) return;
+        _requireOriginalStore();
+        final filename = suffix == 1 ? name : '${p.basenameWithoutExtension(name)}-$suffix${p.extension(name)}';
+        final candidate = p.posix.join(folder, filename);
+        try {
+          await sync.saveAttachmentIfAbsent(candidate, bytes, expectedStore: store);
+          savedPath = candidate;
+          break;
+        } on VaultPathOccupied {
+          // Existing local or remote-only catalogue entry is never overwritten.
+        }
+      }
+      if (!mounted) return;
+      _requireOriginalStore();
+      if (savedPath == null) throw StateError('Не удалось подобрать свободное имя');
+      final image = RegExp(r'\.(png|jpe?g|gif|webp|bmp|svg)$',caseSensitive:false).hasMatch(savedPath);
+      _insertText('${image ? '!' : ''}[[$savedPath]]');
+    } catch (error) {
+      _saveError(error);
+    } finally {
+      if (mounted) setState(() => _pickingAttachment = false);
     }
-    await sync.saveAttachment(path, bytes);
-    final image = RegExp(
-      r'\.(png|jpe?g|gif|webp|bmp|svg)$',
-      caseSensitive: false,
-    ).hasMatch(path);
-    _insertText('${image ? '!' : ''}[[$path]]');
   }
 
   void _insertText(String value) {
@@ -509,61 +527,29 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   }
 
   Future<void> _editProperties() async {
-    final parser = ref.read(vaultControllerProvider).parser;
-    final current = parser.parse(
-      VaultDocument(
-        path: _note.document.path,
-        bytes: parser.encode(_source.text),
-        modifiedAt: DateTime.now(),
-      ),
-    );
-    final controllers = {
-      for (final entry in current.frontmatter.entries)
-        entry.key: TextEditingController(text: _propertyText(entry.value)),
-    };
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Свойства YAML'),
-        content: SizedBox(
-          width: 620,
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              for (final entry in controllers.entries)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: TextField(
-                    controller: entry.value,
-                    decoration: InputDecoration(labelText: entry.key),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Применить'),
-          ),
-        ],
-      ),
-    );
-    if (saved == true) {
-      var source = _source.text;
-      for (final entry in controllers.entries) {
-        source = parser.updateFrontmatter(source, [
-          entry.key,
-        ], _propertyValue(entry.value.text, current.frontmatter[entry.key]));
+    try {
+      _requireOriginalStore();
+      final parser = ref.read(vaultControllerProvider).parser;
+      final snapshot = _source.text;
+      final current = parser.parse(VaultDocument(path:_note.document.path,
+        bytes:parser.encode(snapshot),modifiedAt:DateTime.now()));
+      final edited = await showDialog<Map<String,String>>(
+        context:context,
+        builder:(_)=>_YamlPropertiesDialog(values:{
+          for(final entry in current.frontmatter.entries)entry.key:_propertyText(entry.value),
+        }),
+      );
+      if(!mounted||edited==null)return;
+      _requireOriginalStore();
+      if(_source.text!=snapshot)throw const NoteRevisionChanged();
+      var source=snapshot;
+      for(final entry in edited.entries){
+        source=parser.updateFrontmatter(source,[entry.key],
+          _propertyValue(entry.value,current.frontmatter[entry.key]));
       }
-      _editor.replaceValue(TextEditingValue(text: source));
-    }
-    for (final controller in controllers.values) {
-      controller.dispose();
+      _editor.replaceValue(TextEditingValue(text:source));
+    }catch(error){
+      _saveError(error);
     }
   }
 
@@ -716,6 +702,38 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       path.startsWith('Areas/Растения/') ||
       path.startsWith('Areas/Чай/') ||
       path.startsWith('Areas/Аптечка/');
+}
+
+class _YamlPropertiesDialog extends StatefulWidget {
+  const _YamlPropertiesDialog({required this.values});
+  final Map<String,String> values;
+  @override
+  State<_YamlPropertiesDialog> createState()=>_YamlPropertiesDialogState();
+}
+class _YamlPropertiesDialogState extends State<_YamlPropertiesDialog> {
+  late final _controllers={
+    for(final entry in widget.values.entries)entry.key:TextEditingController(text:entry.value),
+  };
+  @override
+  void dispose(){
+    for(final controller in _controllers.values){controller.dispose();}
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context)=>AlertDialog(
+    title:const Text('Свойства YAML'),
+    content:SizedBox(width:620,child:ListView(shrinkWrap:true,children:[
+      if(_controllers.isEmpty)const Text('У заметки нет свойств YAML.'),
+      for(final entry in _controllers.entries)
+        Padding(padding:const EdgeInsets.only(bottom:10),child:TextField(
+          controller:entry.value,decoration:InputDecoration(labelText:entry.key))),
+    ])),
+    actions:[
+      TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:()=>Navigator.pop(context,{for(final entry in _controllers.entries)entry.key:entry.value.text}),
+        child:const Text('Применить')),
+    ],
+  );
 }
 
 class _MoveNoteDialog extends StatefulWidget {
