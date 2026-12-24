@@ -31,6 +31,7 @@ class SettingsController extends ChangeNotifier {
   static const _privacyChannel=MethodChannel('dev.pavelvault/privacy');
   bool? screenPrivacy;
   bool screenPrivacyBusy=false;
+  String? screenPrivacyError;
 
   Future<void> initialize() async {
     imageCacheLimitBytes = await _credentials.readImageCacheLimit();
@@ -53,11 +54,13 @@ class SettingsController extends ChangeNotifier {
 
   Future<void> setScreenPrivacy(bool value)async{
     if(screenPrivacy==null||screenPrivacyBusy)return;
-    screenPrivacyBusy=true;notifyListeners();
+    screenPrivacyBusy=true;screenPrivacyError=null;notifyListeners();
     try{
       final actual=await _privacyChannel.invokeMethod<bool>('setSecureWindow',{'enabled':value});
       if(actual!=value)throw StateError('Android не подтвердил изменение защиты');
       screenPrivacy=actual;
+    }catch(_){
+      screenPrivacyError='Не удалось изменить защиту экрана';
     }finally{
       screenPrivacyBusy=false;notifyListeners();
     }

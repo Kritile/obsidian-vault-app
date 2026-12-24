@@ -121,15 +121,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ),
-          if(settings.screenPrivacy!=null)Card(child:SwitchListTile(
-            title:const Text('Защита снимков экрана'),
-            subtitle:const Text('Android блокирует снимки, трансляцию на незащищённые экраны и предпросмотр недавних приложений. Отключите для диагностики.'),
-            value:settings.screenPrivacy!,
-            onChanged:settings.screenPrivacyBusy?null:(value)async{
-              try{await settings.setScreenPrivacy(value);}
-              catch(_){if(context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Не удалось изменить защиту экрана')));}
-            },
-          )),
+          if(settings.screenPrivacy!=null)Card(child:Column(children:[
+            SwitchListTile(
+              title:const Text('Защита снимков экрана'),
+              subtitle:const Text('Android блокирует снимки, трансляцию на незащищённые экраны и предпросмотр недавних приложений. Отключите для диагностики.'),
+              value:settings.screenPrivacy!,
+              onChanged:settings.screenPrivacyBusy?null:settings.setScreenPrivacy,
+            ),
+            if(settings.screenPrivacyError!=null)Padding(padding:const EdgeInsets.fromLTRB(12,0,12,12),
+              child:Text(settings.screenPrivacyError!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
+          ])),
           const SizedBox(height: 22),
           _Header(icon: Icons.notifications_outlined, title: 'Задачи'),
           const SizedBox(height: 8),

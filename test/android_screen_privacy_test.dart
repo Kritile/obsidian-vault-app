@@ -40,7 +40,7 @@ void main(){
     await tester.pumpWidget(ProviderScope(overrides:[
       vaultControllerProvider.overrideWith((ref)=>vault),settingsControllerProvider.overrideWith((ref)=>settings),
       syncControllerProvider.overrideWith((ref)=>sync),sessionControllerProvider.overrideWith((ref)=>session),
-    ],child:const MaterialApp(home:SettingsScreen())));
+    ],child:const MaterialApp(home:Scaffold(body:SettingsScreen()))));
     await tester.pumpAndSettle();
     final target=find.widgetWithText(SwitchListTile,'Защита снимков экрана');
     await tester.scrollUntilVisible(target,160,scrollable:find.byType(Scrollable).first);
