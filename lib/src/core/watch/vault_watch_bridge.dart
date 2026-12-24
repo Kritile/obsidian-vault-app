@@ -260,7 +260,14 @@ class VaultWatchBridge implements WatchBridgeBackend {
       throw StateError('Note changed while applying watch operation');
     }
     _requireAvailable();
-    await _sync.saveNote(path, source);
+    if (current == null) {
+      await _sync.saveNewNoteIfAbsent(path, source, expectedStore: _store);
+    } else {
+      final hash = current.contentHash ??
+          base64UrlEncode((await Sha256().hash(current.bytes)).bytes);
+      _requireAvailable();
+      await _sync.saveEditedNote(path, source, expectedHash: hash, expectedStore: _store);
+    }
     // Sync may queue remote writes or report a WebDAV conflict. The watch
     // acknowledgement is for the local encrypted save, not remote completion.
     _requireAvailable();
@@ -409,7 +416,10 @@ class VaultWatchBridge implements WatchBridgeBackend {
     if (candidates.length > 1) throw StateError('Ambiguous daily note');
     if (candidates.length == 1) return candidates.single.document.path;
     _requireAvailable();
-    return DailyNoteService(_vault, _sync.saveNote).create(date: day);
+    return DailyNoteService(_vault, (path, source) async {
+      _requireAvailable();
+      await _sync.saveNewNoteIfAbsent(path, source, expectedStore: _store);
+    }).create(date: day);
   }
 
   @override

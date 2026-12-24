@@ -110,7 +110,7 @@ class VaultController extends ChangeNotifier {
 
   Future<String> saveLocalIfUnchanged(
     String path, String source, {
-    required String expectedHash,
+    required String? expectedHash,
     required EncryptedObjectStore expectedStore,
   }) async {
     if (!identical(store, expectedStore)) {
@@ -118,7 +118,8 @@ class VaultController extends ChangeNotifier {
     }
     final repository = cache;
     final current = await repository.read(path);
-    if (expectedHash.isEmpty || current?.contentHash != expectedHash) {
+    if (current == null ? expectedHash != null :
+        expectedHash == null || expectedHash.isEmpty || current.contentHash != expectedHash) {
       throw NoteRevisionChanged();
     }
     final bytes = parser.encode(source);
