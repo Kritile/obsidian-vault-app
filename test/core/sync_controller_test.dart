@@ -175,7 +175,7 @@ class _GatedWebDav extends WebDavClient {
   var calls = 0;
 
   @override
-  Future<List<WebDavEntry>> listTree() async {
+  Future<List<WebDavEntry>> listTree({bool Function()? stopRequested}) async {
     calls++;
     if (calls == 1) {
       firstStarted.complete();

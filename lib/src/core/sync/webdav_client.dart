@@ -153,6 +153,10 @@ class WebDavQuota {
   final int? usedBytes;
 }
 
+class WebDavListingCancelled implements Exception {
+  const WebDavListingCancelled();
+}
+
 class WebDavClient {
   WebDavClient(WebDavCredentials credentials)
     : _base = _validatedBase(credentials.baseUrl),
@@ -254,7 +258,7 @@ class WebDavClient {
   /// Releases the temporary HTTP client after a connection check.
   void close() => _dio.close(force: true);
 
-  Future<List<WebDavEntry>> listTree() async {
+  Future<List<WebDavEntry>> listTree({bool Function()? stopRequested}) async {
     AppLog.info(
       'WebDAV',
       'Начато рекурсивное чтение дерева через PROPFIND Depth: 1',

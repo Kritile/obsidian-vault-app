@@ -5,6 +5,30 @@ import 'package:pavel_vault/src/core/sync/webdav_client.dart';
 void main() {
   final base = Uri.parse('https://cloud.example.com/users/pavel/vault/');
 
+  test('stop during a directory batch aborts traversal instead of returning partial tree',()async{
+    final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+    addTearDown(()=>server.close(force:true));
+    final paths=<String>[];
+    var stop=false;
+    server.listen((request)async{
+      await request.drain<void>();
+      final path=request.uri.path;paths.add(path);
+      String folder(String name)=>'<d:response><d:href>$name</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>';
+      final rows=path=='/vault/'?[folder(path),for(var i=0;i<8;i++)folder('/vault/d$i/')]:[folder(path)];
+      if(path!='/vault/')stop=true;
+      request.response.statusCode=207;
+      request.response.headers.contentType=ContentType('application','xml');
+      request.response.write('<d:multistatus xmlns:d="DAV:">${rows.join()}</d:multistatus>');
+      await request.response.close();
+    });
+    final client=WebDavClient(WebDavCredentials(baseUrl:Uri.parse('http://127.0.0.1:${server.port}/vault/'),username:'u',password:'p'));
+    addTearDown(client.close);
+    await expectLater(client.listTree(stopRequested:()=>stop),throwsA(isA<WebDavListingCancelled>()));
+    expect(paths,hasLength(7));
+    expect(paths,isNot(contains('/vault/d6/')));
+    expect(paths,isNot(contains('/vault/d7/')));
+  });
+
   test('a WebDAV href must stay within the configured origin and vault', () {
     expect(
       WebDavPathCodec.relativePath(base, '/users/pavel/vault/Areas/Note.md'),
