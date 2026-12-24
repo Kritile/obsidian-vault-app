@@ -62,7 +62,7 @@ void main() {
     const path='Tasks/Dates.md';
     await f.vault.saveLocal(path,_task(id:'dates',title:'Dates',due:'2026-12-25',scheduled:'2026-12-24'));
     final stale=f.controller.tasks.single;
-    await f.vault.saveLocal(path,_task(id:'dates',title:'Dates',due:'2026-12-25',scheduled:'2026-12-23')+'\nNewer body');
+    await f.vault.saveLocal(path,"${_task(id:'dates',title:'Dates',due:'2026-12-25',scheduled:'2026-12-23')}\nNewer body");
     await f.controller.setSchedule(stale,due:DateTime(2026,12,26),scheduled:stale.scheduled);
     final latest=f.controller.tasks.single;
     expect(latest.due,DateTime(2026,12,26));
