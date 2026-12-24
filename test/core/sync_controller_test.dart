@@ -6,6 +6,7 @@ import 'package:pavel_vault/src/app/sync_controller.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/sync/sync_engine.dart';
+import 'package:pavel_vault/src/core/sync/sync_run_summary.dart';
 import 'package:pavel_vault/src/core/sync/webdav_client.dart';
 import 'package:pavel_vault/src/core/sync/webdav_profile.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
@@ -34,6 +35,7 @@ void main() {
     expect(controller.fullSyncActive,isFalse);
     expect(controller.syncMessage,contains('Остановлено'));
     expect(controller.lastFullSyncCancelled,isTrue);
+    expect(controller.recentSyncRuns.single.outcome,SyncRunOutcome.stopped);
     expect(reports,0);expect(lastSync,0);
     await controller.close();controller.dispose();
   });
@@ -85,6 +87,10 @@ void main() {
     remote.secondGate.complete();
     await Future.wait([first, second]);
     expect(controller.busy, isFalse);
+    expect(controller.recentSyncRuns.length,2);
+    expect(controller.recentSyncRuns.every((entry)=>entry.outcome==SyncRunOutcome.completed),isTrue);
+    controller.resetForProfile('Test profile');
+    expect(controller.recentSyncRuns,isEmpty);
     await controller.close();
     controller.dispose();
   });

@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/sync/webdav_client.dart';
+import '../../core/sync/sync_run_summary.dart';
+import '../../shared/sync_diagnostic_copy.dart';
 import '../../core/sync/connection_template.dart';
 import '../../core/sync/attachment_policy.dart';
 
@@ -22,6 +24,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   String? _validationError;
   String? _securityWarning;
   String? _probeResult;
+  SyncRunSummary? _probeSummary;
   bool _probeSucceeded = false;
   bool _probing = false;
   bool _importingTemplate = false;
@@ -70,6 +73,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
         _passwordVisible = false;
         if (template.offlineMode != null) _offlineMode = template.offlineMode!;
         _probeResult = null;
+        _probeSummary = null;
         _probeSucceeded = false;
         _connectAttempted = false;
         _validationError = null;
@@ -91,8 +95,10 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
     setState(() {
       _probing = true;
       _probeResult = null;
+        _probeSummary = null;
       _connectAttempted = false;
     });
+    final started=DateTime.now().toUtc(),elapsed=Stopwatch()..start();
     WebDavClient? client;
     try {
       client = WebDavClient(WebDavCredentials(
@@ -104,6 +110,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
       if (!mounted) return;
       setState(() {
         _probeSucceeded = true;
+        _probeSummary=SyncRunSummary(startedAt:started,elapsed:elapsed.elapsed,outcome:SyncRunOutcome.completed);
         _probeResult = 'HTTP 207: доступ к папке и её списку подтверждён. '
             'Вложенные папки проверяются при синхронизации.';
       });
@@ -111,6 +118,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
       if (!mounted) return;
       setState(() {
         _probeSucceeded = false;
+        _probeSummary=SyncRunSummary.failure(started,elapsed.elapsed,error);
         _probeResult = error.toString();
       });
     } finally {
@@ -127,6 +135,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
     setState(() {
       _connectAttempted = true;
       _probeResult = null;
+        _probeSummary = null;
     });
     await controller.connect(
       url: uri,
@@ -148,6 +157,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
       _connectAttempted = true;
       _validationError = null;
       _probeResult = null;
+        _probeSummary = null;
     });
     try {
       await controller.startLocalWorkspace(pin: _pin.text);
@@ -255,6 +265,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                               : Theme.of(context).colorScheme.error,
                           ),
                         ),
+                        if(_probeSummary!=null)SyncDiagnosticCopy(summary:_probeSummary!),
                       ],
                       const SizedBox(height: 12),
                       if (controller.hasConfiguredPin)
@@ -297,6 +308,8 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                       if (error != null) ...[
                         const SizedBox(height: 12),
                         SelectableText(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                        if(_connectAttempted&&controller.lastConnectionSummary?.outcome==SyncRunOutcome.failed)
+                          SyncDiagnosticCopy(summary:controller.lastConnectionSummary!),
                       ],
                       const SizedBox(height: 20),
                       FilledButton.icon(
@@ -333,6 +346,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
     setState(() {
       _validationError = null;
       _probeResult = null;
+        _probeSummary = null;
       _connectAttempted = false;
       _securityWarning = uri == null ? null : WebDavPathCodec.securityWarning(uri);
     });

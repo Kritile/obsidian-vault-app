@@ -5,6 +5,8 @@ import '../../app/providers.dart';
 import '../../core/sync/sync_models.dart';
 import '../../core/sync/conflict_review.dart';
 import '../../shared/page_scaffold.dart';
+import '../../shared/sync_diagnostic_copy.dart';
+import '../../core/sync/sync_run_summary.dart';
 
 class SyncScreen extends ConsumerWidget {
   const SyncScreen({super.key});
@@ -58,6 +60,10 @@ class SyncScreen extends ConsumerWidget {
               ),
             ),
           ),
+          if(controller.recentSyncRuns.isNotEmpty)...[
+            const SizedBox(height:12),
+            _SyncRunHistory(runs:controller.recentSyncRuns),
+          ],
           const SizedBox(height: 18),
           Row(
             children: [
@@ -292,4 +298,25 @@ class _ConflictDialogState extends State<_ConflictDialog> {
         FilledButton(onPressed: () => finish(ConflictResolution.merged), child: const Text('Сохранить итог')),
     ],
   );
+}
+
+class _SyncRunHistory extends StatelessWidget {
+  const _SyncRunHistory({required this.runs});
+  final List<SyncRunSummary> runs;
+  @override
+  Widget build(BuildContext context)=>Card(child:ExpansionTile(
+    leading:const Icon(Icons.monitor_heart_outlined),
+    title:const Text('Диагностика попыток'),
+    subtitle:Text('${runs.first.outcomeLabel} · ${(runs.first.elapsed.inMilliseconds/1000).toStringAsFixed(1)} сек. · текущий сеанс'),
+    children:[
+      for(final run in runs.take(5))
+        Padding(padding:const EdgeInsets.fromLTRB(12,4,12,8),child:Column(
+          crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+            SelectableText(run.safeText,style:Theme.of(context).textTheme.bodySmall),
+            SyncDiagnosticCopy(summary:run),
+            if(!identical(run,runs.take(5).last))const Divider(),
+          ],
+        )),
+    ],
+  ));
 }

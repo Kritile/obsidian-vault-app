@@ -8,6 +8,7 @@ import '../core/crypto/encrypted_object_store.dart';
 import '../core/sync/attachment_policy.dart';
 import '../core/vault/vault_models.dart';
 import '../core/sync/sync_models.dart';
+import '../core/sync/sync_run_summary.dart';
 import '../core/sync/webdav_client.dart';
 import '../core/sync/webdav_profile.dart';
 import '../core/vault/report_layout.dart';
@@ -53,6 +54,7 @@ class SyncController extends ChangeNotifier {
   }
   String? error;
   String? syncMessage;
+  List<SyncRunSummary> recentSyncRuns=const [];
   List<SyncConflict> conflicts = const [];
   List<SyncQueueEntry> queue = const [];
   SyncProgress? progress;
@@ -72,6 +74,7 @@ class SyncController extends ChangeNotifier {
       throw StateError('Закройте текущий SyncEngine перед перенастройкой');
     }
     activeProfile = profile;
+    recentSyncRuns=const [];
     _closingWorkspace = false;
     currentAttachmentPolicy = null;
     attachmentPolicyRevision++;
@@ -170,9 +173,21 @@ class SyncController extends ChangeNotifier {
     final stop=SyncStopSignal();
     _fullSyncStops.add(stop);
     _lastFullSyncCancelled=false;
+    final started=DateTime.now().toUtc(),elapsed=Stopwatch()..start();
+    SyncRunSummary? summary;
     try {
       await _run('Синхронизация', () async {
-        final result = await engine.synchronize(stop:stop);
+        final SyncResult result;
+        try {
+          result=await engine.synchronize(stop:stop);
+        } catch(error) {
+          summary=SyncRunSummary.failure(started,elapsed.elapsed,error);
+          rethrow;
+        }
+        summary=SyncRunSummary(startedAt:started,elapsed:elapsed.elapsed,
+          outcome:result.cancelled?SyncRunOutcome.stopped:SyncRunOutcome.completed,
+          downloaded:result.downloaded,uploaded:result.uploaded,deferred:result.deferredAttachments,
+          conflicts:result.conflicts.length);
         if (_disposed || !identical(_engine, engine)) return;
         _lastFullSyncCancelled=result.cancelled;
         if(result.cancelled){
@@ -226,6 +241,10 @@ class SyncController extends ChangeNotifier {
         await onSynchronized?.call(now);
       });
     } finally {
+      final completed=summary;
+      if(completed!=null&&!_disposed&&identical(_engine,engine)){
+        recentSyncRuns=List.unmodifiable([completed,...recentSyncRuns].take(12));
+      }
       _fullSyncStops.remove(stop);
       if(_fullSyncStops.isEmpty)progress = null;
       notifyListeners();
@@ -599,6 +618,7 @@ class SyncController extends ChangeNotifier {
   }
 
   void resetForProfile(String message) {
+    recentSyncRuns=const [];
     _lastFullSyncCancelled=false;
     conflicts = const [];
     syncMessage = message;
