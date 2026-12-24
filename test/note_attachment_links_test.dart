@@ -27,7 +27,7 @@ void main(){
       vaultControllerProvider.overrideWith((ref)=>vault),
     ],child:MaterialApp(home:NoteScreen(note:vault.index.byPath('Folder/Note.md')!))));
     await tester.pumpAndSettle();
-    tester.widget<MarkdownBody>(find.byType(MarkdownBody).first).onTapLink!('a.txt','vault:a.txt',null);
+    tester.widget<MarkdownBody>(find.byType(MarkdownBody).first).onTapLink!('a.txt','vault:a.txt','');
     await tester.pumpAndSettle();
     expect(find.text('Сведения о файле'),findsOneWidget);
     expect(find.text('Folder/a.txt'),findsOneWidget);
@@ -46,11 +46,11 @@ void main(){
     ],child:MaterialApp(home:NoteScreen(note:vault.index.byPath('Note.md')!))));
     await tester.pumpAndSettle();
     final onTap=tester.widget<MarkdownBody>(find.byType(MarkdownBody).first).onTapLink!;
-    onTap('a.txt','vault:a.txt',null);
+    onTap('a.txt','vault:a.txt','');
     await tester.pumpAndSettle();
     expect(find.text('Сведения о файле'),findsNothing);
     expect(find.textContaining('Неоднозначная ссылка'),findsOneWidget);
-    onTap('external','https://example.test/a.txt',null);await tester.pumpAndSettle();
+    onTap('external','https://example.test/a.txt','');await tester.pumpAndSettle();
     expect(find.text('Сведения о файле'),findsNothing);
     expect(tester.takeException(),isNull);
   });
