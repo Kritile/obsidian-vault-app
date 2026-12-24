@@ -47,9 +47,7 @@ final taskControllerProvider = ChangeNotifierProvider<TaskController>((ref) {
 final reportControllerProvider = ChangeNotifierProvider<ReportController>((
   ref,
 ) {
-  final controller = ReportController(ref.read(vaultControllerProvider));
-  controller.noteWriter = ref.read(syncControllerProvider).saveNote;
-  return controller;
+  return ReportController(ref.read(vaultControllerProvider),sync:ref.read(syncControllerProvider));
 });
 
 final sessionControllerProvider = ChangeNotifierProvider<SessionController>((

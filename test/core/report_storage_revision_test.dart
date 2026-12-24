@@ -31,7 +31,7 @@ Future<(VaultController,_RaceSync,ReportController)> fixture()async{
   final vault=VaultController();
   await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:dir));
   final sync=_RaceSync(vault);sync.configure(null);addTearDown(sync.dispose);
-  final report=ReportController(vault)..noteWriter=sync.saveNote;
+  final report=ReportController(vault,sync:sync);
   return(vault,sync,report);
 }
 void main(){

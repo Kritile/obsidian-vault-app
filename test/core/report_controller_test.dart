@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:pavel_vault/src/app/report_controller.dart';
+import 'package:pavel_vault/src/app/sync_controller.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/report_layout.dart';
@@ -43,8 +44,8 @@ void main() {
     await vault.initializeStoreForTesting(
       EncryptedObjectStore(rootDirectory: root),
     );
-    final controller = ReportController(vault)
-      ..noteWriter = (path, source) => vault.saveLocal(path, source);
+    final sync=SyncController(vault);sync.configure(null);addTearDown(sync.dispose);
+    final controller=ReportController(vault,sync:sync);
 
     await controller.ensurePeriodicReports(now: DateTime(2026, 7, 22));
     final first = vault.index.notes
@@ -60,16 +61,14 @@ void main() {
   });
 
   test('report layout exports as an open Markdown template', () async {
-    final controller = ReportController(VaultController());
-    String? path;
-    String? source;
-    controller.noteWriter = (valuePath, valueSource) async {
-      path = valuePath;
-      source = valueSource;
-    };
-
-    await controller.exportTemplate('Рабочий отчёт');
-
+    final root=await Directory.systemTemp.createTemp('vellum-report-template-');
+    addTearDown(()=>root.delete(recursive:true));
+    final vault=VaultController();
+    await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:root));
+    final sync=SyncController(vault);sync.configure(null);addTearDown(sync.dispose);
+    final controller=ReportController(vault,sync:sync);
+    final path=await controller.exportTemplate('Рабочий отчёт');
+    final source=(await vault.read(path))!.text;
     expect(path, 'Templates/Reports/Рабочий отчёт.md');
     expect(source, contains('type: report-template'));
     expect(source, contains('```vellum-report'));

@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 
 import '../../app/providers.dart';
 import '../../app/report_controller.dart';
+import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/vault/period_report_data.dart';
 import '../../core/vault/report_layout.dart';
 import '../../core/vault/report_service.dart';
@@ -67,6 +68,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final data = reports.build(period);
     final comparisons = _comparisonData(reports, period);
     final workEntries = reports.workEntries(period);
+    final vault = ref.watch(vaultControllerProvider);
+    final store = vault.ready?vault.store:null;
     return PageScaffold(
       title: 'Отчёты',
       subtitle:
@@ -83,7 +86,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         PopupMenuButton<String>(
           tooltip: 'Экспорт',
           icon: const Icon(Icons.ios_share),
-          onSelected: (value) => _export(value, workEntries, data, period),
+          onSelected: (value) => _export(value, workEntries, data, period, store),
           itemBuilder: (_) => const [
             PopupMenuItem(
               value: 'md',
@@ -139,11 +142,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     List<WorkEntry> entries,
     PeriodReportData data,
     ReportPeriod period,
+    EncryptedObjectStore? store,
   ) async {
+    final vault=ref.read(vaultControllerProvider);
+    final reports=ref.read(reportControllerProvider);
+    try {
+    if(store==null||!vault.ready||!identical(vault.store,store))throw StateError('Хранилище было переключено');
     if (type == 'template_export') {
       final name = await _templateName();
-      if (name == null) return;
-      final path = await ref.read(reportControllerProvider).exportTemplate(name);
+      if (name == null || !mounted) return;
+      final path = await reports.exportTemplate(name,expectedStore:store);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Шаблон сохранён: $path')),
@@ -152,7 +160,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       return;
     }
     if (type == 'template_import') {
-      await _importTemplate();
+      await _importTemplate(reports.layoutRevision);
       return;
     }
     final trainings = data.trainings.map((item) => item.note).toList();
@@ -185,44 +193,43 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         _ => DateFormat('MMMM yyyy', 'en').format(period.start),
       };
       final path = 'Resources/Reports/$folder/$name.md';
-      await ref
-          .read(syncControllerProvider)
-          .saveNote(
+      result=await reports.saveReportCopy(
             path,
             _service.markdown(
               entries,
               period,
               trainings: trainings,
               reportData: data,
-            ),
+            ), expectedStore:store,
           );
-      result = path;
     }
     if (mounted && result != null) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Сохранено: $result')));
     }
+    } catch(error) {
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось сохранить: $error')));
+    }
   }
 
   Future<String?> _templateName() async {
-    final value = TextEditingController(text: 'Мой отчёт');
+    var value = 'Мой отчёт';
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Название шаблона'),
-        content: TextField(controller: value, autofocus: true),
+        content: TextFormField(initialValue:value,onChanged:(text)=>value=text,autofocus:true),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(context, value.text.trim()), child: const Text('Сохранить')),
+          FilledButton(onPressed: () => Navigator.pop(context, value.trim()), child: const Text('Сохранить')),
         ],
       ),
     );
-    value.dispose();
     return result;
   }
 
-  Future<void> _importTemplate() async {
+  Future<void> _importTemplate(ReportLayoutRevision base) async {
     final templates = ref
         .read(vaultControllerProvider)
         .index
@@ -250,8 +257,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         ],
       ),
     );
-    if (selected != null) {
-      await ref.read(reportControllerProvider).importTemplate(selected);
+    if (selected != null && mounted) {
+      await ref.read(reportControllerProvider).importTemplate(selected,baseRevision:base);
     }
   }
 
