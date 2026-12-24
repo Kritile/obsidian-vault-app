@@ -13,7 +13,81 @@ import 'package:pavel_vault/src/core/tasks/task_notification_service.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+class _BoundarySync extends SyncController {
+  _BoundarySync(this.vault):super(vault);
+  final VaultController vault;
+  bool raceEdit=false,raceCreate=false;
+  Future<void> _race(String path)async{
+    if(raceEdit){
+      raceEdit=false;
+      final doc=(await vault.read(path))!;
+      await vault.saveLocal(path,'${doc.text}\nConcurrent paragraph');
+    }
+    if(raceCreate){
+      raceCreate=false;
+      await vault.saveLocal(path,_task(id:'other',title:'Other task'));
+    }
+  }
+  @override
+  Future<void> saveNote(String path,String source)async{
+    await _race(path);await super.saveNote(path,source);
+  }
+  @override
+  Future<String> saveEditedNote(String path,String source,{
+    required String expectedHash,required EncryptedObjectStore expectedStore,
+  })async{
+    await _race(path);
+    return super.saveEditedNote(path,source,expectedHash:expectedHash,expectedStore:expectedStore);
+  }
+  @override
+  Future<String> saveNewNoteIfAbsent(String path,String source,{required EncryptedObjectStore expectedStore})async{
+    await _race(path);
+    return super.saveNewNoteIfAbsent(path,source,expectedStore:expectedStore);
+  }
+}
+Future<({VaultController vault,_BoundarySync sync,TaskController controller})> _boundaryFixture()async{
+  final root=await Directory.systemTemp.createTemp('vellum-task-boundary-');
+  final vault=VaultController();
+  await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:root));
+  final sync=_BoundarySync(vault);
+  final controller=TaskController(vault,sync,_FakeNotifications());
+  addTearDown(()async{await sync.close();controller.dispose();sync.dispose();vault.dispose();await root.delete(recursive:true);});
+  return(vault:vault,sync:sync,controller:controller);
+}
+
 void main() {
+  test('task status mutation refuses a newer edit at the actual save boundary',()async{
+    final f=await _boundaryFixture();
+    await f.vault.saveLocal('Tasks/Task.md',_task(id:'task',title:'Task'));
+    final task=f.controller.tasks.single;
+    f.sync.raceEdit=true;
+    await expectLater(f.controller.setStatusId(task,'in-progress'),throwsA(isA<NoteRevisionChanged>()));
+    expect((await f.vault.read(task.path))?.text,contains('Concurrent paragraph'));
+    expect(f.controller.tasks.single.statusId,'todo');
+    await f.controller.setStatusId(f.controller.tasks.single,'in-progress');
+    expect(f.controller.tasks.single.note.document.text,contains('Concurrent paragraph'));
+  });
+
+  test('task creation retries an exclusive filename without replacing another task',()async{
+    final f=await _boundaryFixture();f.sync.raceCreate=true;
+    final path=await f.controller.create(title:'New task');
+    expect(path,'Tasks/New task-2.md');
+    expect(f.controller.tasks.length,2);
+    expect(f.controller.tasks.any((t)=>t.id=='other'),isTrue);
+    expect(f.controller.tasks.any((t)=>t.title=='New task'),isTrue);
+  });
+
+  test('Kanban column update refuses a concurrent project body edit',()async{
+    final f=await _boundaryFixture();
+    const path='Projects/Test/_Project.md';
+    await f.vault.saveLocal(path,'---\ntype: project\nproject: Test\n---\n# Test');
+    final project=f.vault.index.byPath(path)!;
+    f.sync.raceEdit=true;
+    await expectLater(f.controller.setKanbanColumns(project,[(id:'todo',title:'To do')]),throwsA(isA<NoteRevisionChanged>()));
+    expect((await f.vault.read(path))?.text,contains('Concurrent paragraph'));
+    expect(f.vault.index.byPath(path)?.frontmatter['kanban_columns'],isNull);
+  });
+
   test('task status change preserves a newer local body edit instead of saving stale snapshot', () async {
     final fixture=await _Fixture.create();
     addTearDown(fixture.dispose);
