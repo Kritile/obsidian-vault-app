@@ -758,14 +758,14 @@ class _MetricGrid extends StatelessWidget {
                     children: [
                       Text(item.block.title),
                       Text(
-                        item.value.value.toStringAsFixed(
-                          item.value.value % 1 == 0 ? 0 : 1,
+                        item.value.value == null ? 'Нет данных' : item.value.value!.toStringAsFixed(
+                          item.value.value! % 1 == 0 ? 0 : 1,
                         ),
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
                       if (item.block.comparison.name != 'none')
                         Text(
-                          'Предыдущий: ${item.value.previous.toStringAsFixed(1)}',
+                          'Предыдущий: ${item.value.previous?.toStringAsFixed(1)??'—'}',
                         ),
                       if (item.value.missingRows > 0)
                         Text(

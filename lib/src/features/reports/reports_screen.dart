@@ -10,6 +10,7 @@ import '../../app/report_controller.dart';
 import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/vault/period_report_data.dart';
 import '../../core/vault/report_layout.dart';
+import '../../core/vault/report_metrics.dart';
 import '../../core/vault/report_service.dart';
 import '../../core/vault/vault_models.dart';
 import '../../shared/page_scaffold.dart';
@@ -419,7 +420,7 @@ class _CustomReportBlock extends StatelessWidget {
     final previousRows = comparisonData == null
         ? const <Map<String, Object?>>[]
         : _preparedRows(comparisonData!);
-    if (rows.isEmpty) {
+    if (rows.isEmpty && block.visualization!=ReportVisualization.kpi) {
       return _Section(
         title: block.title,
         child: const _Empty('По условиям блока данных не найдено.'),
@@ -455,14 +456,14 @@ class _CustomReportBlock extends StatelessWidget {
       final key = raw is DateTime ? _date(raw) : _displayField(raw);
       grouped.putIfAbsent(key, () => []).add(row);
     }
-    final values = <String, double>{
+    final values = <String, double?>{
       for (final entry in grouped.entries)
-        entry.key: _aggregate(entry.value, block),
+        entry.key: aggregateReportRows(entry.value, block),
     };
     if (block.visualization == ReportVisualization.kpi) {
-      final raw = _aggregate(rows, block);
-      final previous = _aggregate(previousRows, block);
-      final total = _metric(raw, previous);
+      final raw = aggregateReportRows(rows, block);
+      final previous = comparisonData==null?null:aggregateReportRows(previousRows, block);
+      final total = evaluateReportMetric(block,raw,previous);
       return _Section(
         title: block.title,
         child: InkWell(
@@ -474,7 +475,8 @@ class _CustomReportBlock extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  TweenAnimationBuilder<double>(
+                  if(total==null) Text('Нет данных',style:Theme.of(context).textTheme.displaySmall)
+                  else TweenAnimationBuilder<double>(
                     tween: Tween(begin: 0, end: total),
                     duration: const Duration(milliseconds: 700),
                     curve: Curves.easeOutBack,
@@ -485,11 +487,12 @@ class _CustomReportBlock extends StatelessWidget {
                   ),
                   if (block.comparison != ReportComparison.none)
                     Text(
-                      'Предыдущий: ${_format(previous, 1)} · ${raw - previous >= 0 ? '+' : ''}${_format(raw - previous, 1)}',
+                      'Предыдущий: ${_format(previous,1)}'
+                      '${raw==null||previous==null?'':' · ${raw-previous>=0?'+':''}${_format(raw-previous,1)}'}',
                     ),
-                  if (block.targetRange.configured)
+                  if (block.targetRange.configured && total!=null)
                     _TargetProgress(value: total, range: block.targetRange),
-                  if (_missingCount(rows) > 0)
+                  if (missingReportRows(rows,block) > 0)
                     Text(
                       'Неполные данные: ${_missingCount(rows)} записей',
                       style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -504,7 +507,7 @@ class _CustomReportBlock extends StatelessWidget {
     final labels = values.keys.toList();
     final series = _Series(
       block.title,
-      values.values.map<double?>((item) => item).toList(),
+      values.values.toList(),
       const Color(0xff6d5dfc),
     );
     final previousGrouped = <String, List<Map<String, Object?>>>{};
@@ -521,7 +524,7 @@ class _CustomReportBlock extends StatelessWidget {
         _Series(
           'Предыдущий период',
           labels
-              .map<double?>((label) => _aggregate(previousGrouped[label] ?? const [], block))
+              .map<double?>((label) => aggregateReportRows(previousGrouped[label] ?? const [], block))
               .toList(),
           const Color(0xff9b91d9),
         ),
@@ -534,48 +537,14 @@ class _CustomReportBlock extends StatelessWidget {
       ),
       ReportVisualization.pie => _PieChartCard(
         title: block.title,
-        values: values,
+        values: {for(final entry in values.entries) if(entry.value!=null) entry.key:entry.value!},
       ),
       _ => _BarChartCard(title: block.title, labels: labels, series: chartSeries),
     };
     return InkWell(onTap: () => _showSources(context, rows), child: chart);
   }
 
-  List<Map<String, Object?>> _preparedRows(PeriodReportData source) =>
-      _sourceRows(source, block.source ?? ReportDataSource.daily)
-          .where((row) => block.filters.every((filter) => _matches(row, filter)))
-          .map((row) {
-            final formula = block.rowFormula?.trim();
-            if (formula == null || formula.isEmpty) return row;
-            try {
-              return {...row, '_formula': ReportFormula(formula).evaluate(row)};
-            } on FormatException {
-              return {...row, '_formula': 0.0};
-            }
-          })
-          .toList(growable: false);
-
-  double _metric(double value, double previous) {
-    final formula = block.metricFormula?.trim();
-    if (formula == null || formula.isEmpty) return value;
-    try {
-      return ReportFormula(formula).evaluate({
-        'value': value,
-        'previous': previous,
-        'delta': value - previous,
-      });
-    } on FormatException {
-      return value;
-    }
-  }
-
-  int _missingCount(List<Map<String, Object?>> rows) => rows
-      .where(
-        (row) => block.requiredFields.any(
-          (field) => row[field] == null || row[field]?.toString().trim().isEmpty == true,
-        ),
-      )
-      .length;
+  List<Map<String,Object?>> _preparedRows(PeriodReportData source)=>prepareReportRows(source,block);
 
   Future<void> _showSources(
     BuildContext context,
@@ -614,33 +583,7 @@ class _CustomReportBlock extends StatelessWidget {
     );
   }
 
-  double _aggregate(
-    List<Map<String, Object?>> rows,
-    ReportBlockDefinition block,
-  ) {
-    if (block.aggregation == ReportAggregation.count) {
-      return rows.length.toDouble();
-    }
-    final field = block.rowFormula?.trim().isNotEmpty == true
-        ? '_formula'
-        : block.valueField;
-    final values = rows
-        .map((row) => _number(field == null ? null : row[field]))
-        .whereType<double>()
-        .toList();
-    if (values.isEmpty) return 0;
-    return switch (block.aggregation) {
-      ReportAggregation.sum => values.fold<double>(
-        0,
-        (sum, item) => sum + item,
-      ),
-      ReportAggregation.average =>
-        values.fold<double>(0, (sum, item) => sum + item) / values.length,
-      ReportAggregation.minimum => values.reduce(math.min),
-      ReportAggregation.maximum => values.reduce(math.max),
-      ReportAggregation.count => rows.length.toDouble(),
-    };
-  }
+
 }
 
 class _TargetProgress extends StatelessWidget {
@@ -688,84 +631,6 @@ Map<ReportComparison, PeriodReportData> _comparisonData(
   ),
 };
 
-List<Map<String, Object?>> _sourceRows(
-  PeriodReportData data,
-  ReportDataSource source,
-) => switch (source) {
-  ReportDataSource.daily =>
-    data.dailies
-        .map(
-          (item) => <String, Object?>{
-            'date': item.dateInfo.date,
-            'title': item.note.title,
-            'steps': item.steps,
-            'sleep': item.sleep,
-            'calories': item.calories,
-            'done': item.doneCount,
-            '_note': item.note,
-          },
-        )
-        .toList(),
-  ReportDataSource.training => data.trainings.map((item) {
-    final metrics = _map(item.note.frontmatter['metrics']);
-    final assessment = _map(item.note.frontmatter['assessment']);
-    return <String, Object?>{
-      'date': item.dateInfo.date,
-      'title': item.note.title,
-      'sport': _sportName(item.note),
-      ...metrics,
-      ...assessment,
-      '_note': item.note,
-    };
-  }).toList(),
-  ReportDataSource.task =>
-    data.tasks
-        .map(
-          (item) => <String, Object?>{
-            'date': item.dateInfo.date,
-            'title': item.name,
-            'completed': item.completed,
-            'project': item.projects.join(', '),
-            'hours': item.hours,
-            'kind': item.kind,
-            '_note': item.note,
-          },
-        )
-        .toList(),
-  ReportDataSource.note =>
-    data.notes
-        .map(
-          (item) => <String, Object?>{
-            'date': item.dateInfo.date,
-            'title': item.note.title,
-            'area': item.area,
-            'date_source': item.dateInfo.source,
-            '_note': item.note,
-          },
-        )
-        .toList(),
-  ReportDataSource.habit =>
-    data.habits
-        .map(
-          (item) => <String, Object?>{
-            'date': item.date,
-            'title': item.name,
-            'completed': item.completed,
-          },
-        )
-        .toList(),
-  ReportDataSource.done =>
-    data.doneItems
-        .map(
-          (item) => <String, Object?>{
-            'date': item.date,
-            'title': item.text,
-            '_note': item.note,
-          },
-        )
-        .toList(),
-};
-
 List<String> _defaultFields(ReportDataSource source) => switch (source) {
   ReportDataSource.daily => const [
     'date',
@@ -793,21 +658,6 @@ List<String> _defaultFields(ReportDataSource source) => switch (source) {
   ReportDataSource.habit => const ['date', 'title', 'completed'],
   ReportDataSource.done => const ['date', 'title'],
 };
-
-bool _matches(Map<String, Object?> row, ReportFilter filter) {
-  final actual = row[filter.field];
-  final expected = filter.value;
-  return switch (filter.operator) {
-    'notEquals' => actual?.toString() != expected?.toString(),
-    'contains' => actual.toString().toLowerCase().contains(
-      expected.toString().toLowerCase(),
-    ),
-    'greater' => (_number(actual) ?? 0) > (_number(expected) ?? 0),
-    'less' => (_number(actual) ?? 0) < (_number(expected) ?? 0),
-    'notEmpty' => actual != null && actual.toString().trim().isNotEmpty,
-    _ => actual?.toString().toLowerCase() == expected?.toString().toLowerCase(),
-  };
-}
 
 String _displayField(Object? value) {
   if (value == null || value.toString().isEmpty) return '—';
@@ -1539,6 +1389,18 @@ class _Series {
   final Color color;
 }
 
+List<FlSpot> _reportLineSpots(List<double?> values){
+  final result=<FlSpot>[];
+  var gap=false;
+  for(var i=0;i<values.length;i++){
+    final value=values[i];
+    if(value==null){gap=result.isNotEmpty;continue;}
+    if(gap)result.add(FlSpot.nullSpot);
+    result.add(FlSpot(i.toDouble(),value));gap=false;
+  }
+  return result;
+}
+
 class _LineChartCard extends StatelessWidget {
   const _LineChartCard({
     required this.title,
@@ -1553,7 +1415,7 @@ class _LineChartCard extends StatelessWidget {
   Widget build(BuildContext context) => _ChartFrame(
     title: title,
     legend: series,
-    child: LineChart(
+    child: series.every((item)=>item.values.every((value)=>value==null))?const Center(child:Text('Нет измерений')):LineChart(
       LineChartData(
         minX: 0,
         maxX: math.max(0, labels.length - 1).toDouble(),
@@ -1561,14 +1423,10 @@ class _LineChartCard extends StatelessWidget {
         borderData: FlBorderData(show: false),
         gridData: const FlGridData(show: true),
         titlesData: _titles(labels),
-        lineBarsData: series
+        lineBarsData: series.where((item)=>item.values.any((value)=>value!=null))
             .map(
               (item) => LineChartBarData(
-                spots: [
-                  for (var index = 0; index < item.values.length; index++)
-                    if (item.values[index] != null)
-                      FlSpot(index.toDouble(), item.values[index]!),
-                ],
+                spots: _reportLineSpots(item.values),
                 color: item.color,
                 barWidth: 3,
                 isCurved: true,
@@ -1604,9 +1462,14 @@ class _BarChartCard extends StatelessWidget {
   Widget build(BuildContext context) => _ChartFrame(
     title: title,
     legend: series,
-    child: BarChart(
+    child: series.every((item)=>item.values.every((value)=>value==null))?const Center(child:Text('Нет измерений')):BarChart(
       BarChartData(
         maxY: maxY,
+        barTouchData: BarTouchData(touchTooltipData:BarTouchTooltipData(getTooltipItem:(group,groupIndex,rod,rodIndex){
+          final values=series[rodIndex].values;
+          if(groupIndex>=values.length||values[groupIndex]==null)return null;
+          return BarTooltipItem(_format(values[groupIndex]),const TextStyle(color:Colors.white));
+        })),
         borderData: FlBorderData(show: false),
         gridData: const FlGridData(show: true),
         titlesData: _titles(labels),
@@ -1621,7 +1484,7 @@ class _BarChartCard extends StatelessWidget {
                     toY: item.values.length > index
                         ? item.values[index] ?? 0
                         : 0,
-                    color: item.color,
+                    color: item.values.length>index&&item.values[index]!=null?item.color:Colors.transparent,
                     width: math
                         .max(4, math.min(16, 28 / math.max(1, series.length)))
                         .toDouble(),

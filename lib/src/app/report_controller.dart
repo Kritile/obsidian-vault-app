@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../core/vault/period_report_data.dart';
 import '../core/vault/report_layout.dart';
+import '../core/vault/report_metrics.dart';
 import '../core/vault/vault_models.dart';
 import '../core/vault/report_service.dart';
 import '../shared/app_log.dart';
@@ -246,153 +247,14 @@ ${layout.encode()}
     ReportBlockDefinition block,
     ReportPeriod period,
   ) {
-    final current = _metricRows(block, build(period));
-    final comparison = block.comparison == ReportComparison.none
-        ? const <Map<String, Object?>>[]
-        : _metricRows(
-            block,
-            build(comparisonPeriod(period, block.comparison)),
-          );
-    final raw = _aggregateMetric(current, block);
-    final previous = _aggregateMetric(comparison, block);
-    var value = raw;
-    final formula = block.metricFormula?.trim();
-    if (formula != null && formula.isNotEmpty) {
-      try {
-        value = ReportFormula(formula).evaluate({
-          'value': raw,
-          'previous': previous,
-          'delta': raw - previous,
-        });
-      } on FormatException {
-        value = raw;
-      }
-    }
-    final missing = current
-        .where(
-          (row) => block.requiredFields.any(
-            (field) =>
-                row[field] == null || row[field]?.toString().trim().isEmpty == true,
-          ),
-        )
-        .length;
-    return ReportMetricSnapshot(
-      value: value,
-      previous: previous,
-      missingRows: missing,
-    );
+    final rows=prepareReportRows(build(period),block);
+    final raw=aggregateReportRows(rows,block);
+    final previous=block.comparison==ReportComparison.none?null:
+        aggregateReportRows(prepareReportRows(build(comparisonPeriod(period,block.comparison)),block),block);
+    return ReportMetricSnapshot(value:evaluateReportMetric(block,raw,previous),
+      previous:previous,missingRows:missingReportRows(rows,block));
   }
 
-  List<Map<String, Object?>> _metricRows(
-    ReportBlockDefinition block,
-    PeriodReportData data,
-  ) {
-    final rows = switch (block.source ?? ReportDataSource.daily) {
-      ReportDataSource.daily => data.dailies
-          .map(
-            (item) => <String, Object?>{
-              'steps': item.steps,
-              'sleep': item.sleep,
-              'calories': item.calories,
-              'done': item.doneCount,
-            },
-          )
-          .toList(),
-      ReportDataSource.training => data.trainings
-          .map(
-            (item) => <String, Object?>{
-              'duration': _number(
-                _map(item.note.frontmatter['metrics'])['duration'],
-              ),
-              'load': _number(
-                _map(item.note.frontmatter['assessment'])['load'],
-              ),
-              ...item.note.frontmatter,
-            },
-          )
-          .toList(),
-      ReportDataSource.task => data.tasks
-          .map(
-            (item) => <String, Object?>{
-              'hours': item.hours,
-              'completed': item.completed,
-              'project': item.projects.join(', '),
-            },
-          )
-          .toList(),
-      ReportDataSource.note => data.notes
-          .map(
-            (item) => <String, Object?>{'area': item.area, 'title': item.note.title},
-          )
-          .toList(),
-      ReportDataSource.habit => data.habits
-          .map(
-            (item) => <String, Object?>{
-              'name': item.name,
-              'completed': item.completed,
-            },
-          )
-          .toList(),
-      ReportDataSource.done => data.doneItems
-          .map((item) => <String, Object?>{'text': item.text})
-          .toList(),
-    };
-    return rows.where((row) {
-      return block.filters.every((filter) {
-        final left = row[filter.field];
-        final right = filter.value;
-        return switch (filter.operator) {
-          'notEquals' => left?.toString() != right?.toString(),
-          'contains' => left
-              .toString()
-              .toLowerCase()
-              .contains(right.toString().toLowerCase()),
-          'greater' => (_number(left) ?? 0) > (_number(right) ?? 0),
-          'less' => (_number(left) ?? 0) < (_number(right) ?? 0),
-          _ => left?.toString() == right?.toString(),
-        };
-      });
-    }).map((row) {
-      final formula = block.rowFormula?.trim();
-      if (formula == null || formula.isEmpty) return row;
-      try {
-        return {...row, '_formula': ReportFormula(formula).evaluate(row)};
-      } on FormatException {
-        return {...row, '_formula': 0.0};
-      }
-    }).toList(growable: false);
-  }
-
-  double _aggregateMetric(
-    List<Map<String, Object?>> rows,
-    ReportBlockDefinition block,
-  ) {
-    if (block.aggregation == ReportAggregation.count) return rows.length.toDouble();
-    final field = block.rowFormula?.trim().isNotEmpty == true
-        ? '_formula'
-        : block.valueField;
-    final values = rows
-        .map((row) => _number(row[field]))
-        .whereType<double>()
-        .toList(growable: false);
-    if (values.isEmpty) return 0;
-    return switch (block.aggregation) {
-      ReportAggregation.count => rows.length.toDouble(),
-      ReportAggregation.sum => values.fold<double>(0, (sum, item) => sum + item),
-      ReportAggregation.average =>
-        values.fold<double>(0, (sum, item) => sum + item) / values.length,
-      ReportAggregation.minimum => values.reduce((a, b) => a < b ? a : b),
-      ReportAggregation.maximum => values.reduce((a, b) => a > b ? a : b),
-    };
-  }
-
-  Map<String, Object?> _map(Object? value) => value is Map
-      ? Map<String, Object?>.from(value)
-      : const <String, Object?>{};
-
-  double? _number(Object? value) => value is num
-      ? value.toDouble()
-      : double.tryParse(value?.toString().replaceAll(',', '.') ?? '');
 }
 
 class ReportMetricSnapshot {
@@ -402,8 +264,8 @@ class ReportMetricSnapshot {
     required this.missingRows,
   });
 
-  final double value;
-  final double previous;
+  final double? value;
+  final double? previous;
   final int missingRows;
 }
 
