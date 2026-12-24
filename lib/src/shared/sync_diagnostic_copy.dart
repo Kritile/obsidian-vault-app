@@ -14,13 +14,13 @@ class SyncDiagnosticCopy extends StatelessWidget {
     onPressed:()async{
       try{
         await Clipboard.setData(ClipboardData(text:summary.safeText));
-        if(context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content:Text('Диагностика скопирована без личных данных')),
-        );
+        if(context.mounted){
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Диагностика скопирована без личных данных')));
+        }
       }catch(_){
-        if(context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content:Text('Не удалось скопировать диагностику')),
-        );
+        if(context.mounted){
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Не удалось скопировать диагностику')));
+        }
       }
     },
   );
