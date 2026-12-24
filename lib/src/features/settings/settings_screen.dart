@@ -76,6 +76,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               active: profile.id == session.activeProfileId,
               busy: session.busy,
               onSelect: () => _switch(profile),
+              onOpenCache: () => _openCachedProfile(profile),
               onEdit: () => _editProfile(profile),
               onCopy: () => _copyProfileTemplate(profile),
               onDelete: () => _deleteProfile(profile),
@@ -371,7 +372,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final force = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Не удалось синхронизировать'),
+          title: const Text('Не удалось открыть с синхронизацией'),
           content: const Text(
             'Можно открыть отдельное локальное хранилище. '
             'Несинхронизированные данные WebDAV останутся в прежнем кеше.',
@@ -397,6 +398,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _switch(WebDavProfile profile) async {
     final controller = ref.read(sessionControllerProvider);
+    final original=controller.activeProfileId;
     try {
       await controller.switchWebDavProfile(profile.id);
     } catch (error) {
@@ -406,7 +408,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         builder: (context) => AlertDialog(
           title: const Text('Не удалось синхронизировать'),
           content: Text(
-            '$error\n\nЛокальные изменения останутся в кеше текущего профиля.',
+            '$error\n\nМожно открыть локальный кеш, пропустив начальный сетевой обмен. Локальные изменения останутся в своём профиле; кеш выбранного профиля может быть неполным.',
           ),
           actions: [
             TextButton(
@@ -415,16 +417,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Переключить без синхронизации'),
+              child: const Text('Открыть кеш'),
             ),
           ],
         ),
       );
-      if (force == true) {
-        await controller.switchWebDavProfile(profile.id, syncCurrent: false);
+      if (force == true && mounted && controller.activeProfileId==original) {
+        await _openCachedProfile(profile);
       }
     }
     _refreshUsage();
+  }
+
+  Future<void> _openCachedProfile(WebDavProfile profile) async {
+    final session=ref.read(sessionControllerProvider);
+    if(session.locked||session.busy||session.activeProfileId==profile.id)return;
+    try {
+      await session.switchWebDavProfile(profile.id,syncCurrent:false);
+      if(mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content:Text('Открыт локальный кеш. Начальный обмен пропущен; очередь отправки может повторяться в фоне.')));
+      }
+    } catch(error) {
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось открыть кеш: $error')));
+    }
+    if(mounted)_refreshUsage();
   }
 
   Future<void> _copyProfileTemplate(WebDavProfile selected) async {
@@ -681,6 +698,7 @@ class _ProfileCard extends StatelessWidget {
     required this.active,
     required this.busy,
     required this.onSelect,
+    required this.onOpenCache,
     required this.onEdit,
     required this.onCopy,
     required this.onDelete,
@@ -689,6 +707,7 @@ class _ProfileCard extends StatelessWidget {
   final bool active;
   final bool busy;
   final VoidCallback onSelect;
+  final VoidCallback onOpenCache;
   final VoidCallback onEdit;
   final VoidCallback onCopy;
   final VoidCallback onDelete;
@@ -722,15 +741,18 @@ class _ProfileCard extends StatelessWidget {
       isThreeLine: true,
       onTap: active || busy ? null : onSelect,
       trailing: PopupMenuButton<String>(
+        enabled: !busy,
         onSelected: (value) {
-          if (value == 'edit') { onEdit(); }
+          if (value == 'cache') { onOpenCache(); }
+          else if (value == 'edit') { onEdit(); }
           else if (value == 'copy') { onCopy(); }
           else if (value == 'delete') { onDelete(); }
         },
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'edit', child: Text('Изменить')),
-          PopupMenuItem(value: 'copy', child: Text('Копировать настройки (без пароля)')),
-          PopupMenuItem(value: 'delete', child: Text('Удалить')),
+        itemBuilder: (_) => [
+          if(!active) const PopupMenuItem(value:'cache',child:Text('Открыть кеш без начальной синхронизации')),
+          const PopupMenuItem(value: 'edit', child: Text('Изменить')),
+          const PopupMenuItem(value: 'copy', child: Text('Копировать настройки (без пароля)')),
+          const PopupMenuItem(value: 'delete', child: Text('Удалить')),
         ],
       ),
     ),
