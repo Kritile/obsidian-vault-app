@@ -404,7 +404,8 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                               for(final note in targetOptions)DropdownMenuItem(value:note.document.path,
                                 child:Text(_journalTargetLabel(note),maxLines:1,overflow:TextOverflow.ellipsis))],
                             onChanged:(value)=>setState(()=>journalTarget=value??''))),
-                        DropdownButton<String>(
+                        SizedBox(width:filterWidth,child:DropdownButton<String>(
+                          isExpanded:true,
                           value: eventKinds.contains(journalAction)
                               ? journalAction
                               : '',
@@ -414,11 +415,11 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                               child: Text('Все действия'),
                             ),
                             for (final kind in eventKinds)
-                              DropdownMenuItem(value: kind, child: Text(kind)),
+                              DropdownMenuItem(value: kind, child: Text(kind,maxLines:1,overflow:TextOverflow.ellipsis)),
                           ],
                           onChanged: (v) =>
                               setState(() => journalAction = v ?? ''),
-                        ),
+                        )),
                         OutlinedButton.icon(
                           icon: const Icon(Icons.date_range),
                           label: Text(
@@ -448,7 +449,8 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                         Text('${journalFiltered.length} событий'),
                       ] else ...[
                         if (s.groupKey.isNotEmpty)
-                          DropdownButton<String>(
+                          SizedBox(width:filterWidth,child:DropdownButton<String>(
+                            isExpanded:true,
                             value: groups.contains(filter) ? filter : '',
                             items: [
                               const DropdownMenuItem(
@@ -465,7 +467,7 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                                 ),
                             ],
                             onChanged: (x) => setState(() => filter = x ?? ''),
-                          ),
+                          )),
                         DropdownButton<String>(
                           value: sort,
                           items: ['Название', 'Я–А', 'Недавние']
