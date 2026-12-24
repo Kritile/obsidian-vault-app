@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
+import '../../core/vault/life_history_cache.dart';
 import '../../core/vault/care_batch_service.dart';
 import 'care_batch_dialog.dart';
 import 'plant_batch_dialog.dart';
@@ -272,11 +273,12 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
   bool compact = false, showJournal = false;
   String journalAction = '';
   DateTimeRange? journalRange;
+  final _history=LifeHistoryCache();
   @override
   Widget build(BuildContext context) {
     final idx = ref.watch(vaultControllerProvider).index,
         s = widget.section,
-        events = lifeHistory(idx.notes),
+        events = _history.read(idx,const []),
         motion = ref.watch(settingsControllerProvider).motionPreference;
     final all = idx.notes.where(s.includes).toList();
     final reading = s.key == 'books' ? latestReadingProgress(idx.notes, DateTime.now()) : const <String,ReadingProgressRecord>{};
@@ -289,6 +291,9 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
         .toList();
     final eventKinds =
         journal.map((e) => e.title.split(' · ').first).toSet().toList()..sort();
+    if(journalAction.isNotEmpty&&!eventKinds.contains(journalAction))journalAction='';
+    final byPath=<String,List<LifeEvent>>{};
+    for(final event in journal){byPath.putIfAbsent(event.path,()=>[]).add(event);}
     final journalFiltered = journal.where((e) {
       final d = DateTime(e.date.year, e.date.month, e.date.day);
       return (journalAction.isEmpty ||
@@ -302,13 +307,14 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
             e.path,
           ].join(' ').toLowerCase().contains(query.toLowerCase().trim());
     }).toList();
-    final groups = all.map((n) => _recentGroup(s, n, events)).toSet().toList()
-      ..sort();
+    final groupByPath={for(final n in all)n.document.path:_recentGroup(s,n,byPath[n.document.path]??const [])};
+    final groups = groupByPath.values.toSet().toList()..sort();
+    if(filter.isNotEmpty&&!groups.contains(filter))filter='';
     final needle = query.trim().toLowerCase();
     final shown = all
         .where(
           (n) =>
-              (filter.isEmpty || _recentGroup(s, n, events) == filter) &&
+              (filter.isEmpty || groupByPath[n.document.path] == filter) &&
               [
                 lifeTitle(n),
                 ...s.fields.map((k) => lifeText(lifeField(n, k))),
@@ -487,9 +493,7 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                       itemBuilder: (context, i) {
                         final n = shown[i];
                         final progress = reading[n.document.path];
-                        final last = journal
-                            .where((e) => e.path == n.document.path)
-                            .firstOrNull;
+                        final last = byPath[n.document.path]?.firstOrNull;
                         String photo = _photo(n);
                         if (photo.isEmpty && s.key == 'arachnids') {
                           final species = idx.resolveLink(
