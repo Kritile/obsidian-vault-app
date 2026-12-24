@@ -21,12 +21,18 @@ void main(){
     expect(tester.widgetList<CheckboxListTile>(find.byType(CheckboxListTile)).every((tile)=>tile.value!=true),isTrue);
     final submit=find.widgetWithText(FilledButton,'Отметить');
     expect(tester.widget<FilledButton>(submit).onPressed,isNull);
-    await tester.tap(find.widgetWithText(CheckboxListTile,'Track a'));
-    await tester.tap(find.widgetWithText(CheckboxListTile,'Track b'));
-    await tester.pumpAndSettle();await tester.tap(submit);await tester.pumpAndSettle();
+    final search=find.byType(TextField);
+    for(final title in ['Track a','Track b']){
+      await tester.ensureVisible(search);await tester.enterText(search,title);await tester.pumpAndSettle();
+      final select=find.text('Выбрать видимые');
+      await tester.ensureVisible(select);await tester.pumpAndSettle();await tester.tap(select);await tester.pumpAndSettle();
+    }
+    await tester.enterText(search,'');await tester.pumpAndSettle();
+    await tester.ensureVisible(submit);await tester.pumpAndSettle();await tester.tap(submit);await tester.pumpAndSettle();
     expect(attempts.single,['a','b']);
     expect(tester.widget<CheckboxListTile>(find.widgetWithText(CheckboxListTile,'Track a')).onChanged,isNull);
-    await tester.tap(find.text('Отметить оставшиеся'));await tester.pumpAndSettle();
+    final retry=find.text('Отметить оставшиеся');
+    await tester.ensureVisible(retry);await tester.pumpAndSettle();await tester.tap(retry);await tester.pumpAndSettle();
     expect(attempts.last,['b']);
     expect(find.byType(MusicBatchStatusEditor),findsNothing);
     expect(tester.takeException(),isNull);
