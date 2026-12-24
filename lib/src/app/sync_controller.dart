@@ -44,7 +44,8 @@ class SyncController extends ChangeNotifier {
   bool get busy => _pendingOperations > 0;
   final _fullSyncStops=<SyncStopSignal>[];
   bool get fullSyncActive=>_fullSyncStops.isNotEmpty;
-  bool get lastFullSyncCancelled=>false;
+  bool _lastFullSyncCancelled=false;
+  bool get lastFullSyncCancelled=>_lastFullSyncCancelled;
   bool get fullSyncStopping=>_fullSyncStops.any((signal)=>signal.requested);
   void stopFullSync(){
     for(final signal in _fullSyncStops){signal.request();}
@@ -168,10 +169,12 @@ class SyncController extends ChangeNotifier {
     if (engine == null) return;
     final stop=SyncStopSignal();
     _fullSyncStops.add(stop);
+    _lastFullSyncCancelled=false;
     try {
       await _run('Синхронизация', () async {
         final result = await engine.synchronize(stop:stop);
         if (_disposed || !identical(_engine, engine)) return;
+        _lastFullSyncCancelled=result.cancelled;
         if(result.cancelled){
           final combined={for(final item in conflicts)item.path:item,
             for(final item in result.conflicts)item.path:item};
@@ -593,6 +596,7 @@ class SyncController extends ChangeNotifier {
   }
 
   void resetForProfile(String message) {
+    _lastFullSyncCancelled=false;
     conflicts = const [];
     syncMessage = message;
     error = null;

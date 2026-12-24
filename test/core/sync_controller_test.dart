@@ -33,6 +33,7 @@ void main() {
     expect(controller.busy,isFalse);
     expect(controller.fullSyncActive,isFalse);
     expect(controller.syncMessage,contains('Остановлено'));
+    expect(controller.lastFullSyncCancelled,isTrue);
     expect(reports,0);expect(lastSync,0);
     await controller.close();controller.dispose();
   });
