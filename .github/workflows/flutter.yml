@@ -26,6 +26,8 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
+      - name: Test coverage reporting tool
+        run: python3 -m unittest discover -s scripts/tests -p 'test_coverage_summary.py'
       - run: flutter test
 
   release-android:

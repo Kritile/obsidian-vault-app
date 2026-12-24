@@ -1,0 +1,2 @@
+# CI coverage baseline
+Normal Flutter CI records actual LCOV line coverage for app code and reports total and subsystems. Merge duplicate line records by source+line, exclude generated and dependency/test files, include uncovered files for focus. Save lcov and Markdown artifact; no arbitrary threshold until baseline reviewed. Bootstrap with standard-library Python tests. Release workflow remains independent.
