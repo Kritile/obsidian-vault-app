@@ -1,7 +1,6 @@
 import { BasePage } from '@zeppos/zml/base-page'
 import { createWidget,deleteWidget,widget,align,text_style } from '@zos/ui'
 import { LocalStorage } from '@zos/storage'
-import { setTimeout,clearTimeout } from '@zos/timer'
 import {
   createState,loadState,bindPairing,enqueueHealth,enqueueOperation,
   normalizeHealth,buildRequest,applyReply,effectiveTasks,pendingHistory
@@ -21,12 +20,6 @@ function requestId(){
 }
 function timeNow(){return new Date().toISOString()}
 function countPending(s){return s ? s.operations.length+s.health.length : 0}
-function withTimeout(promise,ms){
-  return new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>reject(new Error('Нет ответа')),ms)
-    promise.then(value=>{clearTimeout(timer);resolve(value)},()=>{clearTimeout(timer);reject(new Error('Нет связи'))})
-  })
-}
 function showMetric(value,suffix){
   return value===undefined||value===null?'—':String(value)+(suffix||'')
 }
@@ -41,6 +34,7 @@ Page(BasePage({
     this.collectionId=null
     this.confirm=null
     this.busy=false
+    this.probeTimer=null
     this.message='Готово'
     this.healthPreview=null
     this.s=null
@@ -60,6 +54,7 @@ Page(BasePage({
   build(){this.render()},
   onDestroy(){
     this.alive=false
+    if(this.probeTimer!==null){clearTimeout(this.probeTimer);this.probeTimer=null}
     this.widgets=[]
   },
   persist(next){
@@ -158,6 +153,31 @@ Page(BasePage({
     this.healthPreview=sample
     return queued
   },
+  startProbe(){
+    if(!this.alive || this.busy || !this.s) return
+    this.busy=true
+    // Do not delete the active native button or start a BLE request inside its callback.
+    this.probeTimer=setTimeout(()=>{
+      this.probeTimer=null
+      if(!this.alive){this.busy=false;return}
+      this.mode='probe'
+      this.message='Проверка...'
+      this.render()
+      void this.probeConnection()
+    },100)
+  },
+  async probeConnection(){
+    try{
+      // One config-only request, no vault/sensor reads, no state writes, no retry.
+      const config=await this.request({method:'config',params:{}},{timeout:8000})
+      if(!this.alive) return
+      this.message=config&&config.ok===true?'Связь подтверждена':'Связь есть. Проверьте Zepp'
+    }catch(_){this.message='Нет ответа'}
+    finally{
+      this.busy=false
+      if(this.alive) this.render()
+    }
+  },
   async sync(){
     if(this.busy || !this.s) return
     this.mode='sync'
@@ -166,7 +186,7 @@ Page(BasePage({
     this.render()
     try{
       // Watch initiates every exchange, only a one-shot transfer when requested.
-      const config=await withTimeout(this.request({method:'config',params:{}}),20000)
+      const config=await this.request({method:'config',params:{}},{timeout:20000})
       if(!this.alive) return
       if(!config || config.ok!==true){
         this.message=config&&config.error?config.error:'Настройте Zepp'
@@ -184,7 +204,7 @@ Page(BasePage({
         const request=buildRequest(this.s,requestId())
         this.message='Обмен '+(i+1)+' / 3'
         this.render()
-        const result=await withTimeout(this.request({method:'sync',params:{pairingId:this.s.pairingId,request}}),30000)
+        const result=await this.request({method:'sync',params:{pairingId:this.s.pairingId,request}},{timeout:30000})
         if(!this.alive) return
         if(!result || result.ok!==true){
           this.message=result&&result.error?result.error:'Мост недоступен'
@@ -220,7 +240,14 @@ Page(BasePage({
       this.button('Коллекции  '+s.snapshot.collections.length,176,55,()=>this.go('collections'),COLORS.card,360,24)
       this.button('Лог жизни',241,55,()=>this.go('life'),COLORS.card,360,24)
       this.button('Здоровье',306,55,()=>this.go('health'),COLORS.card,310,24)
-      this.button('Синхр.  '+countPending(s),374,48,()=>this.sync(),COLORS.primary,250,22)
+      this.button('Проверка связи',374,48,()=>this.startProbe(),COLORS.primary,250,22)
+      return
+    }
+    if(this.mode==='probe'){
+      this.header('Тест связи','Без Vault и здоровья')
+      this.text(this.message,141,100,25,COLORS.text,310,true)
+      this.text('Один запрос. Без записи данных.',251,64,20,COLORS.muted,310,true)
+      if(!this.busy) this.back('home')
       return
     }
     if(this.mode==='sync'){

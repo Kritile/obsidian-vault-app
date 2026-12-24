@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync,existsSync } from 'node:fs'
 
-test('manifest targets only GTR 4 API 3.6 and all module paths exist',()=>{
+test('manifest targets only GTR 4 API 3.5 and all module paths exist',()=>{
   const base=new URL('../',import.meta.url)
   const cfg=JSON.parse(readFileSync(new URL('app.json',base)))
-  assert.equal(cfg.runtime.apiVersion.minVersion,'3.6')
+  assert.deepEqual(cfg.runtime.apiVersion,{compatible:'3.5',target:'3.5',minVersion:'3.5'})
   const target=cfg.targets['gtr-4']
   assert.equal(target.designWidth,466)
   assert.deepEqual(target.platforms.map(p=>p.deviceSource).sort(),[7864577,7930112,7930113])

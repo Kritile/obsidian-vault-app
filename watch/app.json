@@ -4,12 +4,12 @@
     "appId": 61940283,
     "appName": "Vellum Watch",
     "appType": "app",
-    "version": { "code": 21, "name": "0.17.1" },
+    "version": { "code": 22, "name": "0.17.2" },
     "icon": "icon.png",
     "vender": "Vellum",
     "description": "Lightweight offline companion for Vellum"
   },
-  "runtime": { "apiVersion": { "compatible": "3.6", "target": "3.6", "minVersion": "3.6" } },
+  "runtime": { "apiVersion": { "compatible": "3.5", "target": "3.5", "minVersion": "3.5" } },
   "permissions": [
     "data:os.device.info",
     "device:os.local_storage",

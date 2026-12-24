@@ -142,3 +142,35 @@ test('pending outbox can be inspected offline without changing immutable operati
   assert.equal(p.mode,'life')
   p.onDestroy()
 })
+
+test('diagnostic button defers a single bounded configuration request and does not change stored data',async()=>{
+  seed()
+  const p=mount()
+  const before=storage.get(KEY)
+  const requests=[]
+  p.request=async(request,options)=>{requests.push({request,options});return {ok:true,pairingId:'pair-a',healthEnabled:true}}
+  click('Проверка связи')
+  assert.equal(requests.length,0,'BLE must not start within native button callback')
+  click('Проверка связи')
+  await new Promise(resolve=>setTimeout(resolve,250))
+  assert.deepEqual(requests,[{request:{method:'config',params:{}},options:{timeout:8000}}])
+  assert.equal(storage.get(KEY),before,'diagnostic must not persist pairing, health, or vault data')
+  assert.ok(visible('Связь подтверждена'))
+  assert.equal(p.busy,false)
+  p.onDestroy()
+})
+
+test('diagnostic reports failed config without retry or persistence',async()=>{
+  seed()
+  const p=mount()
+  const before=storage.get(KEY)
+  let calls=0
+  p.request=async()=>{calls++;throw new Error('test disconnected')}
+  click('Проверка связи')
+  await new Promise(resolve=>setTimeout(resolve,250))
+  assert.equal(calls,1)
+  assert.equal(storage.get(KEY),before)
+  assert.ok(visible('Нет ответа'))
+  assert.equal(p.busy,false)
+  p.onDestroy()
+})
