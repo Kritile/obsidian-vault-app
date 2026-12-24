@@ -6,7 +6,6 @@ import '../../app/sync_controller.dart';
 import '../../app/vault_controller.dart';
 import '../crypto/encrypted_object_store.dart';
 import 'life_hub.dart';
-import 'vault_models.dart';
 
 class MusicBatchResult {
   const MusicBatchResult({required this.completed,required this.remaining,this.error});
