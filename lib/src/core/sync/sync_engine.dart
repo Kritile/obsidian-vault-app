@@ -335,7 +335,7 @@ class SyncEngine {
     unawaited(operation.future.then<void>((_) {}, onError: (_, _) {}));
   }
 
-  Future<void> retryPending({bool automatic = false}) async {
+  Future<void> retryPending({bool automatic = false,DateTime? now}) async {
     if (_closed) return;
     await _loadOutbox();
     for (final entry in [..._outbox.values]) {

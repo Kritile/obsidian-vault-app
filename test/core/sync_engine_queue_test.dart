@@ -14,6 +14,32 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('automatic retry respects persisted backoff while manual retry bypasses it',()async{
+    final local=_MemoryVault()..put('note.md','draft');
+    final store=_MemoryStore(),failing=_FailingWebDav();
+    final engine=SyncEngine(local:local,store:store,remote:failing);
+    await expectLater(engine.synchronizeFile('note.md'),throwsA(isA<DioException>()));
+    final failure=engine.queue.single;
+    expect(failure.attempts,1);
+    await engine.retryPending(automatic:true,now:failure.updatedAt);
+    expect(engine.queue.single.state,SyncQueueState.error);
+    expect(engine.queue.single.attempts,1);
+    await engine.retryPending(automatic:true,now:failure.updatedAt.add(const Duration(seconds:31)));
+    await engine.close();
+    expect(engine.queue.single.attempts,2);
+    final secondFailure=engine.queue.single;
+    final recovered=_FakeWebDav();
+    final second=SyncEngine(local:local,store:store,remote:recovered);
+    await second.retryPending(automatic:true,now:secondFailure.updatedAt.add(const Duration(seconds:31)));
+    expect(second.queue.single.attempts,2);
+    // The user explicitly retries when internet is back.
+    await second.retryPending(automatic:false,now:secondFailure.updatedAt);
+    await second.close();
+    expect(second.queue,isEmpty);
+    expect(utf8.decode(recovered.values['note.md']!),'draft');
+  });
+
+
   test('queued upload followed by explicit delete persists the delete, not a stale upload', () async {
     final local = _MemoryVault()..put('note.md','original');
     final remote = _FakeWebDav()..put('note.md','original');
