@@ -11,6 +11,7 @@ import 'package:pavel_vault/src/core/markdown/obsidian_parser.dart';
 import 'package:pavel_vault/src/core/tasks/task_models.dart';
 import 'package:pavel_vault/src/core/tasks/task_notification_service.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
+import 'package:pavel_vault/src/core/vault/life_hub.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 class _BoundarySync extends SyncController {
@@ -56,6 +57,22 @@ Future<({VaultController vault,_BoundarySync sync,TaskController controller})> _
 }
 
 void main() {
+
+  test('Life Log preserves actual task completion and reopen transitions without repeating no-op clicks',()async{
+    final f=await _boundaryFixture();
+    await f.vault.saveLocal('Tasks/Lifecycle.md',_task(id:'life',title:'Lifecycle'));
+    await f.controller.setComplete(f.controller.tasks.single,true);
+    await f.controller.setComplete(f.controller.tasks.single,true);
+    await f.controller.setStatusId(f.controller.tasks.single,'todo');
+    await f.controller.setStatusId(f.controller.tasks.single,'in-progress');
+    await f.controller.setComplete(f.controller.tasks.single,true);
+    final events=lifeHistory(f.vault.index.notes).where((e)=>e.path=='Tasks/Lifecycle.md').toList();
+    expect(events.where((e)=>e.title.startsWith('Завершена задача')).length,2);
+    expect(events.where((e)=>e.title.startsWith('Возобновлена задача')).length,1);
+    expect(events.every((e)=>e.hasTime),isTrue);
+    expect(f.controller.tasks.single.note.frontmatter['completed_at'],isNotNull);
+  });
+
   test('task status mutation refuses a newer edit at the actual save boundary',()async{
     final f=await _boundaryFixture();
     await f.vault.saveLocal('Tasks/Task.md',_task(id:'task',title:'Task'));

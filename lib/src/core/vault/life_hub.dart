@@ -641,14 +641,25 @@ List<LifeEvent> lifeHistory(
     }
     if (type == 'task' || n.type == VaultEntityType.task) {
       add(_event('task', 'Создана задача · $title', p, f['created']));
-      add(
-        _event(
-          'task',
-          'Завершена задача · $title',
-          p,
-          f['completed_at'] ?? f['completion_date'] ?? f['completion'],
-        ),
-      );
+      final lifecycle = <LifeEvent>[];
+      final raw = f['vellum_task_history'];
+      if (raw is List) {
+        for (final row in raw.whereType<Map>()) {
+          final kind = row['event'];
+          if (kind != 'completed' && kind != 'reopened') continue;
+          final entry = _event('task',kind == 'completed'
+            ? 'Завершена задача · $title' : 'Возобновлена задача · $title',
+            p,row['at']);
+          if (entry == null || lifecycle.any((e)=>e.title==entry.title &&
+              e.date.isAtSameMomentAs(entry.date) && e.hasTime==entry.hasTime)) { continue; }
+          lifecycle.add(entry);
+        }
+      }
+      final legacy = _event('task','Завершена задача · $title',p,
+        f['completed_at'] ?? f['completion_date'] ?? f['completion']);
+      if (legacy != null && !lifecycle.any((e)=>e.title==legacy.title &&
+          e.date.isAtSameMomentAs(legacy.date) && e.hasTime==legacy.hasTime)) { lifecycle.add(legacy); }
+      out.addAll(lifecycle);
       continue;
     }
     if (type == 'specimen' || type == 'plant') {

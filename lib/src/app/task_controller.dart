@@ -226,6 +226,28 @@ ${description?.trim() ?? ''}
     return path;
   }
 
+  // Keep factual task lifecycle transitions in the task's own revision.
+  // A repeated click or a non-completion status change creates no new event.
+  String _recordLifecycle(TaskDefinition task, String source, bool completed) {
+    if (task.completed == completed) return source;
+    final raw = task.note.frontmatter['vellum_task_history'];
+    if (raw != null && raw is! List) {
+      throw StateError('Некорректная история задачи; откройте её для проверки');
+    }
+    final history = raw is List ? List<Object?>.of(raw) : <Object?>[];
+    final legacy = task.note.frontmatter['completed_at'] ??
+        task.note.frontmatter['completion_date'] ?? task.note.frontmatter['completion'];
+    if (legacy != null && legacy.toString().trim().isNotEmpty &&
+        !history.any((row) => row is Map && row['event'] == 'completed' && row['at'].toString() == legacy.toString())) {
+      history.add({'event':'completed','at':legacy.toString()});
+    }
+    final at = DateTime.now().toUtc().toIso8601String();
+    history.add({'event':completed?'completed':'reopened','at':at});
+    source = _vault.parser.updateFrontmatter(source,['vellum_task_history'],history);
+    if (completed) source = _vault.parser.updateFrontmatter(source,['completed_at'],at);
+    return source;
+  }
+
   Future<void> setComplete(
     TaskDefinition task,
     bool complete, {
@@ -241,6 +263,7 @@ ${description?.trim() ?? ''}
     source = _vault.parser.updateFrontmatter(source, [
       'status',
     ], complete ? 'done' : 'todo');
+    source = _recordLifecycle(task, source, complete);
     await _saveRevision(task.note.document,source,store);
     if (!identical(_vault.store, store)) {
       if (complete && task.recurrence != null) {
@@ -279,6 +302,7 @@ ${description?.trim() ?? ''}
     source = _vault.parser.updateFrontmatter(source, [
       'complete',
     ], value == 'done');
+    source = _recordLifecycle(task, source, false);
     await _saveRevision(task.note.document,source,store);
     if (!identical(_vault.store, store)) return;
     await reconcileNotifications();
