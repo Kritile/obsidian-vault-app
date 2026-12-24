@@ -59,6 +59,7 @@ Future<void> openLifeNote(
 }
 
 String _id(ParsedNote n) => lifeText(n.frontmatter['id']);
+String _journalTargetLabel(ParsedNote note)=>_id(note).trim().isEmpty?lifeTitle(note):'${_id(note)} · ${lifeTitle(note)}';
 String _photo(ParsedNote note) =>
     ['photo', 'Фото', 'image', 'cover', 'poster', 'image_link']
         .map((k) => lifeText(note.frontmatter[k]))
@@ -271,7 +272,7 @@ class LifeSectionScreen extends ConsumerStatefulWidget {
 class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
   String query = '', filter = '', sort = 'Название';
   bool compact = false, showJournal = false;
-  String journalAction = '';
+  String journalAction = '', journalSpecies='',journalTarget='';
   DateTimeRange? journalRange;
   final _history=LifeHistoryCache();
   @override
@@ -294,9 +295,19 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
     if(journalAction.isNotEmpty&&!eventKinds.contains(journalAction))journalAction='';
     final byPath=<String,List<LifeEvent>>{};
     for(final event in journal){byPath.putIfAbsent(event.path,()=>[]).add(event);}
+    final speciesByPath={for(final n in all)n.document.path:
+      lifeText(n.frontmatter['species']).trim().isEmpty?'Не указано':lifeText(n.frontmatter['species']).trim()};
+    final speciesOptions=speciesByPath.values.toSet().toList()..sort();
+    if(!speciesOptions.contains(journalSpecies))journalSpecies='';
+    final targetOptions=all.where((n)=>journalSpecies.isEmpty||speciesByPath[n.document.path]==journalSpecies).toList()
+      ..sort((a,b)=>_journalTargetLabel(a).compareTo(_journalTargetLabel(b)));
+    if(!targetOptions.any((n)=>n.document.path==journalTarget))journalTarget='';
+    final filterWidth=(MediaQuery.sizeOf(context).width-24).clamp(0,260).toDouble();
     final journalFiltered = journal.where((e) {
       final d = DateTime(e.date.year, e.date.month, e.date.day);
-      return (journalAction.isEmpty ||
+      return (journalSpecies.isEmpty||speciesByPath[e.path]==journalSpecies)&&
+          (journalTarget.isEmpty||e.path==journalTarget)&&
+          (journalAction.isEmpty ||
               e.title.split(' · ').first == journalAction) &&
           (journalRange == null ||
               (!d.isBefore(journalRange!.start) &&
@@ -379,7 +390,22 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       if (showJournal) ...[
-                        DropdownButton<String>(
+                        if(s.key=='arachnids')
+                          SizedBox(width:filterWidth,child:DropdownButton<String>(
+                            isExpanded:true,value:journalSpecies,
+                            items:[const DropdownMenuItem(value:'',child:Text('Все виды')),
+                              for(final species in speciesOptions)DropdownMenuItem(value:species,
+                                child:Text(species,maxLines:1,overflow:TextOverflow.ellipsis))],
+                            onChanged:(value)=>setState(()=>journalSpecies=value??''))),
+                        if(s.key=='arachnids'||s.key=='plants')
+                          SizedBox(width:filterWidth,child:DropdownButton<String>(
+                            isExpanded:true,value:journalTarget,
+                            items:[DropdownMenuItem(value:'',child:Text(s.key=='arachnids'?'Все особи':'Все растения')),
+                              for(final note in targetOptions)DropdownMenuItem(value:note.document.path,
+                                child:Text(_journalTargetLabel(note),maxLines:1,overflow:TextOverflow.ellipsis))],
+                            onChanged:(value)=>setState(()=>journalTarget=value??''))),
+                        SizedBox(width:filterWidth,child:DropdownButton<String>(
+                          isExpanded:true,
                           value: eventKinds.contains(journalAction)
                               ? journalAction
                               : '',
@@ -389,11 +415,11 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                               child: Text('Все действия'),
                             ),
                             for (final kind in eventKinds)
-                              DropdownMenuItem(value: kind, child: Text(kind)),
+                              DropdownMenuItem(value: kind, child: Text(kind,maxLines:1,overflow:TextOverflow.ellipsis)),
                           ],
                           onChanged: (v) =>
                               setState(() => journalAction = v ?? ''),
-                        ),
+                        )),
                         OutlinedButton.icon(
                           icon: const Icon(Icons.date_range),
                           label: Text(
@@ -423,7 +449,8 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                         Text('${journalFiltered.length} событий'),
                       ] else ...[
                         if (s.groupKey.isNotEmpty)
-                          DropdownButton<String>(
+                          SizedBox(width:filterWidth,child:DropdownButton<String>(
+                            isExpanded:true,
                             value: groups.contains(filter) ? filter : '',
                             items: [
                               const DropdownMenuItem(
@@ -440,7 +467,7 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                                 ),
                             ],
                             onChanged: (x) => setState(() => filter = x ?? ''),
-                          ),
+                          )),
                         DropdownButton<String>(
                           value: sort,
                           items: ['Название', 'Я–А', 'Недавние']
