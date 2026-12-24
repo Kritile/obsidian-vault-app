@@ -674,7 +674,18 @@ List<MusicTrack> loadMusicLibrary(
   );
 }
 
-String musicStatusPath(MusicTrack t) => '$musicFolder/Статусы/${t.id}.md';
+String musicStatusPath(MusicTrack t) {
+  final id = t.id;
+  if (id.isEmpty || id.length > 200 || id.trim() != id ||
+      id == '.' || id == '..' || id.endsWith('.') ||
+      id.contains('/') || id.codeUnits.contains(92) ||
+      id.codeUnits.any((unit) => unit < 32 || unit == 127) ||
+      RegExp(r'[<>:"|?*]').hasMatch(id) ||
+      RegExp(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)',caseSensitive:false).hasMatch(id)) {
+    throw const FormatException('Некорректный ID трека');
+  }
+  return '$musicFolder/Статусы/$id.md';
+}
 String musicStatusSource(MusicTrack t, DateTime now) => lifeMarkdown({
   'type': 'music-status',
   'track_id': t.id,
