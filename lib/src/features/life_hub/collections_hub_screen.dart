@@ -148,7 +148,7 @@ class _CollectionsHubState extends ConsumerState<CollectionsHubScreen>{
       final previous=lastByPath[event.path];
       if(previous==null||event.date.isAfter(previous))lastByPath[event.path]=event.date;
       if(event.type=='music'&&(lastMusic==null||event.date.isAfter(lastMusic)))lastMusic=event.date;
-      if(event.type=='collection'&&const ['Начал читать','Прочитал','Отложил'].any((action)=>event.title.startsWith(action+' · '))){
+      if(event.type=='collection'&&const ['Начал читать','Прочитал','Отложил'].any((action)=>event.title.startsWith('$action · '))){
         final old=bookActions[event.path];
         if(old==null||event.date.isAfter(old.date))bookActions[event.path]=event;
       }
