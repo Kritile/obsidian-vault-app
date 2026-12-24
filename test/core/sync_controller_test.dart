@@ -13,6 +13,23 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('batch pins never write to a replaced profile store',()async{
+    final store=_MemoryStore(),remote=_GatedWebDav();
+    final vault=_TestVault()..ready=true..store=store;
+    final engine=SyncEngine(local:_EmptyVault(),store:store,remote:remote);
+    final controller=SyncController(vault,engineFactory:(_,_)=>engine);
+    controller.configure(WebDavProfile(id:'test',name:'Test',baseUrl:Uri.parse('https://example.test/'),
+      username:'user',password:'secret'));
+    await controller.setAttachmentsPinned(['Assets/a.pdf'],true,expectedStore:store);
+    expect((await engine.readAttachmentPolicy()).pinnedPaths,{'Assets/a.pdf'});
+    vault.store=_MemoryStore();
+    await expectLater(controller.setAttachmentsPinned(['Assets/b.pdf'],true,expectedStore:store),throwsStateError);
+    expect((await engine.readAttachmentPolicy()).pinnedPaths,{'Assets/a.pdf'});
+    expect(remote.calls,0);
+    await controller.close();controller.dispose();
+  });
+
+
 
   test('safe run history survives reopening a profile and never crosses to another profile',()async{
     final store=_MemoryStore();

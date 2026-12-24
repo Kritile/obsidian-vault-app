@@ -15,6 +15,28 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 void main() {
 
+  test('batch pins validate atomically, retain other pins, and never download until explicit sync',()async{
+    final fixture=await _Fixture.open();
+    await fixture.engine.setAttachmentPolicy(const AttachmentPolicy(mode:AttachmentOfflineMode.onDemand,
+      pinnedPaths:{'Assets/old.pdf'}));
+    for(final path in ['Assets/old.pdf','Assets/a.pdf','Assets/b.jpg','Assets/other.pdf','Assets/extra.pdf']){
+      fixture.remote.put(path,'fixture');
+    }
+    await Future.wait([
+      fixture.engine.setAttachmentPinned('Assets/extra.pdf',true),
+      fixture.engine.setAttachmentsPinned(['Assets/a.pdf','Assets/b.jpg','Assets/a.pdf'],true),
+    ]);
+    final expected={'Assets/old.pdf','Assets/a.pdf','Assets/b.jpg','Assets/extra.pdf'};
+    expect((await fixture.engine.readAttachmentPolicy()).pinnedPaths,expected);
+    await expectLater(fixture.engine.setAttachmentsPinned(['Assets/a.pdf','Notes/not-an-attachment.md'],false),throwsArgumentError);
+    expect((await fixture.engine.readAttachmentPolicy()).pinnedPaths,expected);
+    expect(fixture.remote.downloads,isEmpty);
+    await fixture.engine.synchronize();
+    expect(fixture.remote.downloads.toSet(),expected);
+    expect(fixture.remote.uploads,isEmpty);
+    expect(fixture.remote.deletes,isEmpty);
+  });
+
   test('stopping a full sync at a safe batch boundary checkpoints completed files and resumes only remaining data',()async{
     final signal=SyncStopSignal(),remote=_StopRemote();
     for(var i=0;i<8;i++){remote.put('Notes/${i.toString().padLeft(2,'0')}.md','# Note $i');}
