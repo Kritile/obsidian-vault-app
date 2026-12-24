@@ -1,5 +1,4 @@
 import 'care_overview.dart';
-import 'life_hub.dart';
 import 'vault_models.dart';
 
 const carePlanFolder = 'Resources/График ухода';
