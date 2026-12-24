@@ -268,7 +268,7 @@ DateTime? _date(Object? x) {
     final clock=RegExp(r'^\d{4}-\d{2}-\d{2}[ T](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(?:\s*(?:[Zz]|[+-](\d{2})(?::?(\d{2}))?))?$').firstMatch(input);
     if(clock==null||int.parse(clock[1]!)>23||int.parse(clock[2]!)>59||
        int.parse(clock[3]??'0')>59||int.parse(clock[4]??'0')>23||
-       int.parse(clock[5]??'0')>59)return null;
+       int.parse(clock[5]??'0')>59){return null;}
   }
   return DateTime.tryParse(input.replaceFirst(' ', 'T'))?.toLocal();
 }
