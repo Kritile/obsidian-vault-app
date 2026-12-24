@@ -325,7 +325,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
               child: Column(
                 children: [
                   if(compact)
-                    Align(alignment:Alignment.centerLeft,child:Text('${all.where((e)=>lifeDay(e.date)==lifeDay(now)&&e.type!=\'edit\').length} событий сегодня · всего ${all.length}',style:Theme.of(context).textTheme.labelLarge))
+                    Align(alignment:Alignment.centerLeft,child:Text('${all.where((e)=>lifeDay(e.date)==lifeDay(now)&&e.type!='edit').length} событий сегодня · всего ${all.length}',style:Theme.of(context).textTheme.labelLarge))
                   else Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
