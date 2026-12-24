@@ -38,10 +38,11 @@ class CaptureRequest {
 
 /// Strictly a local Obsidian note label, not a URL to be launched.
 class ObsidianQrTarget {
-  const ObsidianQrTarget(this.vault, this.file);
+  const ObsidianQrTarget(this.vault, this.file, {this.collection, this.specimenId});
 
   final String vault;
   final String file;
+  final String? collection, specimenId;
 }
 
 ObsidianQrTarget? parseObsidianQr(String raw) {
@@ -58,7 +59,8 @@ ObsidianQrTarget? parseObsidianQr(String raw) {
       return null;
     }
     final query = uri.queryParametersAll;
-    if (query.length != 2 ||
+    final stable = query.length == 4 && query['vellum_id']?.length == 1 && query['vellum_section']?.length == 1;
+    if ((query.length != 2 && !stable) ||
         query['vault']?.length != 1 ||
         query['file']?.length != 1) {
       return null;
@@ -79,10 +81,15 @@ ObsidianQrTarget? parseObsidianQr(String raw) {
         )) {
       return null;
     }
-    return ObsidianQrTarget(
-      vault,
-      file.toLowerCase().endsWith('.md') ? file : '$file.md',
-    );
+    final id = stable ? query['vellum_id']!.single : null;
+    final collection = stable ? query['vellum_section']!.single : null;
+    if (stable && (!validCollectionLabelId(id!) ||
+        (collection != 'arachnids' && collection != 'plants'))) {
+      return null;
+    }
+    return ObsidianQrTarget(vault,file.toLowerCase().endsWith('.md') ? file : '$file.md',
+      collection:collection,specimenId:id);
+
   } on FormatException {
     return null;
   } on ArgumentError {
@@ -105,6 +112,20 @@ QrLookup resolveCollectionQr(
   ObsidianQrTarget target,
   Iterable<ParsedNote> notes,
 ) {
+  if (target.specimenId != null || target.collection != null) {
+    if (target.specimenId == null || !validCollectionLabelId(target.specimenId!) ||
+        (target.collection != 'arachnids' && target.collection != 'plants')) {
+      return const QrLookup(QrLookupStatus.unsupported);
+    }
+    final identities = notes.where((note) {
+      final identity = collectionLabelIdentity(note);
+      return identity?.collection == target.collection && identity?.id == target.specimenId;
+    }).toList();
+    // ID labels must not open a different occupant of the original path.
+    if (identities.isEmpty) return const QrLookup(QrLookupStatus.missing);
+    if (identities.length != 1) return const QrLookup(QrLookupStatus.ambiguous);
+    return QrLookup(QrLookupStatus.found,identities.single);
+  }
   final fullPath = target.file.contains('/');
   final matches = notes.where((note) {
     final path = note.document.path.replaceFirst(

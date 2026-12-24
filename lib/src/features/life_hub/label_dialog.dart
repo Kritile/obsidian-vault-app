@@ -76,15 +76,6 @@ Future<void> showLabels(
   final vault = ref.read(vaultControllerProvider);
   final store = vault.ready ? vault.store : null;
   final segments = profile?.baseUrl.pathSegments.where((x) => x.isNotEmpty).toList();
-  final counts = <String,int>{};
-  for (final doc in vault.index.documents) {
-    final basename = doc.path.split('/').last.toLowerCase();
-    counts[basename] = (counts[basename] ?? 0) + 1;
-  }
-  final targets = notes.map((note) {
-    final basename = note.document.path.split('/').last;
-    return (counts[basename.toLowerCase()] ?? 0) > 1 ? note.document.path : basename;
-  }).toList(growable:false);
   bool current() => context.mounted && !session.locked && !session.busy &&
     session.activeProfileId == activeProfileId &&
     (store == null ? !vault.ready : vault.ready && identical(vault.store, store));
@@ -93,18 +84,17 @@ Future<void> showLabels(
     context: context,
     builder: (_) => _LabelDialog(
       initialVault: segments?.isNotEmpty == true ? segments!.last : profile?.name ?? '',
-      notes: List.unmodifiable(notes), targets: targets, isCurrent: current,
+      notes: List.unmodifiable(notes), isCurrent: current,
       pdfExport: pdfExport ?? exportLabelsPdf,
     ),
   );
 }
 
 class _LabelDialog extends StatefulWidget {
-  const _LabelDialog({required this.initialVault,required this.notes,required this.targets,
+  const _LabelDialog({required this.initialVault,required this.notes,
     required this.isCurrent,required this.pdfExport});
   final String initialVault;
   final List<ParsedNote> notes;
-  final List<String> targets;
   final bool Function() isCurrent;
   final LabelPdfExport pdfExport;
   @override
@@ -113,7 +103,7 @@ class _LabelDialog extends StatefulWidget {
 
 class _LabelDialogState extends State<_LabelDialog> {
   late final TextEditingController controller;
-  bool exporting = false;
+  bool exporting = false, stableIds = false;
   @override
   void initState() {
     super.initState();
@@ -129,7 +119,7 @@ class _LabelDialogState extends State<_LabelDialog> {
   Future<void> export(bool pdf) async {
     final vault = controller.text.trim();
     if (exporting || vault.isEmpty || !current()) return;
-    final uris = widget.targets.map((target)=>lifeUri(vault,target)).toList(growable:false);
+    final uris = widget.notes.map((note)=>lifeLabelUri(vault,note,stableId:stableIds)).toList(growable:false);
     setState(() => exporting = true);
     try {
       final count = pdf
@@ -150,7 +140,7 @@ class _LabelDialogState extends State<_LabelDialog> {
   @override
   Widget build(BuildContext context) {
     final vault = controller.text.trim();
-    final uri = vault.isEmpty ? '' : lifeUri(vault, widget.targets.first);
+    final uri = vault.isEmpty ? '' : lifeLabelUri(vault, widget.notes.first, stableId:stableIds);
     _QrPainter? painter;
     if (uri.isNotEmpty) {
       try {
@@ -168,6 +158,14 @@ class _LabelDialogState extends State<_LabelDialog> {
         children: [
           TextField(controller: controller, decoration: const InputDecoration(labelText: 'Имя Vault в Obsidian'),
             onChanged: (_) => setState(() {})),
+          if (widget.notes.any((note)=>collectionLabelIdentity(note)!=null))
+            SwitchListTile(
+              contentPadding:EdgeInsets.zero,
+              title:const Text('Устойчивый ID в Vellum'),
+              subtitle:const Text('Vellum сможет найти карточку по уникальному ID после переименования. Для других сканеров используйте обычную метку.'),
+              value:stableIds,
+              onChanged:exporting?null:(value)=>setState(()=>stableIds=value),
+            ),
           const SizedBox(height: 12),
           if (painter != null) AspectRatio(aspectRatio: 1, child: CustomPaint(painter: painter)),
           if (uri.isNotEmpty && painter == null) const Text('Слишком длинная ссылка для QR.'),

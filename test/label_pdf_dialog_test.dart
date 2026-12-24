@@ -54,4 +54,40 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(),isNull);
   });
+  testWidgets('optional durable ID is encoded only when explicitly selected',(tester)async{
+    final vault=VaultController()..ready=true..store=EncryptedObjectStore();
+    const target='Areas/Паукообразные/Животные/A.md';
+    final doc=VaultDocument(path:target,bytes:vault.parser.encode('---\ntype: specimen\nid: LP-01\nspecies: Test\n---\n# A'),modifiedAt:DateTime(2026,12,24));
+    vault.index.rebuild([doc]);
+    final note=vault.index.byPath(target)!;
+    final credential=CredentialStore();
+    final sync=SyncController(vault);
+    final session=SessionController(credentials:credential,vault:vault,sync:sync,
+      settings:SettingsController(credential,vault),reports:ReportController(vault))..activeProfileId=localWorkspaceId;
+    final exports=<List<String>>[];
+    await tester.binding.setSurfaceSize(const Size(400,900));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:MaterialApp(home:Consumer(builder:(context,ref,_)=>Scaffold(
+      body:FilledButton(onPressed:()=>showLabels(context,ref,[note],pdfExport:(notes,uris,current)async{
+        exports.add(uris);return 'labels.pdf';
+      }),child:const Text('Бирка')),
+    )))));
+    await tester.tap(find.text('Бирка'));await tester.pumpAndSettle();
+    await tester.enterText(find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText=='Имя Vault в Obsidian'),'pavel-vault');
+    await tester.testTextInput.receiveAction(TextInputAction.done);await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,isFalse);
+    await tester.tap(find.text('PDF A4'));await tester.pumpAndSettle();
+    expect(Uri.parse(exports.single.single).queryParameters['file'],'Areas/Паукообразные/Животные/A');
+    expect(Uri.parse(exports.single.single).queryParameters.containsKey('vellum_id'),isFalse);
+    await tester.ensureVisible(find.text('Устойчивый ID в Vellum'));
+    await tester.tap(find.text('Устойчивый ID в Vellum'));await tester.pumpAndSettle();
+    await tester.tap(find.text('PDF A4'));await tester.pumpAndSettle();
+    final query=Uri.parse(exports.last.single).queryParameters;
+    expect(query['vellum_id'],'LP-01');
+    expect(query['vellum_section'],'arachnids');
+    expect(tester.takeException(),isNull);
+  });
+
 }

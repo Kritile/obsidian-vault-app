@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/core/vault/label_sheet_pdf.dart';
 import 'package:pavel_vault/src/core/vault/local_pdf_fonts.dart';
 import 'package:pavel_vault/src/core/vault/life_hub.dart';
+import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:qr/qr.dart';
 
 void main() {
@@ -50,9 +52,18 @@ void main() {
     final fonts=await tryLocalPdfFonts();
     expect(fonts,isNotNull);
     final records=[
-      for(var i=0;i<19;i++) LabelPrintRecord(id:'Растение $i',caption:'Monstera deliciosa',
-        uri:lifeUri('pavel-vault','Areas/Растения/Растение $i.md'),specimen:false),
+      for(var i=0;i<19;i++)
+        if(i.isEven) LabelPrintRecord(id:'Растение $i',caption:'Monstera deliciosa',
+          uri:lifeUri('pavel-vault','Areas/Растения/Растение $i.md'),specimen:false)
+        else LabelPrintRecord(id:'LP-$i',caption:'Lasiodora parahybana',
+          uri:lifeLabelUri('pavel-vault',ParsedNote(
+            document:VaultDocument(path:'Areas/Паукообразные/Животные/Тестовый паук $i.md',
+              bytes:Uint8List.fromList([35,32,65]),modifiedAt:DateTime(2026)),
+            frontmatter:{'type':'specimen','id':'LP-$i'},body:'# A',
+            type:VaultEntityType.note,tags:[],links:[],tasks:[],
+          ),stableId:true),specimen:true),
     ];
+    expect(records.where((r)=>Uri.parse(r.uri).queryParameters.containsKey('vellum_id')).length,9);
     final bytes=await buildLabelPdf(records,regular:fonts!.$1,bold:fonts.$2);
     expect(latin1.decode(bytes.sublist(0,5)),'%PDF-');
     expect(bytes.length,greaterThan(1000));
