@@ -8,6 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import 'period_report_data.dart';
 import 'vault_models.dart';
+import 'spreadsheet_csv.dart';
 import 'local_pdf_fonts.dart';
 
 class ReportService {
@@ -193,7 +194,7 @@ class ReportService {
         'source_path': item.note.document.path,
       });
     }
-    return '${columns.join(',')}\n${rows.map((row) => columns.map((column) => _csv(row[column]?.toString() ?? '')).join(',')).join('\n')}\n';
+    return '${columns.join(',')}\n${rows.map((row) => columns.map((column) => _csv(row[column])).join(',')).join('\n')}\n';
   }
 
   Future<String?> exportPdf(
@@ -614,7 +615,9 @@ await dv.view("Resources/Scripts/reports/dashboard", {
       }[key] ??
       key;
 
-  static String _csv(String value) => '"${value.replaceAll('"', '""')}"';
+  static String _csv(Object? value) => value is num
+      ? '"$value"'
+      : spreadsheetCsvCell(value?.toString() ?? '');
   static String _md(String value) => value.replaceAll('|', r'\|');
   static String _value(Object? value) =>
       value == null || value.toString().trim().isEmpty ? '—' : value.toString();
