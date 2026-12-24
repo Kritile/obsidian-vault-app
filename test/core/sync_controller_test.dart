@@ -12,6 +12,21 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('profile close immediately blocks new writes until a workspace is configured', () async {
+    final vault = _RecordingVault()..ready=true;
+    final controller = SyncController(vault);
+    controller.configure(null);
+    final closing=controller.close();
+    await expectLater(controller.saveNote('Old.md','# Must not cross profile'),throwsA(isA<StateError>()));
+    await closing;
+    expect(vault.saved,isEmpty);
+    await expectLater(controller.saveNote('StillClosed.md','# Must not write'),throwsA(isA<StateError>()));
+    controller.configure(null);
+    await controller.saveNote('New.md','# Safe');
+    expect(vault.saved,['New.md']);
+    controller.dispose();
+  });
+
   test('busy remains true until every queued operation completes', () async {
     final vault = _TestVault()..ready = true;
     final remote = _GatedWebDav();
@@ -62,6 +77,14 @@ void main() {
     await operation;
     await engine.close();
   });
+}
+
+class _RecordingVault extends VaultController {
+  final saved=<String>[];
+  @override
+  Future<VaultDocument?> read(String path) async => null;
+  @override
+  Future<void> saveLocal(String path,String source) async { saved.add(path); }
 }
 
 class _TestVault extends VaultController {
