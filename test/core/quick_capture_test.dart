@@ -12,7 +12,7 @@ ParsedNote _note(String path, String type, [String? id]) => ParsedNote(
     bytes: Uint8List.fromList(utf8.encode('# Test')),
     modifiedAt: DateTime(2026, 12, 23),
   ),
-  frontmatter: {'type': type, if(id!=null)'id':id},
+  frontmatter: {'type': type, 'id': ?id},
   body: '# Test',
   type: VaultEntityType.note,
   tags: [],
