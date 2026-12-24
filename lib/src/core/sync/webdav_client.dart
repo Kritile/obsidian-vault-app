@@ -225,6 +225,10 @@ class WebDavClient {
     );
   }
 
+  Future<void> probeRoot() async {
+    throw UnimplementedError('Read-only WebDAV probe');
+  }
+
   Future<List<WebDavEntry>> listTree() async {
     AppLog.info(
       'WebDAV',
