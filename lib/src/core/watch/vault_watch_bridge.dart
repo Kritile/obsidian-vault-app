@@ -416,10 +416,8 @@ class VaultWatchBridge implements WatchBridgeBackend {
     if (candidates.length > 1) throw StateError('Ambiguous daily note');
     if (candidates.length == 1) return candidates.single.document.path;
     _requireAvailable();
-    return DailyNoteService(_vault, (path, source) async {
-      _requireAvailable();
-      await _sync.saveNewNoteIfAbsent(path, source, expectedStore: _store);
-    }).create(date: day);
+    return DailyNoteService(_vault, _sync).create(date: day,
+      expectedStore: _store, ensureAvailable: _requireAvailable);
   }
 
   @override

@@ -73,6 +73,7 @@ final class DailyNoteService extends VaultCreationService {
     String completed = '',
     String tomorrow = '',
     EncryptedObjectStore? expectedStore,
+    void Function()? ensureAvailable,
   }) async {
     final store = _store(expectedStore);
     final path = _path(date);
@@ -110,6 +111,7 @@ final class DailyNoteService extends VaultCreationService {
         tomorrow.trim(),
       );
     }
+    ensureAvailable?.call();
     await sync.saveNewNoteIfAbsent(path,source,expectedStore:store);
     return path;
   }

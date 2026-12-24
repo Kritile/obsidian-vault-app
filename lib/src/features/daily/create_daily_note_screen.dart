@@ -182,7 +182,8 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
         tomorrow: _tomorrow.text,
         expectedStore: _store,
       );
-      if (!mounted || !identical(vault.store,_store)) return;
+      if (!mounted) return;
+      if (!identical(vault.store,_store)) throw StateError('Запись сохранена в прежнем хранилище. Откройте его для просмотра.');
       final note = vault.index.byPath(path);
       if (!mounted) return;
       if (note == null) {
