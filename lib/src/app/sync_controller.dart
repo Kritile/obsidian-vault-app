@@ -260,18 +260,34 @@ class SyncController extends ChangeNotifier {
     return operation;
   }
 
-  Future<String> saveEditedNote(String path,String source,{
-    required String expectedHash,required EncryptedObjectStore expectedStore,
-  }) async {
-    await saveNote(path,source);
-    return expectedHash;
+  Future<void> saveNote(String path, String source) async {
+    await _saveNote(path, source);
   }
 
-  Future<void> saveNote(String path, String source) async {
+  Future<String> saveEditedNote(String path, String source, {
+    required String expectedHash,
+    required EncryptedObjectStore expectedStore,
+  }) async => (await _saveNote(path, source, expectedHash: expectedHash, expectedStore: expectedStore))!;
+
+  Future<String?> _saveNote(String path, String source, {
+    String? expectedHash,
+    EncryptedObjectStore? expectedStore,
+  }) async {
     _beginOperation();
     try {
+      if (expectedStore != null && !identical(_vault.store, expectedStore)) {
+        throw StateError('Хранилище было переключено');
+      }
       final previous = await _vault.read(path);
-      await _vault.saveLocal(path, source);
+      String? savedHash;
+      if (expectedStore != null) {
+        savedHash = await _vault.saveLocalIfUnchanged(path, source, expectedHash: expectedHash!, expectedStore: expectedStore);
+      } else {
+        await _vault.saveLocal(path, source);
+      }
+      if (expectedStore != null && !identical(_vault.store, expectedStore)) {
+        throw StateError('Хранилище было переключено');
+      }
       if (previous != null && previous.text != source) {
         await _captureLife('edit', path);
       }
@@ -283,7 +299,7 @@ class SyncController extends ChangeNotifier {
         } else {
           _showNotice('Сохранено локально · WebDAV недоступен', isError: true);
         }
-        return;
+        return savedHash;
       }
       error = null;
       _showNotice('Отправка в WebDAV…', inProgress: true);
@@ -317,6 +333,7 @@ class SyncController extends ChangeNotifier {
       } finally {
         progress = null;
       }
+      return savedHash;
     } finally {
       _endOperation();
     }

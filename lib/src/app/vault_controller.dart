@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:cryptography/cryptography.dart';
 
 import '../core/cache/image_cache_service.dart';
 import '../core/crypto/encrypted_object_store.dart';
@@ -105,6 +106,33 @@ class VaultController extends ChangeNotifier {
       ),
     );
     if (identical(cache, repository)) await refreshIndex();
+  }
+
+  Future<String> saveLocalIfUnchanged(
+    String path, String source, {
+    required String expectedHash,
+    required EncryptedObjectStore expectedStore,
+  }) async {
+    if (!identical(store, expectedStore)) {
+      throw StateError('Хранилище было переключено');
+    }
+    final repository = cache;
+    final current = await repository.read(path);
+    if (expectedHash.isEmpty || current?.contentHash != expectedHash) {
+      throw NoteRevisionChanged();
+    }
+    final bytes = parser.encode(source);
+    final hash = base64UrlEncode((await Sha256().hash(bytes)).bytes);
+    if (!identical(store, expectedStore)) {
+      throw StateError('Хранилище было переключено');
+    }
+    final replaced = await repository.replaceIfUnchanged(
+      VaultDocument(path: path, bytes: bytes, modifiedAt: DateTime.now().toUtc(), etag: current?.etag),
+      expectedHash,
+    );
+    if (!replaced) throw NoteRevisionChanged();
+    if (identical(cache, repository)) await refreshIndex();
+    return hash;
   }
 
   Future<void> saveBytes(String path, Uint8List bytes) async {
