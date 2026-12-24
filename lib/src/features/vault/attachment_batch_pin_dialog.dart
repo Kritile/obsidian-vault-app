@@ -30,7 +30,7 @@ class _AttachmentBatchPinDialogState extends State<AttachmentBatchPinDialog>{
       content:SizedBox(width:420,height:420,child:ListView.builder(
         itemCount:choices.length+1,
         itemBuilder:(context,index){
-          if(index==0)return Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+          if(index==0){return Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
             const Text('Выберите файлы. Закрепление сохраняет план для следующего обмена.'),
             Wrap(spacing:4,children:[
               TextButton(onPressed:()=>setState(()=>selected.addAll(choices.map((item)=>item.path))),child:const Text('Выбрать все')),
@@ -40,7 +40,7 @@ class _AttachmentBatchPinDialogState extends State<AttachmentBatchPinDialog>{
             Text('Известный объём: ${_size(plan.knownBytes)}'),
             if(plan.unknownSizes>0)Text('Без размера: ${plan.unknownSizes}'),
             const Divider(height:8),
-          ]);
+          ]);}
           final item=choices[index-1];
           return CheckboxListTile(dense:true,contentPadding:EdgeInsets.zero,
             value:selected.contains(item.path),title:Text(item.path,maxLines:2,overflow:TextOverflow.ellipsis),
