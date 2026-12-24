@@ -12,16 +12,24 @@ class VaultIndex {
   final List<VaultDocument> documents = [];
   final Map<String, ParsedNote> _notesByPath = {};
   VaultLinkCatalog _linkCatalog = VaultLinkCatalog([], []);
+  final _searchByPath=<String,_VaultSearchEntry>{};
+  final _bodyCache=<String,({ParsedNote note,String text})>{};
+  int _cachedBodyChars=0;
+  static const _maxCachedBodyChars=2*1024*1024;
+  Map<String,List<ParsedNote>>? _backlinks;
 
   void rebuild(Iterable<VaultDocument> documents) {
+    // Materialize before clearing: callers may pass the current document list.
+    final snapshot=List<VaultDocument>.of(documents);
     final previous = {for (final note in notes) note.document.path: note};
+    final previousSearch=Map<String,_VaultSearchEntry>.of(_searchByPath);
     this.documents
       ..clear()
-      ..addAll(documents);
+      ..addAll(snapshot);
     notes
       ..clear()
       ..addAll(
-        documents.where((file) => file.isMarkdown || file.isBase).map((file) {
+        snapshot.where((file) => file.isMarkdown || file.isBase).map((file) {
           final prior = previous[file.path];
           if (prior != null && identical(prior.document, file)) return prior;
           return _parser.parse(file);
@@ -33,6 +41,16 @@ class VaultIndex {
       ..clear()
       ..addEntries(notes.map((note) => MapEntry(note.document.path, note)));
     _linkCatalog = VaultLinkCatalog(notes, this.documents);
+    _backlinks=null;
+    _searchByPath.clear();
+    for(final note in notes){
+      final old=previousSearch[note.document.path];
+      _searchByPath[note.document.path]=old!=null&&identical(old.note,note)?old:_VaultSearchEntry(note);
+    }
+    _bodyCache.removeWhere((path,entry){
+      if(identical(_notesByPath[path],entry.note))return false;
+      _cachedBodyChars-=entry.text.length;return true;
+    });
     AppLog.info(
       'Index',
       'Индекс перестроен: ${this.documents.length} файлов, ${notes.length} заметок/баз',
@@ -40,27 +58,47 @@ class VaultIndex {
   }
 
   List<ParsedNote> search(String query) {
-    final normalized = query.trim().toLowerCase();
-    if (normalized.isEmpty) return List.unmodifiable(notes);
-    return notes
-        .where(
-          (note) =>
-              note.title.toLowerCase().contains(normalized) ||
-              note.body.toLowerCase().contains(normalized) ||
-              note.tags.any((tag) => tag.toLowerCase().contains(normalized)),
-        )
-        .toList(growable: false);
+    final normalized=_foldSearch(query.trim());
+    if(normalized.isEmpty)return List.unmodifiable(notes);
+    return notes.where((note){
+      final entry=_searchByPath[note.document.path]??_VaultSearchEntry(note);
+      return entry.matches(normalized)||_normalizedBody(note).contains(normalized);
+    }).toList(growable:false);
+  }
+
+  /// Bound the lowercase text cache rather than keeping a second copy of an
+  /// arbitrarily large vault in memory. Long documents still search in full.
+  String _normalizedBody(ParsedNote note){
+    final path=note.document.path;
+    final cached=_bodyCache.remove(path);
+    if(cached!=null){
+      _cachedBodyChars-=cached.text.length;
+      if(identical(cached.note,note)){
+        _bodyCache[path]=cached;_cachedBodyChars+=cached.text.length;
+        return cached.text;
+      }
+    }
+    final text=_foldSearch(note.body);
+    if(text.length<=256*1024){
+      while(_bodyCache.isNotEmpty&&_cachedBodyChars+text.length>_maxCachedBodyChars){
+        final discarded=_bodyCache.remove(_bodyCache.keys.first)!;
+        _cachedBodyChars-=discarded.text.length;
+      }
+      _bodyCache[path]=(note:note,text:text);
+      _cachedBodyChars+=text.length;
+    }
+    return text;
   }
 
   List<VaultDocument> searchFiles(String query) {
-    final normalized = query.trim().toLowerCase();
+    final normalized = _foldSearch(query.trim());
     return documents
         .where((file) => !file.isMarkdown && !file.isBase)
         .where((file) => !file.path.startsWith('.pavel-vault/'))
         .where(
           (file) =>
               normalized.isEmpty ||
-              file.path.toLowerCase().contains(normalized),
+              _foldSearch(file.path).contains(normalized),
         )
         .toList(growable: false);
   }
@@ -116,19 +154,23 @@ class VaultIndex {
     return resolved.path == null ? null : byPath(resolved.path!);
   }
 
-  List<ParsedNote> backlinks(ParsedNote target) => notes
-      .where((note) => note.document.path != target.document.path)
-      .where(
-        (note) => note.links.any(
-          (link) =>
-              resolveLink(
-                link.target,
-                fromPath: note.document.path,
-              )?.document.path ==
-              target.document.path,
-        ),
-      )
-      .toList(growable: false);
+  List<ParsedNote> backlinks(ParsedNote target){
+    final reverse=_backlinks??=_buildBacklinks();
+    return List.unmodifiable(reverse[target.document.path]??const <ParsedNote>[]);
+  }
+
+  Map<String,List<ParsedNote>> _buildBacklinks(){
+    final reverse=<String,List<ParsedNote>>{};
+    for(final note in notes){
+      final destinations=<String>{};
+      for(final link in note.links){
+        final found=_linkCatalog.resolve(link.target,fromPath:note.document.path).path;
+        if(found==null||found==note.document.path||!_notesByPath.containsKey(found)||!destinations.add(found))continue;
+        reverse.putIfAbsent(found,()=>[]).add(note);
+      }
+    }
+    return reverse;
+  }
 
   List<ParsedNote> related(ParsedNote target, {int limit = 12}) {
     final incoming = backlinks(
@@ -178,4 +220,18 @@ class VaultIndex {
     ).firstMatch(body);
     return match?.group(1) ?? '';
   }
+}
+
+String _foldSearch(String value)=>value.toLowerCase().replaceAll('ё','е');
+
+class _VaultSearchEntry{
+  _VaultSearchEntry(this.note):
+    title=_foldSearch(note.title),path=_foldSearch(note.document.path),
+    tags=note.tags.map(_foldSearch).toList(growable:false),
+    aliases=note.aliases.map(_foldSearch).toList(growable:false);
+  final ParsedNote note;
+  final String title,path;
+  final List<String> tags,aliases;
+  bool matches(String query)=>title.contains(query)||path.contains(query)||
+    tags.any((tag)=>tag.contains(query))||aliases.any((alias)=>alias.contains(query));
 }
