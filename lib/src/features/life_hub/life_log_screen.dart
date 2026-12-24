@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../quick_capture/capture_model.dart';
 import '../../core/vault/life_hub.dart';
+import '../../core/vault/life_history_cache.dart';
 import '../../core/crypto/encrypted_object_store.dart';
 import 'life_log_export_dialog.dart';
 import '../../shared/app_motion.dart';
@@ -56,15 +57,18 @@ class _LifeLogSettingsDraft {
 
 /// Route owns its text controller until the exit animation actually ends.
 class _LifeLogSettingsDialog extends StatefulWidget {
-  const _LifeLogSettingsDialog({required this.exclusions, required this.limit});
+  const _LifeLogSettingsDialog({required this.exclusions,required this.limit,required this.onSave});
   final List<String> exclusions;
   final int limit;
+  final Future<void> Function(_LifeLogSettingsDraft draft) onSave;
   @override
   State<_LifeLogSettingsDialog> createState() => _LifeLogSettingsDialogState();
 }
 class _LifeLogSettingsDialogState extends State<_LifeLogSettingsDialog> {
   late final TextEditingController controller;
   late int limit;
+  bool saving=false;
+  String? error;
 
   @override
   void initState() {
@@ -77,31 +81,38 @@ class _LifeLogSettingsDialogState extends State<_LifeLogSettingsDialog> {
     controller.dispose();
     super.dispose();
   }
+  Future<void> save()async{
+    if(saving)return;
+    setState((){saving=true;error=null;});
+    try{
+      await widget.onSave(_LifeLogSettingsDraft(
+        controller.text.split('\n').map((x)=>x.trim()).where((x)=>x.isNotEmpty).toList(),limit));
+      if(mounted)Navigator.pop(context);
+    }catch(error){
+      if(mounted)setState(()=>this.error='Не удалось сохранить настройки: $error');
+    }finally{
+      if(mounted)setState(()=>saving=false);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-    scrollable: true,
-    title: const Text('Настройки лога'),
-    content: SizedBox(
-      width: 430,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Правки внутри Archive, технические папки, шаблоны и учётные данные уже исключены. Перенос в архив и восстановление остаются в логе. Дополнительные пути — по одному на строку.'),
-        const SizedBox(height: 8),
-        TextField(controller: controller, maxLines: 5, decoration: const InputDecoration(labelText: 'Исключения')),
-        DropdownButton<int>(
-          value: limit,
-          items: [20,30,50,100].map((x)=>DropdownMenuItem(value:x,child:Text('$x записей'))).toList(),
-          onChanged: (value) => setState(() => limit = value ?? limit),
-        ),
-      ]),
-    ),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
-      FilledButton(onPressed: () => Navigator.pop(context, _LifeLogSettingsDraft(
-        controller.text.split('\n').map((x)=>x.trim()).where((x)=>x.isNotEmpty).toList(),limit)),
-        child: const Text('Сохранить')),
+  Widget build(BuildContext context)=>PopScope(canPop:!saving,child:AlertDialog(
+    insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:16),
+    scrollable:true,
+    title:const Text('Настройки лога'),
+    content:SizedBox(width:430,child:Column(mainAxisSize:MainAxisSize.min,children:[
+      const Text('Правки внутри Archive, технические папки, шаблоны и учётные данные уже исключены. Перенос в архив и восстановление остаются в логе. Дополнительные пути — по одному на строку.'),
+      const SizedBox(height:8),
+      TextField(controller:controller,enabled:!saving,maxLines:5,decoration:const InputDecoration(labelText:'Исключения')),
+      DropdownButton<int>(value:limit,items:[20,30,50,100].map((x)=>DropdownMenuItem(value:x,child:Text('$x записей'))).toList(),
+        onChanged:saving?null:(value)=>setState(()=>limit=value??limit)),
+      if(error!=null)Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+    ])),
+    actions:[
+      TextButton(onPressed:saving?null:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:saving?null:save,child:Text(saving?'Сохранение…':'Сохранить')),
     ],
-  );
+  ));
 }
 
 class LifeLogScreen extends ConsumerStatefulWidget {
@@ -118,12 +129,14 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
   DateTimeRange? range;
   List<String> exclusions = [];
   static const settingsKey = '__vellum_life_log_settings_v1__';
+  final _history=LifeHistoryCache();
   EncryptedObjectStore? _settingsStore;
   int _settingsGeneration = 0;
 
   void _observeStore(EncryptedObjectStore? store) {
     if (identical(_settingsStore, store)) return;
     _settingsStore = store;
+    _history.clear();
     final generation = ++_settingsGeneration;
     // A profile may have different excluded paths, limits and private queries.
     exclusions = [];
@@ -170,33 +183,26 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
     }
   }
 
-  Future<void> _settings() async {
-    final store = _settingsStore;
-    if (store == null) return;
-    final session = ref.read(sessionControllerProvider);
-    final profileId = session.activeProfileId;
-    final generation = _settingsGeneration;
-    bool current() => _currentStore(store, generation) &&
-      !session.locked && !session.busy && session.activeProfileId == profileId;
-    if (!current()) return;
-    try {
-      final draft = await showDialog<_LifeLogSettingsDraft>(
-        context: context,
-        builder: (_) => _LifeLogSettingsDialog(exclusions: exclusions, limit: limit),
-      );
-      if (draft == null || !current()) return;
-      await store.write(settingsKey, Uint8List.fromList(
-        utf8.encode(jsonEncode({'exclude': draft.exclusions, 'limit': draft.limit,'compact':compact})),
+  Future<void> _settings()async{
+    final store=_settingsStore;
+    if(store==null||!_settingsLoaded||_preferenceSaving)return;
+    final session=ref.read(sessionControllerProvider),profileId=session.activeProfileId;
+    final generation=_settingsGeneration;
+    bool current()=>_currentStore(store,generation)&&!session.locked&&!session.busy&&session.activeProfileId==profileId;
+    if(!current())return;
+    setState(()=>_preferenceSaving=true);
+    try{
+      await showDialog<void>(context:context,barrierDismissible:false,builder:(_)=>_LifeLogSettingsDialog(
+        exclusions:exclusions,limit:limit,onSave:(draft)async{
+          if(!current())throw StateError('Хранилище изменилось. Откройте настройки заново.');
+          await store.write(settingsKey,Uint8List.fromList(utf8.encode(jsonEncode({
+            'exclude':draft.exclusions,'limit':draft.limit,'compact':compact,
+          }))));
+          if(_currentStore(store,generation)&&session.activeProfileId==profileId)setState((){exclusions=draft.exclusions;limit=draft.limit;});
+        },
       ));
-      if (!current()) return;
-      setState(() {
-        exclusions = draft.exclusions;
-        limit = draft.limit;
-      });
-    } catch (error) {
-      if (mounted && current()) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Не удалось сохранить настройки: $error')));
-      }
+    }finally{
+      if(_currentStore(store,generation))setState(()=>_preferenceSaving=false);
     }
   }
 
@@ -272,7 +278,8 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
         colors = Theme.of(context).colorScheme,
         motion = ref.watch(settingsControllerProvider).motionPreference,
         now = DateTime.now();
-    final all = lifeHistory(idx.notes, excluded: exclusions);
+    final all=_history.read(idx,exclusions);
+    final needle=query.trim().toLowerCase().replaceAll('ё','е');
     final filtered = all
         .where(
           (e) =>
@@ -287,7 +294,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                 e.path,
                 e.sourcePath,
                 _types[e.type],
-              ].join(' ').toLowerCase().contains(query.toLowerCase().trim()),
+              ].join(' ').toLowerCase().replaceAll('ё','е').contains(needle),
         )
         .toList();
     final shown = filtered.take(limit).toList();
