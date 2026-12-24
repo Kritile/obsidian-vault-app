@@ -71,4 +71,18 @@ void main(){
     expect(sync.saved,source.replaceFirst('[ ] real','[x] real'));
     expect(tester.takeException(),isNull);
   });
+  testWidgets('separate Dataview chunks keep exact checkbox offsets and checked state',(tester)async{
+    const source='- [ ] before\n\n```dataviewjs\n// - [ ] pretend\n```\n\n- [X] after';
+    final callbacks=<(int,bool)>[];
+    await tester.pumpWidget(ProviderScope(child:MaterialApp(home:Scaffold(
+      body:ObsidianMarkdownView(source:source,onToggleTask:(offset,checked)=>callbacks.add((offset,checked))),
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.byType(Checkbox),findsNWidgets(2));
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.tap(find.byType(Checkbox).last);
+    expect(callbacks,[(source.indexOf('[ ] before')+1,true),(source.indexOf('[X] after')+1,false)]);
+    expect(tester.takeException(),isNull);
+  });
+
 }
