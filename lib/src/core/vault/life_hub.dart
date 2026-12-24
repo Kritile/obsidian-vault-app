@@ -244,9 +244,11 @@ class LifeEvent {
     this.hasTime = false,
     this.detail = '',
     this.recordPath,
+    this.targetId,
   });
   final String type, title, path, detail;
   final String? recordPath;
+  final String? targetId;
   final DateTime date;
   final bool hasTime;
   /// Actual Markdown record, as distinct from the object it describes.
@@ -257,14 +259,18 @@ DateTime? _date(Object? x) {
   final s = lifeText(x).trim();
   final dot = RegExp(r'^(\d{2})\.(\d{2})\.(\d{4})$').firstMatch(s);
   final input = dot == null ? s : '${dot[3]}-${dot[2]}-${dot[1]}';
-  if (!RegExp(r'^\d{4}-\d{2}-\d{2}(?:$|[ T])').hasMatch(input)) return null;
-  final date = DateTime.tryParse(input.replaceFirst(' ', 'T'));
-  if (date == null) return null;
-  final rawDay = input.substring(0, 10);
-  if (!input.contains('T') && !input.contains(' ') && lifeDay(date) != rawDay) {
-    return null;
+  final day=RegExp(r'^(\d{4})-(\d{2})-(\d{2})(?:$|[ T])').firstMatch(input);
+  if(day==null)return null;
+  final year=int.parse(day[1]!),month=int.parse(day[2]!),dayOfMonth=int.parse(day[3]!);
+  final calendar=DateTime.utc(year,month,dayOfMonth);
+  if(calendar.year!=year||calendar.month!=month||calendar.day!=dayOfMonth)return null;
+  if(input.length>10){
+    final clock=RegExp(r'^\d{4}-\d{2}-\d{2}[ T](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(?:\s*(?:[Zz]|[+-](\d{2})(?::?(\d{2}))?))?$').firstMatch(input);
+    if(clock==null||int.parse(clock[1]!)>23||int.parse(clock[2]!)>59||
+       int.parse(clock[3]??'0')>59||int.parse(clock[4]??'0')>23||
+       int.parse(clock[5]??'0')>59)return null;
   }
-  return date.toLocal();
+  return DateTime.tryParse(input.replaceFirst(' ', 'T'))?.toLocal();
 }
 
 bool _hasTime(Object? x) =>
@@ -276,6 +282,7 @@ LifeEvent? _event(
   Object? when, [
   String detail = '',
   String? recordPath,
+  String? targetId,
 ]) {
   final d = _date(when);
   return d == null
@@ -288,6 +295,7 @@ LifeEvent? _event(
           hasTime: _hasTime(when),
           detail: detail,
           recordPath: recordPath,
+          targetId: targetId,
         );
 }
 
@@ -405,6 +413,7 @@ List<LifeEvent> readCareJournal(String source) {
       _unescape(c[0]),
       details,
       careJournalPath,
+      ref!=null&&ref.length==2&&validCollectionLabelId(ref[1])?ref[1]:null,
     );
     if (event != null) result.add(event);
   }
@@ -521,12 +530,21 @@ List<LifeEvent> lifeHistory(
   Iterable<ParsedNote> notes, {
   Iterable<String> excluded = const [],
 }) {
+  final snapshot=notes.toList(growable:false);
+  final paths=snapshot.map((note)=>note.document.path).toSet();
+  final specimens=<String,List<String>>{};
+  for(final note in snapshot){
+    final identity=collectionLabelIdentity(note);
+    if(identity?.collection=='arachnids'){
+      specimens.putIfAbsent(identity!.id,()=>[]).add(note.document.path);
+    }
+  }
   final out = <LifeEvent>[];
   void add(LifeEvent? e) {
     if (e != null) out.add(e);
   }
 
-  for (final n in notes) {
+  for (final n in snapshot) {
     final p = n.document.path, f = n.frontmatter, type = lifeText(f['type']);
     if (lifeExcluded(p, excluded) ||
         p.split('/').last.startsWith('00 — ') ||
@@ -568,11 +586,20 @@ List<LifeEvent> lifeHistory(
       continue;
     }
     if (p == careJournalPath) {
-      out.addAll(
-        readCareJournal(
-          n.document.text,
-        ).where((e) => !lifeExcluded(e.path, excluded)),
-      );
+      for(final entry in readCareJournal(n.document.text)){
+        if(lifeExcluded(entry.path,excluded))continue;
+        final matches=specimens[entry.targetId];
+        if(!paths.contains(entry.path)&&matches?.length==1){
+          final resolved=matches!.single;
+          if(lifeExcluded(resolved,excluded))continue;
+          // Only a missing exact path with a unique, explicitly stored ID is
+          // recoverable. Preserve the journal record and never rewrite it.
+          out.add(LifeEvent(type:entry.type,title:entry.title,path:resolved,date:entry.date,
+            hasTime:entry.hasTime,detail:entry.detail,recordPath:entry.recordPath,targetId:entry.targetId));
+        }else{
+          out.add(entry);
+        }
+      }
       continue;
     }
     if (p == 'Areas/Музыка.md') continue;
