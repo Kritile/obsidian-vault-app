@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 
 import '../core/crypto/credential_store.dart';
 import '../core/crypto/encrypted_object_store.dart';
+import '../core/vault/cache_clear_safety.dart';
+import '../core/vault/encrypted_cached_repository.dart';
 import '../core/sync/webdav_client.dart';
 import '../core/sync/attachment_policy.dart';
 import '../core/sync/webdav_profile.dart';
@@ -292,8 +294,8 @@ class SessionController extends ChangeNotifier {
       _throwIfSyncFailed();
       if (_sync.queue.isNotEmpty) throw StateError('Есть незавершённые операции синхронизации');
       if (!valid()) throw StateError('Хранилище было переключено или заблокировано');
-      await _sync.close();
       try {
+        await _sync.close();
         if (!valid() || _sync.queue.isNotEmpty) {
           throw StateError('Очистка отменена: есть незавершённые операции');
         }
@@ -308,33 +310,49 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> clearInactiveOfflineCaches({
-    required String? expectedProfileId, required EncryptedObjectStore expectedStore,
-  }) => _settings.clearInactiveVaultCaches();
+    required String? expectedProfileId,
+    required EncryptedObjectStore expectedStore,
+  }) async {
+    if (locked || busy || _sync.busy || !_vault.ready ||
+        activeProfileId != expectedProfileId || !identical(_vault.store, expectedStore)) {
+      throw StateError('Хранилище недоступно или выполняется операция');
+    }
+    await _run('Очистка неактивных хранилищ', () async {
+      await _settings.clearInactiveVaultCaches();
+    });
+    if (error != null) throw StateError(error!);
+  }
 
   Future<void> deleteWebDavProfile(
-    String id, {
-    required bool deleteCache,
-  }) async {
+    String id, {required bool deleteCache},
+  ) async {
+    if (locked || busy || _sync.busy) throw StateError('Хранилище недоступно или выполняется операция');
+    if (!webDavProfiles.any((p) => p.id == id)) throw StateError('Профиль не найден');
     if (id == activeProfileId) {
-      final replacement = webDavProfiles
-          .where((item) => item.id != id)
-          .firstOrNull;
-      if (replacement == null) {
-        throw StateError('Нельзя удалить единственное активное хранилище');
-      }
+      final replacement = webDavProfiles.where((item) => item.id != id).firstOrNull;
+      if (replacement == null) throw StateError('Нельзя удалить единственное активное хранилище');
       await switchWebDavProfile(replacement.id);
     }
-    await _credentials.deleteProfile(id);
-    if (deleteCache) {
-      final store = EncryptedObjectStore(namespace: id);
-      await store.initialize();
-      await store.clear();
+    if (locked || busy || _sync.busy || id == activeProfileId) {
+      throw StateError('Удаление отменено');
     }
-    webDavProfiles = webDavProfiles
-        .where((item) => item.id != id)
-        .toList(growable: false);
-    _settings.configureProfiles(webDavProfiles, activeProfileId);
-    notifyListeners();
+    await _run('Удаление профиля', () async {
+      if (deleteCache) {
+        final store = EncryptedObjectStore(namespace: id);
+        final repository = EncryptedCachedRepository(store);
+        await repository.initialize();
+        // User chose cache deletion explicitly, but unverified data/drafts
+        // must never be destroyed as if they were merely a cache.
+        await verifiedDisposableRevisions(store, repository);
+        if (locked || id == activeProfileId) throw StateError('Удаление отменено');
+        await store.clear();
+      }
+      await _credentials.deleteProfile(id);
+      webDavProfiles = webDavProfiles.where((item) => item.id != id).toList(growable:false);
+      _settings.configureProfiles(webDavProfiles, activeProfileId);
+      notifyListeners();
+    });
+    if (error != null) throw StateError(error!);
   }
 
   Future<void> _activateProfile(WebDavProfile profile) async {
