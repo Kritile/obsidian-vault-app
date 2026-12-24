@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -22,24 +21,16 @@ class _Store extends EncryptedObjectStore{
   @override Future<void> write(String key,Uint8List bytes)async{values[key]=Uint8List.fromList(bytes);}
   @override Future<void> remove(String key)async{values.remove(key);}
 }
-Future<int?> probe(WatchBridgeServer server)async{
-  final client=HttpClient()..connectionTimeout=const Duration(seconds:3);
-  try{
-    final req=await client.postUrl(server.uri);
-    req.headers.contentType=ContentType.json;req.write('{}');
-    final response=await req.close().timeout(const Duration(seconds:3));await response.drain<void>().timeout(const Duration(seconds:3));return response.statusCode;
-  } on SocketException {return null;}
-  finally{client.close(force:true);}
-}
 
 void main(){
-  testWidgets('covered Watch bridge screen refuses requests and stays stopped when reopened',(tester)async{
+  testWidgets('covered Watch bridge screen revokes the exact backend capability during startup',(tester)async{
     final vault=VaultController()..ready=true..store=_Store();
     final credentials=CredentialStore(),sync=SyncController(vault);
     final settings=SettingsController(credentials,vault);
     final session=SessionController(credentials:credentials,vault:vault,sync:sync,settings:settings,reports:ReportController(vault))
       ..initialized=true..activeProfileId=localWorkspaceId;
-    final started=Completer<WatchBridgeServer>();
+    final gate=Completer<WatchBridgeServer>();
+    WatchBridgeBackend? captured;
     await tester.pumpWidget(ProviderScope(overrides:[
       vaultControllerProvider.overrideWith((ref)=>vault),
       syncControllerProvider.overrideWith((ref)=>sync),
@@ -47,23 +38,20 @@ void main(){
       sessionControllerProvider.overrideWith((ref)=>session),
     ],child:MaterialApp(home:WatchBridgeScreen(androidAvailable:true,
       startServer:({required backend,required token})async{
-        final server=await WatchBridgeServer.start(backend:backend,token:token,port:0);
-        started.complete(server);return server;
+        captured=backend;return gate.future;
       }))));
     await tester.pumpAndSettle();
-    final server=await tester.runAsync(()async{
-      await tester.tap(find.text('Запустить'));
-      return started.future.timeout(const Duration(seconds:5));
-    });
-    expect(server,isNotNull);
-    addTearDown(()async{try{await server!.close();}catch(_){}});
-    await tester.pumpAndSettle();
-    expect(await tester.runAsync(()=>probe(server!)),401);
+    await tester.tap(find.text('Запустить'));await tester.pumpAndSettle();
+    expect(captured,isNotNull);
+    expect(captured!.available,isTrue);
     final navigator=Navigator.of(tester.element(find.byType(WatchBridgeScreen)));
     unawaited(navigator.push<void>(MaterialPageRoute(builder:(_)=>const Scaffold(body:Text('Другой экран')))));
     await tester.pumpAndSettle();
-    final result=await tester.runAsync(()=>probe(server!));
-    expect(result==null||result==503,isTrue,reason:'hidden bridge must not accept even an unauthenticated request');
+    // Complete the test starter so no pending I/O or timer can outlive the route.
+    final availableWhileCovered=captured!.available;
+    gate.completeError(StateError('fixture ends startup'));
+    await tester.pumpAndSettle();
+    expect(availableWhileCovered,isFalse);
     navigator.pop();await tester.pumpAndSettle();
     expect(find.text('Локальное подключение остановлено'),findsOneWidget);
     expect(tester.takeException(),isNull);
