@@ -39,6 +39,14 @@ Future<(VaultController,_RaceSync,DailyNoteService)> fixture()async{
 }
 void main(){
   setUpAll(()=>initializeDateFormatting('ru'));
+  test('invalid daily health values do not create a note or queue invalid data',()async{
+    final (vault,_,service)=await fixture();
+    await expectLater(service.create(date:date,steps:'-1'),throwsArgumentError);
+    await expectLater(service.create(date:date,sleep:'NaN'),throwsArgumentError);
+    await expectLater(service.create(date:date,sleep:'25'),throwsArgumentError);
+    await expectLater(service.create(date:date,calories:'-4'),throwsArgumentError);
+    expect(await vault.read(path),isNull);
+  });
   test('daily work append re-reads on race and preserves concurrent work and watch data',()async{
     final (vault,sync,service)=await fixture();
     await vault.saveLocal(path,original);

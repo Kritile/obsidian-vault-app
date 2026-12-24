@@ -44,13 +44,17 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: Scaffold(
     appBar: AppBar(title: const Text('Новая ежедневная заметка')),
     body: Form(
       key: _form,
-      child: ListView(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 28),
-        children: [
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           Card(
             child: ListTile(
               leading: const CircleAvatar(child: Icon(Icons.today)),
@@ -60,7 +64,7 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
                 ),
               ),
               subtitle: const Text(
-                'После создания заметка будет отправлена в WebDAV',
+                'Сохраняется локально. При настроенном WebDAV изменения попадут в очередь.',
               ),
             ),
           ),
@@ -83,6 +87,7 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
                     width: width,
                     child: TextFormField(
                       controller: _steps,
+                      enabled: !_saving,
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(
                         labelText: 'Шаги',
@@ -93,16 +98,20 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
                   ),
                   SizedBox(
                     width: width,
-                    child: DurationInputField(
-                      controller: _sleep,
-                      label: 'Сон',
-                      unit: DurationValueUnit.hours,
+                    child: AbsorbPointer(
+                      absorbing: _saving,
+                      child: DurationInputField(
+                        controller: _sleep,
+                        label: 'Сон',
+                        unit: DurationValueUnit.hours,
+                      ),
                     ),
                   ),
                   SizedBox(
                     width: width,
                     child: TextFormField(
                       controller: _calories,
+                      enabled: !_saving,
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(
                         labelText: 'Калории',
@@ -118,6 +127,7 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
           const SizedBox(height: 18),
           TextFormField(
             controller: _completed,
+            enabled: !_saving,
             minLines: 3,
             maxLines: 8,
             decoration: const InputDecoration(
@@ -129,6 +139,7 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
           const SizedBox(height: 12),
           TextFormField(
             controller: _tomorrow,
+            enabled: !_saving,
             minLines: 3,
             maxLines: 8,
             decoration: const InputDecoration(
@@ -153,7 +164,9 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
             ),
           ),
         ],
+        ),
       ),
+    ),
     ),
   );
 
