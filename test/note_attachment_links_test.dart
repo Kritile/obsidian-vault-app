@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,9 +9,15 @@ import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/features/vault/note_screen.dart';
 
+class _DraftStore extends EncryptedObjectStore {
+  @override Future<Uint8List?> read(String key)async=>null;
+  @override Future<void> write(String key,Uint8List clearBytes)async{}
+  @override Future<void> remove(String key)async{}
+}
+
 void main(){
   testWidgets('a note attachment link resolves same folder before ambiguous basenames',(tester)async{
-    final vault=VaultController()..ready=true..store=EncryptedObjectStore();
+    final vault=VaultController()..ready=true..store=_DraftStore();
     VaultDocument doc(String path,String content)=>VaultDocument(path:path,bytes:vault.parser.encode(content),modifiedAt:DateTime(2026));
     vault.index.rebuild([
       doc('Folder/Note.md','# Note\n[[a.txt]]'),
@@ -28,7 +35,7 @@ void main(){
     expect(tester.takeException(),isNull);
   });
   testWidgets('ambiguous and external link targets never open arbitrary local files',(tester)async{
-    final vault=VaultController()..ready=true..store=EncryptedObjectStore();
+    final vault=VaultController()..ready=true..store=_DraftStore();
     VaultDocument doc(String path,String content)=>VaultDocument(path:path,bytes:vault.parser.encode(content),modifiedAt:DateTime(2026));
     vault.index.rebuild([
       doc('Note.md','# Note\n[[a.txt]]'),
