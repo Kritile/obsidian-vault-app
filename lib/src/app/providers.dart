@@ -77,7 +77,7 @@ final dailyNoteServiceProvider = Provider<DailyNoteService>((ref) {
 final trainingServiceProvider = Provider<TrainingService>((ref) {
   return TrainingService(
     ref.read(vaultControllerProvider),
-    ref.read(syncControllerProvider).saveNote,
+    ref.read(syncControllerProvider),
   );
 });
 
