@@ -27,24 +27,27 @@ class _AttachmentBatchPinDialogState extends State<AttachmentBatchPinDialog>{
       titlePadding:const EdgeInsets.fromLTRB(12,16,12,4),
       contentPadding:const EdgeInsets.fromLTRB(12,8,12,4),
       title:const Text('Вложения офлайн'),
-      content:SizedBox(width:420,height:350,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        const Text('Выберите файлы. Закрепление только сохраняет план; загрузка при следующем обмене.'),
-        Wrap(spacing:4,children:[
-          TextButton(onPressed:()=>setState(()=>selected.addAll(choices.map((item)=>item.path))),child:const Text('Выбрать все')),
-          TextButton(onPressed:()=>setState(selected.clear),child:const Text('Снять выбор')),
-        ]),
-        Text('Выбрано облачных: ${plan.selectedCloud} · офлайн: ${plan.alreadyLocal}'),
-        Text('Известный объём: ${_size(plan.knownBytes)}'),
-        if(plan.unknownSizes>0)Text('Без размера: ${plan.unknownSizes}'),
-        const Divider(height:8),
-        Expanded(child:ListView.builder(itemCount:choices.length,itemBuilder:(context,index){
-          final item=choices[index];
+      content:SizedBox(width:420,height:420,child:ListView.builder(
+        itemCount:choices.length+1,
+        itemBuilder:(context,index){
+          if(index==0)return Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+            const Text('Выберите файлы. Закрепление сохраняет план для следующего обмена.'),
+            Wrap(spacing:4,children:[
+              TextButton(onPressed:()=>setState(()=>selected.addAll(choices.map((item)=>item.path))),child:const Text('Выбрать все')),
+              TextButton(onPressed:()=>setState(selected.clear),child:const Text('Снять выбор')),
+            ]),
+            Text('Выбрано облачных: ${plan.selectedCloud} · офлайн: ${plan.alreadyLocal}'),
+            Text('Известный объём: ${_size(plan.knownBytes)}'),
+            if(plan.unknownSizes>0)Text('Без размера: ${plan.unknownSizes}'),
+            const Divider(height:8),
+          ]);
+          final item=choices[index-1];
           return CheckboxListTile(dense:true,contentPadding:EdgeInsets.zero,
             value:selected.contains(item.path),title:Text(item.path,maxLines:2,overflow:TextOverflow.ellipsis),
             subtitle:Text(item.remoteOnly?(item.size==null?'В облаке · размер неизвестен':'В облаке · ${_size(item.size!)}'):'Уже офлайн'),
             onChanged:(value)=>setState((){if(value==true){selected.add(item.path);}else{selected.remove(item.path);}}));
-        })),
-      ])),
+        },
+      )),
       actions:[
         TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Отмена')),
         FilledButton(onPressed:selected.isEmpty?null:()=>Navigator.pop(context,Set<String>.unmodifiable(selected)),
