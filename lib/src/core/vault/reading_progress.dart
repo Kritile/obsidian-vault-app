@@ -88,3 +88,22 @@ String readingProgressDetail(ReadingProgressRecord record) {
   final comment=record.comment.trim();
   return 'Стр. ${record.currentPage}$total${comment.isEmpty ? '' : ' · $comment'}';
 }
+
+/// The shelf lists records for extant, exact book paths only. A complete
+/// page count or explicit "read/paused" status is never offered to resume.
+List<({ParsedNote note,ReadingProgressRecord progress})> recentUnfinishedBooks(
+  Iterable<ParsedNote> books,Map<String,ReadingProgressRecord> records,
+  {Set<String> excludedPaths=const {},int limit=3}){
+  final items=<({ParsedNote note,ReadingProgressRecord progress})>[];
+  for(final note in books){
+    final path=note.document.path,progress=records[path];
+    if(progress==null||excludedPaths.contains(path)||!_isBookPath(path))continue;
+    if(progress.totalPages!=null&&progress.currentPage>=progress.totalPages!)continue;
+    items.add((note:note,progress:progress));
+  }
+  items.sort((a,b){
+    final time=b.progress.occurredAt.compareTo(a.progress.occurredAt);
+    return time!=0?time:a.note.document.path.compareTo(b.note.document.path);
+  });
+  return items.take(limit.clamp(0,20)).toList(growable:false);
+}
