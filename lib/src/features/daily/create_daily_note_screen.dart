@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../app/providers.dart';
+import '../../core/crypto/encrypted_object_store.dart';
 import '../../shared/duration_input_field.dart';
 import '../vault/note_screen.dart';
 
@@ -23,6 +24,14 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
   final _completed = TextEditingController();
   final _tomorrow = TextEditingController();
   var _saving = false;
+  EncryptedObjectStore? _store;
+
+  @override
+  void initState() {
+    super.initState();
+    final vault = ref.read(vaultControllerProvider);
+    _store = vault.ready ? vault.store : null;
+  }
 
   @override
   void dispose() {
@@ -156,11 +165,14 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
   }
 
   Future<void> _save() async {
-    if (!_form.currentState!.validate()) return;
+    if (_saving || !_form.currentState!.validate()) return;
     setState(() => _saving = true);
     final service = ref.read(dailyNoteServiceProvider);
     final vault = ref.read(vaultControllerProvider);
     try {
+      if (_store == null || !vault.ready || !identical(vault.store,_store)) {
+        throw StateError('Хранилище было переключено. Откройте форму заново.');
+      }
       final path = await service.create(
         date: widget.date,
         steps: _steps.text,
@@ -168,7 +180,9 @@ class _CreateDailyNoteScreenState extends ConsumerState<CreateDailyNoteScreen> {
         calories: _calories.text,
         completed: _completed.text,
         tomorrow: _tomorrow.text,
+        expectedStore: _store,
       );
+      if (!mounted || !identical(vault.store,_store)) return;
       final note = vault.index.byPath(path);
       if (!mounted) return;
       if (note == null) {

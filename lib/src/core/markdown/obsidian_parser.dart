@@ -97,22 +97,45 @@ class ObsidianParser {
     return source.replaceRange(match.start, match.end, '---\n$editor\n---\n');
   }
 
-  String replaceSection(String source, String heading, String content) {
-    final escaped = RegExp.escape(heading.trim());
-    final section = RegExp(
-      '^(#{1,6})\\s+$escaped\\s*\\r?\\n([\\s\\S]*?)(?=^#{1,6}\\s+|\\z)',
-      multiLine: true,
-    );
-    final match = section.firstMatch(source);
-    final normalized = content.trimRight();
-    if (match == null) {
-      return '${source.trimRight()}\n\n### $heading\n\n$normalized\n';
+  /// Find an actual Markdown heading, ignoring YAML frontmatter and literal
+  /// fenced code. Preserve source offsets rather than using a regex end-of-
+  /// document escape unsupported by Dart's ECMAScript regular expressions.
+  ({int start, int end, bool hasNewline})? _sectionRange(String source, String heading) {
+    final bodyStart = _frontmatter.firstMatch(source)?.end ?? 0;
+    final prose = markdownWithoutFenceContent(source.substring(bodyStart));
+    final headings = RegExp(r'^ {0,3}(#{1,6})[ \t]+([^\r\n]*)(?:\r?\n|$)',
+        multiLine: true).allMatches(prose).toList();
+    for (var index = 0; index < headings.length; index++) {
+      final match = headings[index];
+      final label = match.group(2)!.trim().replaceFirst(RegExp(r'[ \t]+#+$'), '').trimRight();
+      if (label != heading.trim()) continue;
+      return (
+        start: bodyStart + match.end,
+        end: index + 1 == headings.length ? source.length : bodyStart + headings[index + 1].start,
+        hasNewline: match.group(0)!.endsWith('\n'),
+      );
     }
-    return source.replaceRange(
-      match.start,
-      match.end,
-      '${match.group(1)} $heading\n\n$normalized\n\n',
-    );
+    return null;
+  }
+
+  String readSection(String source, String heading) {
+    final range = _sectionRange(source, heading);
+    return range == null ? '' : source.substring(range.start, range.end);
+  }
+
+  String replaceSection(String source, String heading, String content) {
+    final range = _sectionRange(source, heading);
+    final newline = source.contains('\r\n') ? '\r\n' : '\n';
+    final normalized = content.trimRight();
+    if (range == null) {
+      final bodyStart = _frontmatter.firstMatch(source)?.end ?? 0;
+      if (markdownFences(source.substring(bodyStart)).any((fence) => !fence.closed)) {
+        throw const FormatException('Невозможно добавить раздел внутри незакрытого блока кода');
+      }
+      return '${source.trimRight()}$newline$newline### $heading$newline$newline$normalized$newline';
+    }
+    final before = range.hasNewline ? newline : '$newline$newline';
+    return source.replaceRange(range.start, range.end, '$before$normalized$newline$newline');
   }
 
   Map<String, Object?> _yamlMap(String source) {

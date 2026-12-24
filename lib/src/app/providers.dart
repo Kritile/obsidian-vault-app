@@ -70,7 +70,7 @@ final sessionControllerProvider = ChangeNotifierProvider<SessionController>((
 final dailyNoteServiceProvider = Provider<DailyNoteService>((ref) {
   return DailyNoteService(
     ref.read(vaultControllerProvider),
-    ref.read(syncControllerProvider).saveNote,
+    ref.read(syncControllerProvider),
   );
 });
 

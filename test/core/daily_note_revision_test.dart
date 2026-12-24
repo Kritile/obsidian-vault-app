@@ -35,7 +35,7 @@ Future<(VaultController,_RaceSync,DailyNoteService)> fixture()async{
   final vault=VaultController();
   await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:dir));
   final sync=_RaceSync(vault);sync.configure(null);addTearDown(sync.dispose);
-  return (vault,sync,DailyNoteService(vault,sync.saveNote));
+  return (vault,sync,DailyNoteService(vault,sync));
 }
 void main(){
   setUpAll(()=>initializeDateFormatting('ru'));

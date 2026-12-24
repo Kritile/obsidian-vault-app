@@ -190,72 +190,22 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
   }
 
   Future<void> _addWork() async {
-    final description = TextEditingController();
-    final hours = TextEditingController();
-    final projects = TextEditingController();
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Работа · ${DateFormat('dd.MM.yyyy').format(_selected)}'),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: description,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Что сделано'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: hours,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: const InputDecoration(labelText: 'Часы'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: projects,
-                  decoration: const InputDecoration(
-                    labelText: 'Проекты через запятую',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
+    final vault = ref.read(vaultControllerProvider);
+    final session = ref.read(sessionControllerProvider);
+    if (!vault.ready || session.locked || session.busy) return;
+    final store = vault.store, date = _selected;
+    final profile = session.activeProfileId;
+    final service = ref.read(dailyNoteServiceProvider);
+    await showDialog<void>(
+      context: context, barrierDismissible: false,
+      builder: (_) => _WorkEntryDialog(date:date, save:(description,hours,projects) {
+        if (!mounted || !vault.ready || !identical(vault.store,store) ||
+            session.locked || session.busy || session.activeProfileId != profile) {
+          throw StateError('Хранилище было переключено. Откройте форму заново.');
+        }
+        return service.addWorkEntry(date:date,description:description,hours:hours,projects:projects,expectedStore:store);
+      }),
     );
-    final parsedHours = double.tryParse(hours.text.replaceAll(',', '.'));
-    if (saved == true &&
-        description.text.trim().isNotEmpty &&
-        parsedHours != null) {
-      await ref
-          .read(dailyNoteServiceProvider)
-          .addWorkEntry(
-            date: _selected,
-            description: description.text,
-            hours: parsedHours,
-            projects: projects.text
-                .split(',')
-                .map((item) => item.trim())
-                .where((item) => item.isNotEmpty)
-                .toList(),
-          );
-    }
   }
 
   void _addTraining() => Navigator.of(context).push(
@@ -331,4 +281,57 @@ class _SectionCard extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _WorkEntryDialog extends StatefulWidget {
+  const _WorkEntryDialog({required this.date, required this.save});
+  final DateTime date;
+  final Future<void> Function(String description,double hours,List<String> projects) save;
+  @override
+  State<_WorkEntryDialog> createState()=>_WorkEntryDialogState();
+}
+class _WorkEntryDialogState extends State<_WorkEntryDialog> {
+  final description=TextEditingController(),hours=TextEditingController(),projects=TextEditingController();
+  final form=GlobalKey<FormState>();
+  bool busy=false;
+  String? error;
+  @override
+  void dispose(){
+    description.dispose();hours.dispose();projects.dispose();super.dispose();
+  }
+  Future<void> submit()async{
+    if(busy||!form.currentState!.validate())return;
+    setState((){busy=true;error=null;});
+    try{
+      await widget.save(description.text,double.parse(hours.text.replaceAll(',','.')),
+        projects.text.split(',').map((item)=>item.trim()).where((item)=>item.isNotEmpty).toList());
+      if(mounted){setState(()=>busy=false);Navigator.pop(context);}
+    }catch(e){if(mounted)setState((){busy=false;error=e.toString();});}
+  }
+  @override
+  Widget build(BuildContext context)=>PopScope(canPop:!busy,child:AlertDialog(
+    title:Text('Работа · ${DateFormat('dd.MM.yyyy').format(widget.date)}'),
+    content:SizedBox(width:440,child:SingleChildScrollView(child:Form(key:form, child:Column(
+      mainAxisSize:MainAxisSize.min,children:[
+        TextFormField(controller:description,enabled:!busy,autofocus:true,
+          decoration:const InputDecoration(labelText:'Что сделано'),
+          validator:(value)=>value==null||value.trim().isEmpty?'Введите описание':null),
+        const SizedBox(height:12),
+        TextFormField(controller:hours,enabled:!busy,
+          keyboardType:const TextInputType.numberWithOptions(decimal:true),
+          decoration:const InputDecoration(labelText:'Часы'),
+          validator:(value){
+            final n=double.tryParse((value??'').replaceAll(',','.'));
+            return n==null||!n.isFinite||n<=0?'Введите положительное число':null;
+          }),
+        const SizedBox(height:12),
+        TextFormField(controller:projects,enabled:!busy,decoration:const InputDecoration(labelText:'Проекты через запятую')),
+        if(error!=null)Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+      ],
+    )))),
+    actions:[
+      TextButton(onPressed:busy?null:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:busy?null:submit,child:Text(busy?'Сохранение…':'Сохранить')),
+    ],
+  ));
 }

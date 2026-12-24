@@ -1,31 +1,68 @@
+import 'dart:convert';
+
+import 'package:cryptography/cryptography.dart';
 import 'package:intl/intl.dart';
+
+import '../../app/sync_controller.dart';
+import '../../app/vault_controller.dart';
+import '../crypto/encrypted_object_store.dart';
+import 'vault_models.dart';
 
 import '../../shared/app_log.dart';
 import 'vault_creation_support.dart';
 
 final class DailyNoteService extends VaultCreationService {
-  DailyNoteService(super.vault, super.writeNote);
+  DailyNoteService(VaultController vault, this.sync) : super(vault,sync.saveNote);
+  final SyncController sync;
+
+  EncryptedObjectStore _store([EncryptedObjectStore? expected]) {
+    if (!vault.ready || (expected != null && !identical(vault.store,expected))) {
+      throw StateError('Хранилище было переключено');
+    }
+    return vault.store;
+  }
 
   Future<void> addWorkEntry({
     required DateTime date,
     required String description,
     required double hours,
     required List<String> projects,
+    EncryptedObjectStore? expectedStore,
   }) async {
+    if (description.trim().isEmpty || !hours.isFinite || hours <= 0) {
+      throw ArgumentError('Укажите выполненную работу и положительное количество часов');
+    }
+    final store = _store(expectedStore);
     final path = _path(date);
-    final current = await vault.read(path);
-    var source = current?.text ?? await _templateFromVault(date);
-    final note = current == null ? null : vault.parser.parse(current);
-    final oldSection = note == null
-        ? ''
-        : _section(note.body, 'Что было сделано');
-    final line = vault.workCodec.encode(description, hours, projects);
-    source = vault.parser.replaceSection(
-      source,
-      'Что было сделано',
-      '${oldSection.trimRight()}${oldSection.trim().isEmpty ? '' : '\n'}$line',
-    );
-    await writeNote(path, source);
+    final line = vault.workCodec.encode(description.trim().replaceAll(RegExp(r'[\r\n]+'), ' '), hours, projects);
+    for (var attempt=0;attempt<5;attempt++) {
+      _store(store);
+      final current = await vault.read(path);
+      _store(store);
+      if (current?.remoteOnly == true || current?.metadataOnly == true) {
+        throw StateError('Сначала загрузите ежедневную заметку');
+      }
+      var source = current?.text ?? await _templateFromVault(date);
+      _store(store);
+      final oldSection = vault.parser.readSection(source, 'Что было сделано');
+      source = vault.parser.replaceSection(
+        source, 'Что было сделано',
+        '${oldSection.trimRight()}${oldSection.trim().isEmpty ? '' : '\n'}$line',
+      );
+      try {
+        if (current == null) {
+          await sync.saveNewNoteIfAbsent(path,source,expectedStore:store);
+        } else {
+          final hash = current.contentHash ?? base64UrlEncode((await Sha256().hash(current.bytes)).bytes);
+          _store(store);
+          await sync.saveEditedNote(path,source,expectedHash:hash,expectedStore:store);
+        }
+        return;
+      } on NoteRevisionChanged {
+        // This revision was not written. Re-read and append to the newer one.
+      }
+    }
+    throw StateError('Ежедневник меняется на другом устройстве. Повторите запись позже.');
   }
 
   Future<String> create({
@@ -35,10 +72,19 @@ final class DailyNoteService extends VaultCreationService {
     String calories = '',
     String completed = '',
     String tomorrow = '',
+    EncryptedObjectStore? expectedStore,
   }) async {
+    final store = _store(expectedStore);
     final path = _path(date);
-    if (await vault.read(path) != null) return path;
+    if (await vault.read(path) != null) {
+      _store(store);
+      if ([steps,sleep,calories,completed,tomorrow].any((value)=>value.trim().isNotEmpty)) {
+        throw StateError('Ежедневная заметка уже существует; введённые данные не записаны');
+      }
+      return path;
+    }
     var source = await _templateFromVault(date);
+    _store(store);
     if (steps.trim().isNotEmpty) {
       source = vault.parser.updateFrontmatter(source, ['step'], steps.trim());
     }
@@ -64,7 +110,7 @@ final class DailyNoteService extends VaultCreationService {
         tomorrow.trim(),
       );
     }
-    await writeNote(path, source);
+    await sync.saveNewNoteIfAbsent(path,source,expectedStore:store);
     return path;
   }
 
@@ -128,10 +174,4 @@ await dv.view("Resources/Scripts/training-card");
     return '${thursday.year}-W${week.toString().padLeft(2, '0')}';
   }
 
-  String _section(String body, String heading) =>
-      RegExp(
-        '^#{1,6}\\s+${RegExp.escape(heading)}\\s*\\r?\\n([\\s\\S]*?)(?=^#{1,6}\\s+|\\z)',
-        multiLine: true,
-      ).firstMatch(body)?.group(1) ??
-      '';
 }
