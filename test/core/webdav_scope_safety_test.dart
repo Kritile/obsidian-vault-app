@@ -1,0 +1,94 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pavel_vault/src/core/sync/webdav_client.dart';
+
+void main() {
+  final base = Uri.parse('https://cloud.example.com/users/pavel/vault/');
+
+  test('a WebDAV href must stay within the configured origin and vault', () {
+    expect(
+      WebDavPathCodec.relativePath(base, '/users/pavel/vault/Areas/Note.md'),
+      'Areas/Note.md',
+    );
+    expect(
+      WebDavPathCodec.relativePath(base,
+          'https://cloud.example.com/users/pavel/vault/Areas/Note.md'),
+      'Areas/Note.md',
+    );
+    expect(WebDavPathCodec.relativePath(base, '/users/pavel/vault/'), '');
+    for (final href in [
+      '/users/pavel/other/Note.md',
+      '/users/pavel/vault2/Note.md',
+      'https://other.example.com/users/pavel/vault/Note.md',
+      'http://cloud.example.com/users/pavel/vault/Note.md',
+      'https://cloud.example.com:8443/users/pavel/vault/Note.md',
+      '/users/pavel/vault/Area%2FNote.md',
+    ]) {
+      expect(() => WebDavPathCodec.relativePath(base, href),
+          throwsA(isA<FormatException>()), reason: href);
+    }
+  });
+
+  test('child requests cannot escape the configured vault', () {
+    expect(WebDavPathCodec.childUrl(base, 'Areas/Note.md'),
+        'https://cloud.example.com/users/pavel/vault/Areas/Note.md');
+    expect(WebDavPathCodec.childUrl(base, 'Areas/'),
+        'https://cloud.example.com/users/pavel/vault/Areas/');
+    for (final path in ['../Note.md', 'Area/../../Note.md', '/Note.md', 'Area//Note.md']) {
+      expect(() => WebDavPathCodec.childUrl(base, path),
+          throwsA(isA<FormatException>()), reason: path);
+    }
+  });
+
+  test('a forbidden response within HTTP 207 aborts a tree scan', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.statusCode = 207;
+      request.response.headers.contentType = ContentType('application', 'xml');
+      request.response.write('''
+<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>/vault/ok.md</d:href>
+    <d:propstat><d:prop><d:resourcetype/></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+  <d:response><d:href>/vault/hidden.md</d:href>
+    <d:status>HTTP/1.1 403 Forbidden</d:status>
+  </d:response>
+</d:multistatus>''');
+      await request.response.close();
+    });
+    final client = WebDavClient(WebDavCredentials(
+        baseUrl: Uri.parse('http://127.0.0.1:${server.port}/vault/'),
+        username: 'test-user', password: 'test-secret'));
+    await expectLater(client.listTree(), throwsA(isA<FormatException>()));
+  });
+
+  test('optional 404 metadata does not hide a successful file propstat', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.statusCode = 207;
+      request.response.headers.contentType = ContentType('application', 'xml');
+      request.response.write('''
+<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>/vault/note.md</d:href>
+    <d:propstat><d:prop><d:getetag/></d:prop>
+      <d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>
+    <d:propstat><d:prop><d:resourcetype/><d:getcontentlength>15</d:getcontentlength></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+</d:multistatus>''');
+      await request.response.close();
+    });
+    final client = WebDavClient(WebDavCredentials(
+        baseUrl: Uri.parse('http://127.0.0.1:${server.port}/vault/'),
+        username: 'test-user', password: 'test-secret'));
+    final entries = await client.listTree();
+    expect(entries.single.path, 'note.md');
+    expect(entries.single.size, 15);
+    expect(entries.single.sizeKnown, isTrue);
+  });
+}
