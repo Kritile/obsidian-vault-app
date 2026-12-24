@@ -32,11 +32,12 @@ class NoteScreen extends ConsumerStatefulWidget {
   ConsumerState<NoteScreen> createState() => _NoteScreenState();
 }
 
-enum _NoteAction {copyText,copyPath,copyWiki,favorite,trainingYaml,undo,redo,search,properties,attachment,move,delete}
+enum _NoteAction {reading,copyText,copyPath,copyWiki,favorite,trainingYaml,undo,redo,search,properties,attachment,move,delete}
 
 class _NoteScreenState extends ConsumerState<NoteScreen>
     with WidgetsBindingObserver {
   var _editing = false;
+  var _readingMode = false;
   var _saving = false;
   bool _pickingAttachment = false;
   bool _changingFavorite = false;
@@ -270,19 +271,32 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
         : _reportPeriod == null
         ? Column(
             children: [
-              if (_isNative(_note.document.path)) _NativeSummary(note: _note),
+              if (!_readingMode && _isNative(_note.document.path)) _NativeSummary(note: _note),
               Expanded(
                 child: Column(
                   children: [
                     Expanded(
-                      child: ObsidianMarkdownView(
-                        source: _note.body,
-                        notePath: _note.document.path,
-                        onWikiLink: _openWikiLink,
-                        onToggleTask: _toggleTask,
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          key: const ValueKey('note-reading-column'),
+                          constraints: BoxConstraints(
+                            maxWidth: _readingMode ? 800 : double.infinity,
+                          ),
+                          child: SizedBox(
+                            width: double.infinity,
+                            height: double.infinity,
+                            child: ObsidianMarkdownView(
+                              source: _note.body,
+                              notePath: _note.document.path,
+                              onWikiLink: _openWikiLink,
+                              onToggleTask: _toggleTask,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                    _Connections(
+                    if (!_readingMode) _Connections(
                       backlinks: ref
                           .read(vaultControllerProvider)
                           .index
@@ -310,6 +324,8 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
     return PopupMenuButton<_NoteAction>(tooltip:'Действия заметки',
       onSelected:_runNoteAction,
       itemBuilder:(_)=>[
+        if (!_editing && _reportPeriod == null)
+          item(_NoteAction.reading, _readingMode ? 'Обычный просмотр' : 'Режим чтения'),
         item(_NoteAction.copyText,_editor.dirty?'Копировать текущий текст':'Копировать Markdown'),
         item(_NoteAction.copyPath,'Копировать путь'),
         item(_NoteAction.copyWiki,'Копировать Wiki-ссылку',enabled:workspaceWikiLink(_note.document.path)!=null),
@@ -333,6 +349,9 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
 
   Future<void> _runNoteAction(_NoteAction action)async{
     switch(action){
+      case _NoteAction.reading:
+        setState(() => _readingMode = !_readingMode);
+        return;
       case _NoteAction.copyText: await _copyNoteValue(_source.text,'Текст скопирован');return;
       case _NoteAction.copyPath: await _copyNoteValue(_note.document.path,'Путь скопирован');return;
       case _NoteAction.copyWiki:
