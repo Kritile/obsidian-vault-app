@@ -4,6 +4,7 @@ import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
 import '../../core/vault/care_batch_service.dart';
 import 'care_batch_dialog.dart';
+import 'plant_batch_dialog.dart';
 import '../../core/vault/care_overview.dart';
 import '../../core/vault/care_check_plan.dart';
 import '../../core/vault/reading_progress.dart';
@@ -329,6 +330,9 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
           if (s.key == 'arachnids')
             IconButton(icon: const Icon(Icons.playlist_add_check), tooltip: 'Групповой уход',
               onPressed: all.isEmpty ? null : () => showBatchCare(context, ref, all)),
+          if (s.key == 'plants')
+            IconButton(icon: const Icon(Icons.playlist_add_check), tooltip: 'Групповой уход',
+              onPressed: all.isEmpty ? null : () => showPlantBatchCare(context, ref, all)),
           if (canQr)
             IconButton(
               icon: const Icon(Icons.qr_code_2),
