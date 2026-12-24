@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -26,19 +27,30 @@ class ReportService {
   }) async {
     final folder = await _chooseDirectory('Папка для CSV-отчёта');
     if (folder == null) return null;
-    final file = File(
-      '$folder/report-${_compactDate(period.start)}-${_compactDate(period.end)}.csv',
-    );
-    await file.writeAsString(
-      detailedCsv(
-        entries,
-        period,
-        trainings: trainings,
-        reportData: reportData,
-      ),
-      flush: true,
-    );
-    return file.path;
+    final bytes=utf8.encode(detailedCsv(entries,period,trainings:trainings,reportData:reportData));
+    return _writeCopy(folder,'report-${_compactDate(period.start)}-${_compactDate(period.end)}','csv',bytes);
+  }
+
+  /// Reserve a distinct filename before writing. Simultaneous exports cannot
+  /// pick the same name, and a pre-existing file or directory is never replaced.
+  Future<String> _writeCopy(String folder,String stem,String extension,List<int> bytes) async {
+    for(var attempt=1;attempt<=10000;attempt++){
+      final suffix=attempt==1?'':' ($attempt)';
+      final file=File('$folder/$stem$suffix.$extension');
+      try {
+        await file.create(exclusive:true);
+      } on PathExistsException {
+        continue;
+      }
+      try {
+        await file.writeAsBytes(bytes,flush:true);
+        return file.path;
+      } catch(_) {
+        try { await file.delete(); } on FileSystemException { /* retain original write error */ }
+        rethrow;
+      }
+    }
+    throw FileSystemException('Не удалось подобрать свободное имя отчёта',folder);
   }
 
   String detailedCsv(
@@ -209,19 +221,8 @@ class ReportService {
   }) async {
     final folder = await _chooseDirectory('Папка для PDF-отчёта');
     if (folder == null) return null;
-    final file = File(
-      '$folder/report-${_compactDate(period.start)}-${_compactDate(period.end)}.pdf',
-    );
-    await file.writeAsBytes(
-      await buildPdf(
-        entries,
-        period,
-        trainings: trainings,
-        reportData: reportData,
-      ),
-      flush: true,
-    );
-    return file.path;
+    final bytes=await buildPdf(entries,period,trainings:trainings,reportData:reportData);
+    return _writeCopy(folder,'report-${_compactDate(period.start)}-${_compactDate(period.end)}','pdf',bytes);
   }
 
   Future<Uint8List> buildPdf(
