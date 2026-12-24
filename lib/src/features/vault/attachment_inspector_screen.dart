@@ -59,8 +59,8 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
       setState((){
         _size=file?.size;
         _available=file!=null&&!file.remoteOnly;
-        if(file==null)_error='Локальный файл больше не найден';
-        else if(file.remoteOnly)_error='Файл больше не находится в локальном кеше';
+        if(file==null){_error='Локальный файл больше не найден';}
+        else if(file.remoteOnly){_error='Файл больше не находится в локальном кеше';}
       });
     }catch(_){
       if(_current())setState(()=>_error='Не удалось прочитать сведения о файле');
