@@ -135,11 +135,11 @@ class _LabelDialogState extends State<_LabelDialog> {
       final count = pdf
           ? (await widget.pdfExport(widget.notes, uris, current) == null ? 0 : (widget.notes.length + labelsPerPage - 1) ~/ labelsPerPage)
           : (await exportLabelsSvg(widget.notes, uris, isCurrent: current)).length;
-      if (current() && count > 0) {
+      if (mounted && current() && count > 0) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Сохранено листов: $count')));
       }
     } catch (error) {
-      if (current()) {
+      if (mounted && current()) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Не удалось сохранить бирки: $error')));
       }
     } finally {
@@ -182,7 +182,7 @@ class _LabelDialogState extends State<_LabelDialog> {
           TextButton(onPressed: exporting ? null : () async {
             if (!current()) return;
             await Clipboard.setData(ClipboardData(text: uri));
-            if (current()) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Ссылка скопирована')));
+            if (context.mounted && current()) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Ссылка скопирована')));
           },child: const Text('Скопировать URI')),
         TextButton(onPressed: exporting || painter == null ? null : () => export(false),child: const Text('SVG A4')),
         FilledButton(onPressed: exporting || painter == null ? null : () => export(true),child: const Text('PDF A4')),
