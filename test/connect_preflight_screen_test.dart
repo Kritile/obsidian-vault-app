@@ -39,7 +39,7 @@ void main() {
     await tester.ensureVisible(find.text('Проверить сервер'));
     await tester.tap(find.text('Проверить сервер'));
     await tester.pump();
-    expect(find.text('Укажи корректный URL WebDAV'), findsOneWidget);
+    expect(find.text('Укажи корректный URL WebDAV без логина, пароля, параметров и #фрагмента'), findsOneWidget);
     expect(session.busy, isFalse);
     expect(session.webDavProfiles, isEmpty);
   });
