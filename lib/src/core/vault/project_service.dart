@@ -1,4 +1,11 @@
+import 'dart:convert';
+
+import 'package:cryptography/cryptography.dart';
 import 'package:intl/intl.dart';
+
+import '../../app/sync_controller.dart';
+import '../../app/vault_controller.dart';
+import '../crypto/encrypted_object_store.dart';
 
 import '../../shared/app_log.dart';
 import 'project_note_definition.dart';
@@ -6,19 +13,46 @@ import 'vault_creation_support.dart';
 import 'vault_models.dart';
 
 final class ProjectService extends VaultCreationService {
-  ProjectService(super.vault, super.writeNote);
+  ProjectService(VaultController vault, this.sync) : super(vault, sync.saveNote);
+  final SyncController sync;
+
+  EncryptedObjectStore _store([EncryptedObjectStore? expected]) {
+    if (!vault.ready || (expected != null && !identical(vault.store, expected))) {
+      throw StateError('Хранилище было переключено');
+    }
+    return vault.store;
+  }
+
+  Future<String> _createUnique(String folder, String name, String source,
+      EncryptedObjectStore store) async {
+    for (var index = 1; index <= 1000; index++) {
+      _store(store);
+      final path = index == 1 ? '$folder/$name.md' : '$folder/$name-$index.md';
+      if (await vault.read(path) != null) continue;
+      _store(store);
+      try {
+        await sync.saveNewNoteIfAbsent(path, source, expectedStore: store);
+        return path;
+      } on NoteRevisionChanged {
+        // Another writer won the filename. Never replace that file.
+      }
+    }
+    throw StateError('Не удалось подобрать свободное имя материала');
+  }
 
   Future<String> createProject({
     required String title,
     required String status,
     String description = '',
   }) async {
+    final store = _store();
     final path = 'Projects/${safeFileName(title)}/_Project.md';
     if (await vault.read(path) != null) {
       throw StateError('Проект уже существует: $title');
     }
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    await writeNote(path, '''---
+    _store(store);
+    await sync.saveNewNoteIfAbsent(path, '''---
 type: project
 project: ${yamlScalar(title)}
 status: $status
@@ -50,7 +84,7 @@ $description
 ## Ключевые ссылки
 
 -
-''');
+''', expectedStore: store);
     return path;
   }
 
@@ -61,10 +95,10 @@ $description
     DateTime? due,
     String description = '',
   }) async {
+    final store = _store();
     final folder = 'Projects/${safeFileName(project)}';
-    final path = await uniquePath(folder, safeFileName(title));
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    await writeNote(path, '''---
+    return _createUnique(folder, safeFileName(title), '''---
 type: task
 project: ${yamlScalar(project)}
 created: $today
@@ -89,8 +123,7 @@ $description
 ## Критерии готовности
 
 - [ ]
-''');
-    return path;
+''', store);
   }
 
   Future<String> createNote({
@@ -100,12 +133,13 @@ $description
     Map<String, String> sections = const {},
   }) async {
     final definition = projectNoteDefinition(noteType);
+    final store = _store();
     final folder = 'Projects/${safeFileName(project)}';
-    final path = await uniquePath(folder, safeFileName(title));
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final template = await vault.read(
       'Templates/Projects/${definition.templateName}.md',
     );
+    _store(store);
     var source =
         template?.text ??
         '''---
@@ -122,6 +156,8 @@ aliases: []
 ```dataviewjs
 await dv.view("Resources/Scripts/project-note-card");
 ```
+
+${definition.sections.map((section) => '## ${section.heading}\n\n').join('\n')}
 ''';
     source = source
         .replaceAll('{{project}}', yamlScalar(project))
@@ -136,29 +172,29 @@ await dv.view("Resources/Scripts/project-note-card");
         );
       }
     }
-    await writeNote(path, source);
-    return path;
+    return _createUnique(folder, safeFileName(title), source, store);
   }
 
-  Future<void> setArchived(ParsedNote project, bool archived) async {
+  Future<void> setArchived(ParsedNote project, bool archived, {EncryptedObjectStore? expectedStore}) async {
+    final store = _store(expectedStore);
+    final current = await vault.read(project.document.path);
+    _store(store);
+    if (current == null || current.metadataOnly || current.remoteOnly ||
+        current.text != project.document.text || current.contentHash == null) {
+      throw NoteRevisionChanged();
+    }
+    final hash = project.document.contentHash ?? base64UrlEncode((await Sha256().hash(project.document.bytes)).bytes);
+    _store(store);
     var source = project.document.text;
     source = vault.parser.updateFrontmatter(source, [
       'status',
     ], archived ? 'archived' : 'active');
     source = vault.parser.updateFrontmatter(source, ['archived'], archived);
-    await writeNote(project.document.path, source);
+    await sync.saveEditedNote(project.document.path, source, expectedHash: hash, expectedStore: store);
     AppLog.info(
       'Project',
       '${archived ? 'Архивирован' : 'Восстановлен'} ${project.title}',
     );
   }
 
-  Future<void> setTaskComplete(ParsedNote task, bool complete) async {
-    var source = task.document.text;
-    source = vault.parser.updateFrontmatter(source, ['complete'], complete);
-    source = vault.parser.updateFrontmatter(source, [
-      'status',
-    ], complete ? 'done' : 'todo');
-    await writeNote(task.document.path, source);
-  }
 }

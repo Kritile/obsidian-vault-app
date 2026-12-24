@@ -23,6 +23,8 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   Widget build(BuildContext context) {
     final controller = ref.watch(vaultControllerProvider);
     final projectService = ref.read(projectServiceProvider);
+    final store = controller.ready ? controller.store : null;
+    final taskController = ref.read(taskControllerProvider);
     final all = [...controller.index.projects];
     final projects = all
         .where(
@@ -128,10 +130,18 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                     child: ListTile(
                       leading: Checkbox(
                         value: complete,
-                        onChanged: (value) => projectService.setTaskComplete(
-                          task,
-                          value ?? false,
-                        ),
+                        onChanged: (value) async {
+                          try {
+                            if (store == null || !controller.ready || !identical(controller.store, store)) {
+                              throw StateError('Хранилище было переключено');
+                            }
+                            final matches = taskController.tasks.where((item) => item.note.document.path == task.document.path).toList();
+                            if (matches.length != 1) throw StateError('Задача больше недоступна');
+                            await taskController.setComplete(matches.single, value ?? false);
+                          } catch (error) {
+                            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось изменить задачу: $error')));
+                          }
+                        },
                       ),
                       title: Text(
                         task.title,
@@ -250,10 +260,16 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                       ),
                     ),
                   ),
-                  onArchive: () => projectService.setArchived(
-                    projects[index],
-                    !_archived(projects[index]),
-                  ),
+                  onArchive: () async {
+                    try {
+                      if (store == null || !controller.ready || !identical(controller.store, store)) {
+                        throw StateError('Хранилище было переключено');
+                      }
+                      await projectService.setArchived(projects[index], !_archived(projects[index]), expectedStore: store);
+                    } catch (error) {
+                      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось изменить проект: $error')));
+                    }
+                  },
                 ),
               ),
             ),

@@ -84,7 +84,7 @@ final trainingServiceProvider = Provider<TrainingService>((ref) {
 final projectServiceProvider = Provider<ProjectService>((ref) {
   return ProjectService(
     ref.read(vaultControllerProvider),
-    ref.read(syncControllerProvider).saveNote,
+    ref.read(syncControllerProvider),
   );
 });
 
