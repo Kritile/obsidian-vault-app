@@ -273,6 +273,10 @@ class SyncController extends ChangeNotifier {
     required EncryptedObjectStore expectedStore,
   }) async => (await _saveNote(path, source, expectedStore: expectedStore))!;
 
+  Future<String> saveNewNoteQueued(String path,String source,{
+    required EncryptedObjectStore expectedStore,
+  }) => saveNewNoteIfAbsent(path,source,expectedStore:expectedStore);
+
   Future<String?> _saveNote(String path, String source, {
     String? expectedHash,
     EncryptedObjectStore? expectedStore,
