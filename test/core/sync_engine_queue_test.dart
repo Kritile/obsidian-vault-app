@@ -97,6 +97,36 @@ void main() {
     expect(remote.closeCalls, 1);
   });
 
+  test('borrowed WebDAV client remains open after engine close', () async {
+    final remote = _FakeWebDav();
+    final engine = SyncEngine(local: _MemoryVault(), store: _MemoryStore(),
+      remote: remote, ownsRemote: false);
+    await engine.close();
+    await engine.close();
+    expect(remote.closeCalls, 0);
+    remote.close();
+  });
+
+  test('delayed outbox restore does not start network after close', () async {
+    final local = _MemoryVault()..put('note.md', 'offline');
+    final store = _GatedOutboxStore();
+    await store.write('__sync_outbox_v1__', Uint8List.fromList(utf8.encode(jsonEncode([
+      SyncQueueEntry(path: 'note.md', state: SyncQueueState.waiting,
+        updatedAt: DateTime.utc(2026)).toJson(),
+    ]))));
+    final remote = _FakeWebDav();
+    final engine = SyncEngine(local: local, store: store, remote: remote);
+    final restore = engine.restorePending();
+    await store.started.future;
+    await engine.close();
+    store.gate.complete();
+    await restore;
+    await Future<void>.delayed(Duration.zero);
+    expect(remote.uploads, isEmpty);
+    expect(remote.closeCalls, 1);
+    expect(engine.queue.single.state, SyncQueueState.waiting);
+  });
+
   test('failed upload remains in encrypted outbox and is restored', () async {
     final local = _MemoryVault()..put('note.md', 'offline change');
     final store = _MemoryStore();
@@ -253,7 +283,7 @@ void main() {
     final local = _MemoryVault()..put('note.md', 'local');
     final store = _MemoryStore();
     final remote = _FakeWebDav()..failAfterUpload = true;
-    final engine = SyncEngine(local: local, store: store, remote: remote);
+    final engine = SyncEngine(local: local, store: store, remote: remote, ownsRemote: false);
     await expectLater(engine.synchronizeFile('note.md'), throwsA(isA<DioException>()));
     await engine.close();
     final reopened = SyncEngine(local: local, store: store, remote: remote);
@@ -392,6 +422,20 @@ class _MemoryStore extends EncryptedObjectStore {
   @override
   Future<void> remove(String key) async {
     _values.remove(key);
+  }
+}
+
+class _GatedOutboxStore extends _MemoryStore {
+  final started = Completer<void>();
+  final gate = Completer<void>();
+
+  @override
+  Future<Uint8List?> read(String key) async {
+    if (key == '__sync_outbox_v1__') {
+      if (!started.isCompleted) started.complete();
+      await gate.future;
+    }
+    return super.read(key);
   }
 }
 
