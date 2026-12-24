@@ -33,7 +33,7 @@ class _RaceRepo extends EncryptedCachedRepository{
     }
   }
   @override
-  Future<void> write(VaultDocument document)async{await trigger(document.path);await super.write(document);}
+  Future<void> write(VaultDocument document,{String? expectedEtag})async{await trigger(document.path);await super.write(document,expectedEtag:expectedEtag);}
   @override
   Future<bool> replaceIfUnchanged(VaultDocument document,String? expectedHash)async{
     await trigger(document.path);return super.replaceIfUnchanged(document,expectedHash);
