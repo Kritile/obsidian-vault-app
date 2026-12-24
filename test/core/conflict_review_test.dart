@@ -10,6 +10,22 @@ SyncConflict textConflict(String path,String local,String remote,String? base)=>
   SyncConflict(path:path,local:bytes(local),remote:bytes(remote),base:base==null?null:bytes(base));
 
 void main() {
+
+  test('technical life journal suggestion preserves both appended immutable event IDs',(){
+    String row(String id,String path)=>jsonEncode({'id':id,'type':'edit','path':path,'at':'2026-12-24T08:30:00Z','title':'Edit'});
+    final a=row('base','Areas/A.md'),b=row('local','Areas/B.md'),c=row('remote','Areas/C.md');
+    String journal(List<String> rows)=>'# Events\n\n```jsonl\n${rows.join('\n')}\n```\n\nFooter';
+    final base=journal([a]),local=journal([a,b]),remote=journal([a,c]);
+    final path='$lifeTechnicalFolder/day-device.md';
+    final merged=inspectConflict(textConflict(path,local,remote,base)).suggestedText;
+    expect(merged,journal([a,c,b]));
+    expect(inspectConflict(textConflict(path,local,local,base)).suggestedText,local);
+    expect(inspectConflict(textConflict(path,local,journal([a,row('local','Areas/D.md')]),base)).suggestedText,isNull);
+    expect(inspectConflict(textConflict(path,journal([row('base','Changed'),b]),remote,base)).suggestedText,isNull);
+    expect(inspectConflict(textConflict(path,local,remote.replaceFirst('Footer','Changed'),base)).suggestedText,isNull);
+    expect(inspectConflict(textConflict(path,local,remote,null)).suggestedText,isNull);
+  });
+
   test('binary and malformed text cannot be edited or coerced into text', () {
     final binary=inspectConflict(textConflict('Attachments/photo.png','abc','def',null));
     expect(binary.textEditable,isFalse);
