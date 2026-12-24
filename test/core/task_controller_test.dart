@@ -19,7 +19,7 @@ void main() {
     addTearDown(fixture.dispose);
     await fixture.vault.saveLocal('Tasks/Stale.md',_task(id:'stale',title:'Task'));
     final stale=fixture.task('stale');
-    await fixture.vault.saveLocal('Tasks/Stale.md',_task(id:'stale',title:'Task')+'\nNewer body edit');
+    await fixture.vault.saveLocal('Tasks/Stale.md',"${_task(id:'stale',title:'Task')}\nNewer body edit");
     await fixture.controller.setStatusId(stale,'in-progress');
     final latest=fixture.task('stale');
     expect(latest.note.document.text,contains('Newer body edit'));

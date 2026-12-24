@@ -21,7 +21,7 @@ class _Notifications implements TaskNotificationScheduler {
   @override Future<void> reconcile(Iterable<TaskDefinition> tasks) async {}
   @override void dispose(){}
 }
-Widget app(_Vault vault) {
+Widget _app(_Vault vault) {
   final task=TaskController(vault,SyncController(vault),_Notifications());
   return ProviderScope(overrides:[
     vaultControllerProvider.overrideWith((ref)=>vault),
@@ -34,7 +34,7 @@ void main() {
     vault.replace([vault.project('Projects/A/Index.md','Alpha'),vault.project('Projects/Other/Index.md','Alpha')]);
     await tester.binding.setSurfaceSize(const Size(800,900));
     addTearDown(()=>tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(app(vault));
+    await tester.pumpWidget(_app(vault));
     await tester.tap(find.text('Kanban'));
     await tester.pumpAndSettle();
     expect(find.text('Запланировано'),findsOneWidget);
@@ -45,7 +45,7 @@ void main() {
     vault.replace([vault.project('Projects/A/Index.md','Alpha')]);
     await tester.binding.setSurfaceSize(const Size(800,900));
     addTearDown(()=>tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(app(vault));
+    await tester.pumpWidget(_app(vault));
     await tester.tap(find.text('Kanban'));
     await tester.pumpAndSettle();
     vault.replace([vault.project('Projects/B/Index.md','Beta')]);
