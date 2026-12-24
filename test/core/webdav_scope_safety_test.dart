@@ -3,6 +3,55 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/core/sync/webdav_client.dart';
 
 void main() {
+  test('Depth 0 response with unrelated resource must not mean a missing file',()async{
+    final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+    addTearDown(()=>server.close(force:true));
+    server.listen((request)async{
+      await request.drain<void>();
+      request.response.statusCode=207;
+      request.response.write('<d:multistatus xmlns:d="DAV:"><d:response><d:href>/vault/other.md</d:href><d:propstat><d:prop><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>');
+      await request.response.close();
+    });
+    final client=WebDavClient(WebDavCredentials(baseUrl:Uri.parse('http://127.0.0.1:${server.port}/vault/'),username:'u',password:'p'));
+    addTearDown(client.close);
+    await expectLater(client.entry('wanted.md'),throwsA(isA<FormatException>()));
+  });
+
+  test('Depth 1 must not include siblings or deeper descendants of the requested directory',()async{
+    for(final wrong in ['/vault/outside.md','/vault/Area/deeper/hidden.md']){
+      final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+      addTearDown(()=>server.close(force:true));
+      String row(String path,{bool directory=false})=>'<d:response><d:href>$path</d:href><d:propstat><d:prop><d:resourcetype>${directory?'<d:collection/>':''}</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>';
+      server.listen((request)async{
+        await request.drain<void>();
+        final path=request.uri.path;
+        final rows=path=='/vault/'?[row(path,directory:true),row('/vault/Area/',directory:true)]:[row(path,directory:true),row(wrong)];
+        request.response.statusCode=207;
+        request.response.write('<d:multistatus xmlns:d="DAV:">${rows.join()}</d:multistatus>');
+        await request.response.close();
+      });
+      final client=WebDavClient(WebDavCredentials(baseUrl:Uri.parse('http://127.0.0.1:${server.port}/vault/'),username:'u',password:'p'));
+      addTearDown(client.close);
+      await expectLater(client.listTree(),throwsA(isA<FormatException>()),reason:wrong);
+    }
+  });
+
+  test('duplicate normalized hrefs cannot masquerade as two different resources',()async{
+    final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+    addTearDown(()=>server.close(force:true));
+    server.listen((request)async{
+      await request.drain<void>();
+      String row(String href)=>'<d:response><d:href>$href</d:href><d:propstat><d:prop><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>';
+      request.response.statusCode=207;
+      request.response.write('<d:multistatus xmlns:d="DAV:">${row('/vault/a.md')}${row('/vault/%61.md')}</d:multistatus>');
+      await request.response.close();
+    });
+    final client=WebDavClient(WebDavCredentials(baseUrl:Uri.parse('http://127.0.0.1:${server.port}/vault/'),username:'u',password:'p'));
+    addTearDown(client.close);
+    await expectLater(client.listTree(),throwsA(isA<FormatException>()));
+  });
+
+
   final base = Uri.parse('https://cloud.example.com/users/pavel/vault/');
 
   test('stop during a directory batch aborts traversal instead of returning partial tree',()async{
