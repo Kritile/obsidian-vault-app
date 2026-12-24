@@ -242,12 +242,15 @@ class SyncController extends ChangeNotifier {
           path: path,
           oldPath: oldPath,
         );
-        if (recorded != null && _engine != null) {
-          final result = await _engine!.synchronizeFile(recorded);
-          conflicts = [
-            ...conflicts.where((item) => item.path != recorded),
-            ...result.conflicts,
-          ];
+        final engine = _engine;
+        if (recorded != null && engine != null && identical(sourceStore, _vault.store)) {
+          final result = await engine.synchronizeFile(recorded);
+          if (!_disposed && identical(engine, _engine) && identical(sourceStore, _vault.store)) {
+            conflicts = [
+              ...conflicts.where((item) => item.path != recorded),
+              ...result.conflicts,
+            ];
+          }
         }
       } catch (error) {
         AppLog.warning(
