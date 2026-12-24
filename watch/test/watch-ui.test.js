@@ -120,3 +120,25 @@ test('device entrypoint preserves pending writes on connection failure and rejec
   assert.ok(visible('Привязка изменена'))
   p.onDestroy()
 })
+
+test('pending outbox can be inspected offline without changing immutable operations',()=>{
+  seed()
+  const p=mount()
+  p.go('collections');click('Орхидея');click('Полил');click('Подтвердить')
+  p.go('quick');click('Идея');click('Подтвердить')
+  p.captureHealth()
+  const before=JSON.parse(storage.get(KEY))
+  let requests=0
+  p.request=async()=>{requests++;throw new Error('must stay offline')}
+  p.go('life');click('Очередь  3')
+  assert.ok(visible('Орхидея'))
+  assert.ok(visible('Полил'))
+  assert.ok(visible('Идея'))
+  assert.ok(visible('Здоровье'))
+  assert.equal(requests,0)
+  assert.deepEqual(JSON.parse(storage.get(KEY)),before)
+  assertRound()
+  click('⌂')
+  assert.equal(p.mode,'life')
+  p.onDestroy()
+})
