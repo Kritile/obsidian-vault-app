@@ -25,7 +25,7 @@ bool workspaceVisiblePath(String path) {
           part != '..' && !part.contains('\u0000'));
 }
 
-bool _visibleNote(ParsedNote note) =>
+bool workspaceNoteVisible(ParsedNote note) =>
     workspaceVisiblePath(note.document.path) &&
     !note.document.remoteOnly &&
     !note.document.metadataOnly &&
@@ -186,7 +186,7 @@ class WorkspaceDiagnostics {
 
 class WorkspaceNavigation {
   WorkspaceNavigation(Iterable<ParsedNote> notes, Iterable<VaultDocument> documents)
-    : _notes = notes.where(_visibleNote).toList(growable: false),
+    : _notes = notes.where(workspaceNoteVisible).toList(growable: false),
       _documents = documents.where((d) => workspaceVisiblePath(d.path)).toList(growable: false),
       _catalog = VaultLinkCatalog(notes, documents);
   final List<ParsedNote> _notes;
@@ -351,4 +351,14 @@ class WorkspacePins {
       return WorkspacePins([]);
     }
   }
+}
+
+/// Full vault-relative Obsidian link. Keep unambiguous directory names and
+/// avoid generating a broken link for paths containing wiki syntax.
+String? workspaceWikiLink(String path) {
+  if(path.isEmpty||path.startsWith('/')||path.contains('\\')||
+      RegExp(r'[\[\]|#\x00-\x1f]').hasMatch(path)||
+      path.split('/').any((part)=>part.isEmpty||part=='.'||part=='..'))return null;
+  final target=path.replaceFirst(RegExp(r'\.md$',caseSensitive:false),'');
+  return target.isEmpty?null:'[[$target]]';
 }

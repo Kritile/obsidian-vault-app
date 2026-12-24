@@ -30,13 +30,14 @@ class NoteScreen extends ConsumerStatefulWidget {
   ConsumerState<NoteScreen> createState() => _NoteScreenState();
 }
 
-enum _NoteAction {copyText,copyPath,trainingYaml,undo,redo,search,properties,attachment,move,delete}
+enum _NoteAction {copyText,copyPath,copyWiki,favorite,trainingYaml,undo,redo,search,properties,attachment,move,delete}
 
 class _NoteScreenState extends ConsumerState<NoteScreen>
     with WidgetsBindingObserver {
   var _editing = false;
   var _saving = false;
   bool _pickingAttachment = false;
+  bool _changingFavorite = false;
   late ParsedNote _note;
   late final NoteEditingController _editor;
   EncryptedObjectStore? _originStore;
@@ -296,6 +297,9 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       itemBuilder:(_)=>[
         item(_NoteAction.copyText,_editor.dirty?'Копировать текущий текст':'Копировать Markdown'),
         item(_NoteAction.copyPath,'Копировать путь'),
+        item(_NoteAction.copyWiki,'Копировать Wiki-ссылку',enabled:workspaceWikiLink(_note.document.path)!=null),
+        if(workspaceNoteVisible(_note))
+          item(_NoteAction.favorite,'Избранное',enabled:!_changingFavorite&&!busy),
         if(compact&&_note.type==VaultEntityType.training&&!_editing)
           item(_NoteAction.trainingYaml,'Скопировать YAML тренировки'),
         if(compact&&_editing)...[
@@ -316,6 +320,11 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
     switch(action){
       case _NoteAction.copyText: await _copyNoteValue(_source.text,'Текст скопирован');return;
       case _NoteAction.copyPath: await _copyNoteValue(_note.document.path,'Путь скопирован');return;
+      case _NoteAction.copyWiki:
+        final link=workspaceWikiLink(_note.document.path);
+        if(link!=null)await _copyNoteValue(link,'Wiki-ссылка скопирована');
+        return;
+      case _NoteAction.favorite: await _editFavorite();return;
       case _NoteAction.trainingYaml: await _copyTrainingYaml();return;
       case _NoteAction.undo: _editor.undo();return;
       case _NoteAction.redo: _editor.redo();return;
@@ -324,6 +333,46 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       case _NoteAction.attachment: await _insertAttachment();return;
       case _NoteAction.move: await _moveNote();return;
       case _NoteAction.delete: await _deleteNote();return;
+    }
+  }
+
+  Future<void> _editFavorite()async{
+    if(_changingFavorite||!workspaceNoteVisible(_note))return;
+    final session=ref.read(sessionControllerProvider),vault=ref.read(vaultControllerProvider);
+    final store=_originStore,profile=session.activeProfileId,path=_note.document.path;
+    bool current()=>mounted&&store!=null&&vault.ready&&identical(vault.store,store)&&
+      !session.locked&&!session.busy&&session.activeProfileId==profile;
+    if(store==null||!current())return;
+    setState(()=>_changingFavorite=true);
+    try{
+      final pins=WorkspacePins.decode(await store.read(workspacePinsKey));
+      if(!mounted||!current())return;
+      final pinned=pins.paths.contains(path);
+      final selected=await showDialog<bool>(
+        context:context,
+        builder:(context)=>AlertDialog(
+          title:const Text('Избранное'),
+          content:Text(pinned?'Заметка уже в командном центре.':'Закрепить заметку в командном центре на этом устройстве?'),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Отмена')),
+            FilledButton(onPressed:()=>Navigator.pop(context,!pinned),
+              child:Text(pinned?'Убрать из избранного':'Добавить в избранное')),
+          ],
+        ),
+      );
+      if(selected==null||!current())return;
+      final latest=WorkspacePins.decode(await store.read(workspacePinsKey));
+      if(!current())return;
+      if(latest.paths.contains(path)!=selected){
+        await store.write(workspacePinsKey,latest.toggle(path).encode());
+      }
+      if(mounted&&current())ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        content:Text(selected?'Добавлено в избранное':'Удалено из избранного')));
+    }catch(error){
+      if(mounted&&current())ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        content:Text('Не удалось изменить избранное: $error')));
+    }finally{
+      if(mounted)setState(()=>_changingFavorite=false);
     }
   }
 
