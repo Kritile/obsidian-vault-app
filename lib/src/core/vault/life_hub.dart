@@ -247,6 +247,7 @@ class LifeEvent {
   final String type, title, path, detail;
   final DateTime date;
   final bool hasTime;
+  String get sourcePath => path;
 }
 
 DateTime? _date(Object? x) {
