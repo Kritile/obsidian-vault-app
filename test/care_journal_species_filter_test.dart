@@ -14,6 +14,7 @@ import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/life_hub.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/features/life_hub/collections_hub_screen.dart';
+import 'package:pavel_vault/src/features/vault/note_screen.dart';
 
 VaultDocument doc(String path,String source)=>VaultDocument(
   path:path,modifiedAt:DateTime(2026,12,24),
@@ -26,7 +27,7 @@ void main(){
     var journal='# Care\n\n| Дата | Особь | Событие | Результат | Комментарий |\n| --- | --- | --- | --- | --- |\n';
     for(final item in [(a,'LP-01'),(b,'LP-02'),(c,'RB-01')]){
       journal=appendCareJournal(journal,path:item.$1,id:item.$2,
-        action:'Наблюдение',at:DateTime(2026,12,24));
+        action:'Наблюдение',at:DateTime(2026,12,24,9,15));
     }
     final vault=VaultController();
     vault.index.rebuild([
@@ -57,6 +58,12 @@ void main(){
     expect(find.text('1 событий'),findsOneWidget);
     expect(find.text('Наблюдение · LP-02'),findsOneWidget);
     expect(find.text('Наблюдение · LP-01'),findsNothing);
+    expect(find.textContaining('09:15'),findsOneWidget);
+    final source=find.byTooltip('Открыть запись журнала');
+    expect(source,findsOneWidget);
+    await tester.tap(source);await tester.pumpAndSettle();
+    expect(find.byType(NoteScreen),findsOneWidget);
+    expect(tester.widget<NoteScreen>(find.byType(NoteScreen)).note.document.path,careJournalPath);
     // Let the test framework report the original render diagnostics rather
     // than consuming a FlutterError with takeException.
   });
