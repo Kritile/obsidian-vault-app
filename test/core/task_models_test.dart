@@ -90,6 +90,19 @@ complete: false
     );
   });
 
+  test('weekly multi-day occurrence does not skip other days in the active week',(){
+    final recurrence=TaskRecurrence.parse('FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR');
+    expect(recurrence.next(DateTime(2026,7,20)),DateTime(2026,7,22));
+    expect(recurrence.next(DateTime(2026,7,22)),DateTime(2026,7,24));
+    expect(recurrence.next(DateTime(2026,7,24)),DateTime(2026,8,3));
+  });
+  test('invalid calendar dates do not silently become dates in the next month',(){
+    expect(taskDate('2026-02-30'),isNull);
+    expect(taskDate('2026-13-01'),isNull);
+    expect(taskDate('2026-02-28'),DateTime(2026,2,28));
+    expect(taskDate('2028-02-29T10:00:00Z'),DateTime(2028,2,29));
+  });
+
   test('unsupported recurrence is rejected', () {
     expect(() => TaskRecurrence.parse('FREQ=YEARLY'), throwsFormatException);
   });
