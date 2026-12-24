@@ -961,6 +961,8 @@ class SyncEngine {
       'Разрешение конфликта ${conflict.path}: ${resolution.name}',
     );
     final state = await _loadState();
+    await _loadOutbox();
+    final oldOutbox = _outbox[conflict.path];
     final existing = await _remote.entry(conflict.path);
     final currentRemote = existing == null
         ? null
@@ -971,18 +973,26 @@ class SyncEngine {
       throw WebDavPreconditionFailed(conflict.path);
     }
     final currentLocal = await _local.read(conflict.path);
-    if (currentLocal != null
-        ? await _hash(currentLocal.bytes) != await _hash(conflict.local)
+    final localHash = currentLocal == null ? null : await _hash(currentLocal.bytes);
+    if (localHash != null
+        ? localHash != await _hash(conflict.local)
         : conflict.local.isNotEmpty) {
       throw StateError('Local revision changed for ${conflict.path}');
     }
     if (resolution == ConflictResolution.remote) {
       if (existing == null) {
-        await _local.delete(conflict.path);
+        await _deleteResolvedLocal(conflict.path, localHash);
         state.remove(conflict.path);
         await _store.remove(_baseKey(conflict.path));
       } else {
-        await _acceptRemote(conflict.path, currentRemote!, existing, state);
+        final document = VaultDocument(
+          path: conflict.path,
+          bytes: currentRemote!,
+          modifiedAt: existing.modifiedAt,
+          etag: existing.etag,
+        );
+        await _writeResolvedLocal(document, localHash);
+        await _record(conflict.path, document.bytes, existing.etag, state, entry: existing);
       }
     } else {
       final bytes = resolution == ConflictResolution.merged
@@ -996,6 +1006,7 @@ class SyncEngine {
             throw WebDavPreconditionFailed(conflict.path);
           }
         }
+        await _deleteResolvedLocal(conflict.path, localHash);
         state.remove(conflict.path);
         await _store.remove(_baseKey(conflict.path));
       } else {
@@ -1010,12 +1021,50 @@ class SyncEngine {
               ? null
               : await _hash(currentRemote),
         );
-        await _local.write(document);
+        // The user may edit the note while HTTP upload is in flight. If
+        // that happened, preserve the newer local bytes and old baseline;
+        // the next sync can reconcile them with the now-verified remote.
+        await _writeResolvedLocal(document, localHash);
         await _record(conflict.path, bytes, entry.etag, state, entry: entry);
       }
     }
     await _saveState(state);
+    if (oldOutbox != null && oldOutbox.kind == SyncOperationKind.upload &&
+        oldOutbox.state == SyncQueueState.error &&
+        identical(_outbox[conflict.path], oldOutbox) &&
+        !_pendingFiles.containsKey(conflict.path)) {
+      _outbox.remove(conflict.path);
+      await _saveOutbox();
+    }
     AppLog.info('Sync', 'Конфликт разрешён: ${conflict.path}');
+  }
+
+  Future<void> _writeResolvedLocal(VaultDocument document, String? expectedHash) async {
+    final local = _local;
+    if (local is ConditionalVaultRepository) {
+      if (!await (local as ConditionalVaultRepository).replaceIfUnchanged(document, expectedHash)) {
+        throw StateError('Local revision changed for ${document.path}');
+      }
+      return;
+    }
+    final current = await local.read(document.path);
+    final hash = current == null ? null : await _hash(current.bytes);
+    if (hash != expectedHash) throw StateError('Local revision changed for ${document.path}');
+    await local.write(document);
+  }
+
+  Future<void> _deleteResolvedLocal(String path, String? expectedHash) async {
+    final local = _local;
+    if (local is ConditionalVaultRepository) {
+      if (!await (local as ConditionalVaultRepository).deleteIfUnchanged(path, expectedHash)) {
+        throw StateError('Local revision changed for $path');
+      }
+      return;
+    }
+    final current = await local.read(path);
+    final hash = current == null ? null : await _hash(current.bytes);
+    if (hash != expectedHash) throw StateError('Local revision changed for $path');
+    await local.delete(path);
   }
 
   Future<void> _acceptRemote(

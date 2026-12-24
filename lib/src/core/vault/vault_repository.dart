@@ -8,6 +8,13 @@ abstract interface class VaultRepository {
   Future<void> delete(String path, {String? expectedEtag});
 }
 
+/// Optional per-path compare-and-set capability used to avoid replacing
+/// newer local edits during conflict resolution. A null hash means absent.
+abstract interface class ConditionalVaultRepository {
+  Future<bool> replaceIfUnchanged(VaultDocument document, String? expectedContentHash);
+  Future<bool> deleteIfUnchanged(String path, String? expectedContentHash);
+}
+
 abstract interface class BatchableVaultRepository {
   Future<void> beginBatch();
   Future<void> endBatch();

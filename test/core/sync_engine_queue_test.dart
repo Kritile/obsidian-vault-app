@@ -271,6 +271,42 @@ void main() {
     expect(utf8.decode(remote.values['note.md']!), 'other');
   });
 
+  test('conflict resolution preserves a newer local edit during remote upload', () async {
+    final local = _MemoryVault();
+    final remote = _FakeWebDav()..put('note.md', 'base');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    local.put('note.md', 'local');
+    remote.put('note.md', 'remote');
+    final conflict = (await engine.synchronizeFile('note.md')).conflicts.single;
+    remote.firstUploadGate = Completer<void>();
+    final resolution = engine.resolve(conflict, ConflictResolution.merged,
+      merged: Uint8List.fromList(utf8.encode('merged')));
+    final expected = expectLater(resolution, throwsA(isA<StateError>()));
+    await remote.uploadStarted.future;
+    local.put('note.md', 'newer edit');
+    remote.firstUploadGate!.complete();
+    await expected;
+    expect((await local.read('note.md'))?.text, 'newer edit');
+    expect(utf8.decode(remote.values['note.md']!), 'merged');
+    expect(engine.queue.single.state, SyncQueueState.error);
+  });
+
+  test('successful explicit upload conflict resolution clears its stale outbox item', () async {
+    final local = _MemoryVault();
+    final remote = _FakeWebDav()..put('note.md', 'base');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    local.put('note.md', 'local');
+    remote.put('note.md', 'remote');
+    final conflict = (await engine.synchronizeFile('note.md')).conflicts.single;
+    expect(engine.queue.single.state, SyncQueueState.error);
+    await engine.resolve(conflict, ConflictResolution.merged,
+      merged: Uint8List.fromList(utf8.encode('merged')));
+    expect((await local.read('note.md'))?.text, 'merged');
+    expect(engine.queue, isEmpty);
+  });
+
 }
 
 class _NoSpace extends StorageCapacityService {

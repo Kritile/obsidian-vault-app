@@ -14,7 +14,8 @@ class EncryptedCachedRepository
         VaultRepository,
         BatchableVaultRepository,
         MetadataVaultRepository,
-        RemoteCatalogueVaultRepository {
+        RemoteCatalogueVaultRepository,
+        ConditionalVaultRepository {
   EncryptedCachedRepository(this._store);
   final EncryptedObjectStore _store;
   static const _manifestKey = '__manifest__';
@@ -166,6 +167,30 @@ class EncryptedCachedRepository
         document.path,
         () => _writeNow(document, expectedEtag: expectedEtag),
       );
+
+  @override
+  Future<bool> replaceIfUnchanged(VaultDocument document, String? expectedContentHash) =>
+      _serializeWrite(document.path, () async {
+        if (!await _matchesContent(document.path, expectedContentHash)) return false;
+        await _writeNow(document);
+        return true;
+      });
+
+  @override
+  Future<bool> deleteIfUnchanged(String path, String? expectedContentHash) =>
+      _serializeWrite(path, () async {
+        if (!await _matchesContent(path, expectedContentHash)) return false;
+        await _deleteNow(path);
+        return true;
+      });
+
+  Future<bool> _matchesContent(String path, String? expectedContentHash) async {
+    final current = await _read(path, saveHash: false);
+    final actual = current == null
+        ? null
+        : base64UrlEncode((await _sha256.hash(current.bytes)).bytes);
+    return actual == expectedContentHash;
+  }
 
   Future<void> _writeNow(VaultDocument document, {String? expectedEtag}) async {
     if (!_isVaultObject(document.path)) {
