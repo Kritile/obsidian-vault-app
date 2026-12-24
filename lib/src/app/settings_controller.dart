@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import '../core/cache/storage_models.dart';
 import '../core/crypto/credential_store.dart';
 import '../core/crypto/encrypted_object_store.dart';
+import '../core/vault/cache_clear_safety.dart';
+import '../core/vault/encrypted_cached_repository.dart';
 import '../core/sync/webdav_profile.dart';
 import 'vault_controller.dart';
 import 'task_controller.dart';
@@ -104,12 +106,18 @@ class SettingsController extends ChangeNotifier {
   }
 
   Future<void> clearInactiveVaultCaches() async {
-    for (final profile in _profiles.where(
-      (item) => item.id != _activeProfileId,
-    )) {
+    final active = _activeProfileId;
+    final plans = <(EncryptedCachedRepository, Map<String, String>)>[];
+    for (final profile in _profiles.where((item) => item.id != active)) {
       final store = EncryptedObjectStore(namespace: profile.id);
-      await store.initialize();
-      await store.clear();
+      final repository = EncryptedCachedRepository(store);
+      await repository.initialize();
+      plans.add((repository, await verifiedDisposableRevisions(store, repository)));
+    }
+    if (_activeProfileId != active) throw StateError('Хранилище было переключено');
+    for (final (repository, revisions) in plans) {
+      if (_activeProfileId != active) throw StateError('Хранилище было переключено');
+      await removeVerifiedCachePayloads(repository, revisions);
     }
     notifyListeners();
   }

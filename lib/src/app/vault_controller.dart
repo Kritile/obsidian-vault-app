@@ -12,6 +12,7 @@ import '../core/sync/webdav_client.dart';
 import '../core/sync/storage_capacity_service.dart';
 import '../core/sync/sync_models.dart';
 import '../core/vault/encrypted_cached_repository.dart';
+import '../core/vault/cache_clear_safety.dart';
 import '../core/vault/vault_index.dart';
 import '../core/vault/vault_models.dart';
 import '../core/vault/vault_repository.dart';
@@ -336,24 +337,22 @@ class VaultController extends ChangeNotifier {
   }
 
   Future<void> clearCurrent({required int imageCacheLimitBytes}) async {
-    final localPreferences = <String, Uint8List>{};
-    for (final key in (await store.keys()).where(isLocalVaultPreferenceKey)) {
-      final value = await store.read(key);
-      if (value != null) localPreferences[key] = value;
+    final sourceStore = store;
+    final repository = cache;
+    final sourceImages = imageCache;
+    final verified = await verifiedDisposableRevisions(sourceStore, repository);
+    if (!identical(store, sourceStore) || !identical(cache, repository)) {
+      throw StateError('Хранилище было переключено');
     }
-    await store.clear();
-    for (final entry in localPreferences.entries) {
-      await store.write(entry.key, entry.value);
+    try {
+      // Only remove byte-identical verified payloads. Never clear the entire
+      // store: drafts/preferences/receipts and a concurrently created note
+      // must survive even if they appeared after the preflight.
+      await removeVerifiedCachePayloads(repository, verified);
+      await sourceImages.clear();
+    } finally {
+      if (identical(cache, repository)) await refreshIndex();
     }
-    cache = EncryptedCachedRepository(store);
-    await cache.initialize();
-    imageCache = ImageCacheService(
-      store: store,
-      vault: cache,
-      maxBytes: imageCacheLimitBytes,
-    );
-    await imageCache.initialize();
-    await refreshIndex();
   }
 
   Future<void> verifyCacheIntegrity() async {

@@ -278,6 +278,35 @@ class SessionController extends ChangeNotifier {
     await _sync.synchronize();
   }
 
+  Future<void> clearCurrentOfflineCache({
+    required String expectedProfileId,
+    required EncryptedObjectStore expectedStore,
+  }) async {
+    final profile = activeProfile;
+    bool valid() => !locked && profile != null &&
+        activeProfileId == expectedProfileId && profile.id == expectedProfileId &&
+        _vault.ready && identical(_vault.store, expectedStore);
+    if (!valid() || busy || _sync.busy) throw StateError('Хранилище недоступно или выполняется операция');
+    await _run('Очистка офлайн-кеша', () async {
+      await _sync.synchronize();
+      _throwIfSyncFailed();
+      if (_sync.queue.isNotEmpty) throw StateError('Есть незавершённые операции синхронизации');
+      if (!valid()) throw StateError('Хранилище было переключено или заблокировано');
+      await _sync.close();
+      try {
+        if (!valid() || _sync.queue.isNotEmpty) {
+          throw StateError('Очистка отменена: есть незавершённые операции');
+        }
+        await _settings.clearCurrentVaultCache();
+      } finally {
+        if (_vault.ready && identical(_vault.store, expectedStore) && activeProfileId == expectedProfileId) {
+          _sync.configure(profile);
+        }
+      }
+    });
+    if (error != null) throw StateError(error!);
+  }
+
   Future<void> deleteWebDavProfile(
     String id, {
     required bool deleteCache,
