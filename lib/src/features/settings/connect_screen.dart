@@ -18,149 +18,235 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   final _pin = TextEditingController();
   String? _validationError;
   String? _securityWarning;
+  String? _probeResult;
+  bool _probeSucceeded = false;
+  bool _probing = false;
+  bool _passwordVisible = false;
+  bool _connectAttempted = false;
   var _offlineMode = AttachmentOfflineMode.full;
 
-  Future<void> _connect() async {
+  @override
+  void dispose() {
+    _url.dispose();
+    _username.dispose();
+    _password.dispose();
+    _pin.dispose();
+    super.dispose();
+  }
+
+  Uri? _validate({required bool requiresPin}) {
     final uri = WebDavPathCodec.parseBaseUrl(_url.text);
-    if (uri == null || _pin.text.length < 4) {
-      setState(() {
-        _validationError = uri == null
-            ? 'Публичный WebDAV требует HTTPS'
-            : 'PIN должен содержать не менее 4 цифр';
-      });
-      return;
+    String? error;
+    if (uri == null) {
+      error = 'Укажи корректный URL WebDAV';
+    } else if (_username.text.trim().isEmpty || _password.text.isEmpty) {
+      error = 'Укажи логин и пароль WebDAV';
+    } else if (requiresPin && !RegExp(r'^\d{4,}$').hasMatch(_pin.text)) {
+      error = 'PIN должен содержать не менее 4 цифр';
     }
-    await ref
-        .read(sessionControllerProvider)
-        .connect(
-          url: uri,
-          username: _username.text,
-          password: _password.text,
-          pin: _pin.text,
-          offlineMode: _offlineMode,
-        );
+    setState(() => _validationError = error);
+    return error == null ? uri : null;
+  }
+
+  Future<void> _probe() async {
+    if (_probing || ref.read(sessionControllerProvider).busy) return;
+    final uri = _validate(requiresPin: false);
+    if (uri == null) return;
+    setState(() {
+      _probing = true;
+      _probeResult = null;
+      _connectAttempted = false;
+    });
+    WebDavClient? client;
+    try {
+      client = WebDavClient(WebDavCredentials(
+        baseUrl: uri,
+        username: _username.text.trim(),
+        password: _password.text,
+      ));
+      await client.probeRoot();
+      if (!mounted) return;
+      setState(() {
+        _probeSucceeded = true;
+        _probeResult = 'HTTP 207: сервер подтвердил указанную папку. '
+            'Вложенные папки будут проверены при подключении.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _probeSucceeded = false;
+        _probeResult = error.toString();
+      });
+    } finally {
+      client?.close();
+      if (mounted) setState(() => _probing = false);
+    }
+  }
+
+  Future<void> _connect() async {
+    final controller = ref.read(sessionControllerProvider);
+    if (_probing || controller.busy) return;
+    final uri = _validate(requiresPin: !controller.hasConfiguredPin);
+    if (uri == null) return;
+    setState(() {
+      _connectAttempted = true;
+      _probeResult = null;
+    });
+    await controller.connect(
+      url: uri,
+      username: _username.text.trim(),
+      password: _password.text,
+      pin: _pin.text,
+      offlineMode: _offlineMode,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final controller = ref.watch(sessionControllerProvider);
+    final busy = controller.busy || _probing;
+    final narrow = MediaQuery.sizeOf(context).width < 380;
+    final error = _validationError ?? (_connectAttempted ? controller.error : null);
     return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(28),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Icon(Icons.cloud_sync_outlined, size: 58),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Подключить Obsidian vault',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Файлы останутся обычными Markdown/YAML на WebDAV. Локальная копия приложения будет зашифрована.',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 24),
-                    TextField(
-                      controller: _url,
-                      onChanged: (_) => _validateUrl(),
-                      decoration: const InputDecoration(
-                        labelText: 'WebDAV URL',
-                        hintText: 'https://cloud.example.com/vault/',
-                      ),
-                    ),
-                    if (_securityWarning != null) ...[
-                      const SizedBox(height: 8),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.all(narrow ? 12 : 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Card(
+                child: Padding(
+                  padding: EdgeInsets.all(narrow ? 16 : 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Icon(Icons.cloud_sync_outlined, size: 58),
+                      const SizedBox(height: 16),
                       Text(
-                        _securityWarning!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.tertiary,
+                        'Подключить Obsidian vault',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Файлы останутся обычными Markdown/YAML на WebDAV. Локальная копия приложения будет зашифрована.',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 24),
+                      TextField(
+                        enabled: !busy,
+                        controller: _url,
+                        keyboardType: TextInputType.url,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        onChanged: (_) => _invalidate(),
+                        decoration: const InputDecoration(
+                          labelText: 'WebDAV URL',
+                          hintText: 'https://cloud.example.com/vault/',
                         ),
                       ),
-                    ],
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _username,
-                      decoration: const InputDecoration(labelText: 'Логин'),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _password,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Пароль WebDAV',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _pin,
-                      obscureText: true,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'PIN приложения',
-                        helperText:
-                            'Не менее 4 цифр; fallback для разблокировки',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<AttachmentOfflineMode>(
-                      isExpanded: true,
-                      initialValue: _offlineMode,
-                      decoration: const InputDecoration(
-                        labelText: 'Первичная загрузка',
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: AttachmentOfflineMode.full,
-                          child: Text('Все вложения офлайн'),
-                        ),
-                        DropdownMenuItem(
-                          value: AttachmentOfflineMode.onDemand,
-                          child: Text('Вложения по запросу'),
+                      if (_securityWarning != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _securityWarning!,
+                          style: TextStyle(color: Theme.of(context).colorScheme.tertiary),
                         ),
                       ],
-                      onChanged: controller.busy
-                          ? null
-                          : (value) {
-                              if (value != null) {
-                                setState(() => _offlineMode = value);
-                              }
-                            },
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Заметки загружаются всегда. Режим можно изменить позже.',
-                    ),
-                    if (_validationError != null ||
-                        controller.error != null) ...[
                       const SizedBox(height: 12),
-                      Text(
-                        _validationError ?? controller.error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                      TextField(
+                        enabled: !busy,
+                        controller: _username,
+                        keyboardType: TextInputType.emailAddress,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        onChanged: (_) => _invalidate(),
+                        decoration: const InputDecoration(labelText: 'Логин'),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        enabled: !busy,
+                        controller: _password,
+                        obscureText: !_passwordVisible,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        onChanged: (_) => _invalidate(),
+                        decoration: InputDecoration(
+                          labelText: 'Пароль WebDAV',
+                          suffixIcon: IconButton(
+                            tooltip: _passwordVisible ? 'Скрыть пароль' : 'Показать пароль',
+                            onPressed: busy ? null : () =>
+                              setState(() => _passwordVisible = !_passwordVisible),
+                            icon: Icon(_passwordVisible ? Icons.visibility_off : Icons.visibility),
+                          ),
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: busy ? null : _probe,
+                        icon: _probing
+                            ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.network_check),
+                        label: const Text('Проверить сервер'),
+                      ),
+                      if (_probeResult != null) ...[
+                        const SizedBox(height: 8),
+                        SelectableText(
+                          _probeResult!,
+                          style: TextStyle(
+                            color: _probeSucceeded ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      if (controller.hasConfiguredPin)
+                        const Text('PIN уже настроен; при подключении он не меняется.')
+                      else
+                        TextField(
+                          enabled: !busy,
+                          controller: _pin,
+                          obscureText: true,
+                          keyboardType: TextInputType.number,
+                          enableSuggestions: false,
+                          autocorrect: false,
+                          onChanged: (_) => setState(() => _validationError = null),
+                          decoration: const InputDecoration(
+                            labelText: 'PIN приложения',
+                            helperText: 'Не менее 4 цифр; для разблокировки',
+                            helperMaxLines: 2,
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<AttachmentOfflineMode>(
+                        isExpanded: true,
+                        initialValue: _offlineMode,
+                        decoration: const InputDecoration(labelText: 'Первичная загрузка'),
+                        items: const [
+                          DropdownMenuItem(value: AttachmentOfflineMode.full,
+                              child: Text('Все вложения офлайн')),
+                          DropdownMenuItem(value: AttachmentOfflineMode.onDemand,
+                              child: Text('Вложения по запросу')),
+                        ],
+                        onChanged: busy ? null : (value) {
+                          if (value != null) setState(() => _offlineMode = value);
+                        },
+                      ),
+                      const SizedBox(height: 6),
+                      const Text('Заметки загружаются всегда. Режим можно изменить позже.'),
+                      if (error != null) ...[
+                        const SizedBox(height: 12),
+                        SelectableText(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                      ],
+                      const SizedBox(height: 20),
+                      FilledButton.icon(
+                        onPressed: busy ? null : _connect,
+                        icon: controller.busy
+                            ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.link),
+                        label: const Text('Проверить и подключить'),
+                      ),
                     ],
-                    const SizedBox(height: 20),
-                    FilledButton.icon(
-                      onPressed: controller.busy ? null : _connect,
-                      icon: controller.busy
-                          ? const SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.link),
-                      label: const Text('Проверить и подключить'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -170,13 +256,13 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
     );
   }
 
-  void _validateUrl() {
+  void _invalidate() {
     final uri = WebDavPathCodec.parseBaseUrl(_url.text);
     setState(() {
       _validationError = null;
-      _securityWarning = uri == null
-          ? null
-          : WebDavPathCodec.securityWarning(uri);
+      _probeResult = null;
+      _connectAttempted = false;
+      _securityWarning = uri == null ? null : WebDavPathCodec.securityWarning(uri);
     });
   }
 }
