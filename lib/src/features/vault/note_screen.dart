@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../../app/providers.dart';
 import '../../core/crypto/encrypted_object_store.dart';
+import '../../core/sync/attachment_policy.dart';
 import '../../core/vault/vault_models.dart';
 import '../../core/editor/note_editing_controller.dart';
 import '../../shared/obsidian_markdown_view.dart';
@@ -120,12 +121,12 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
         ),
         IconButton(
           tooltip: 'Переименовать или переместить',
-          onPressed: _moveNote,
+          onPressed: _saving || _editor.dirty ? null : _moveNote,
           icon: const Icon(Icons.drive_file_move_outline),
         ),
         IconButton(
           tooltip: 'Удалить заметку',
-          onPressed: _deleteNote,
+          onPressed: _saving || _editor.dirty ? null : _deleteNote,
           icon: const Icon(Icons.delete_outline),
         ),
         if (_editing)
@@ -292,7 +293,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
     final changed = error is NoteRevisionChanged;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(changed
-          ? 'Заметка изменилась после открытия. Черновик сохранён; откройте актуальную версию для сравнения.'
+          ? (_editor.dirty ? 'Заметка изменилась после открытия. Черновик остался в редакторе; откройте актуальную версию для сравнения.' : 'Заметка изменилась после открытия. Откройте актуальную версию.')
           : 'Не удалось сохранить: $error'),
       action: changed && _editor.dirty
           ? SnackBarAction(label: 'Копировать', onPressed: () {
@@ -637,75 +638,68 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   }
 
   Future<void> _moveNote() async {
-    final controller = TextEditingController(text: _note.document.path);
-    final path = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Переименовать или переместить'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Путь внутри vault'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Переместить'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (path == null || path.isEmpty || path == _note.document.path) return;
+    if (_saving || _editor.dirty) return;
     try {
-      await ref
-          .read(syncControllerProvider)
-          .moveNote(_note.document.path, path);
+      final store = _requireOriginalStore();
+      final document = _note.document;
+      final path = await showDialog<String>(
+        context: context,
+        builder: (_) => _MoveNoteDialog(initialPath: document.path),
+      );
+      if (!mounted || path == null || path == document.path || _editor.dirty) return;
+      _requireOriginalStore();
+      final hash = await _documentHash(document);
       if (!mounted) return;
-      final moved = ref
-          .read(vaultControllerProvider)
-          .index
-          .byPath(path.toLowerCase().endsWith('.md') ? path : '$path.md');
+      _requireOriginalStore();
+      setState(() => _saving = true);
+      await ref.read(syncControllerProvider).moveEditedNote(
+        document.path, path, expectedHash: hash, expectedStore: store,
+      );
+      if (!mounted) return;
+      _requireOriginalStore();
+      final moved = ref.read(vaultControllerProvider).index.byPath(
+        path.toLowerCase().endsWith('.md') ? path : '$path.md');
       if (moved != null) {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute<void>(builder: (_) => NoteScreen(note: moved)),
         );
       }
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Не удалось переместить заметку: $error')),
-      );
+      _saveError(error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
   Future<void> _deleteNote() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Удалить заметку?'),
-        content: Text(
-          '${_note.document.path}\n\nУдаление сохранится локально и будет повторено на WebDAV после восстановления сети.',
+    if (_saving || _editor.dirty) return;
+    try {
+      final store = _requireOriginalStore();
+      final document = _note.document;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Удалить заметку?'),
+          content: Text('${document.path}\n\nУдаление сохранится локально и будет повторено на WebDAV после восстановления сети.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Удалить')),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Удалить'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    await ref.read(syncControllerProvider).deleteNote(_note.document.path);
-    if (mounted) Navigator.of(context).pop();
+      );
+      if (!mounted || confirmed != true || _editor.dirty) return;
+      _requireOriginalStore();
+      final hash = await _documentHash(document);
+      if (!mounted) return;
+      _requireOriginalStore();
+      setState(() => _saving = true);
+      await ref.read(syncControllerProvider).deleteEditedNote(document.path, expectedHash: hash, expectedStore: store);
+      if (mounted) Navigator.of(context).pop();
+    } catch (error) {
+      _saveError(error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _copyTrainingYaml() async {
@@ -722,6 +716,43 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       path.startsWith('Areas/Растения/') ||
       path.startsWith('Areas/Чай/') ||
       path.startsWith('Areas/Аптечка/');
+}
+
+class _MoveNoteDialog extends StatefulWidget {
+  const _MoveNoteDialog({required this.initialPath});
+  final String initialPath;
+  @override
+  State<_MoveNoteDialog> createState() => _MoveNoteDialogState();
+}
+
+class _MoveNoteDialogState extends State<_MoveNoteDialog> {
+  late final _controller = TextEditingController(text: widget.initialPath);
+  String? _error;
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _confirm() {
+    final path = _controller.text.trim();
+    if (!AttachmentPolicy.safePath(path)) {
+      setState(() => _error = 'Укажите относительный путь внутри хранилища');
+      return;
+    }
+    Navigator.pop(context, path);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Переименовать или переместить'),
+    content: TextField(controller: _controller, autofocus: true,
+      decoration: InputDecoration(labelText: 'Путь внутри vault', errorText: _error)),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+      FilledButton(onPressed: _confirm, child: const Text('Переместить')),
+    ],
+  );
 }
 
 class _Connections extends StatelessWidget {
