@@ -709,8 +709,33 @@ class SyncEngine {
       var uploaded = 0;
       var processed = 0;
       var checkpoint = 0;
+      // Only prefetch small, previously unknown Markdown/Obsidian data files.
+      // Continue applying, hashing and persisting each item in path order;
+      // uploads, deletes, existing revisions and large/unknown sizes are not
+      // parallelized. Future.wait drains every in-flight GET on failure.
+      const windowSize = 4;
+      const smallLimit = 128 * 1024;
+      var pathIndex = 0;
+      var prefetched = <String, Uint8List>{};
 
       for (final path in paths) {
+        if (pathIndex % windowSize == 0) {
+          final candidates = paths.skip(pathIndex).take(windowSize).where((candidate) {
+            final entry = remote[candidate];
+            final lower = candidate.toLowerCase();
+            return entry != null && entry.sizeKnown &&
+                entry.size >= 0 && entry.size <= smallLimit &&
+                (lower.endsWith('.md') || lower.endsWith('.base')) &&
+                !pendingPaths.contains(candidate) && !_outbox.containsKey(candidate) &&
+                !state.containsKey(candidate) && !local.containsKey(candidate) &&
+                policy.shouldDownload(candidate);
+          }).toList(growable:false);
+          final payloads = await Future.wait(candidates.map(_remote.download));
+          prefetched = {
+            for (var index=0;index<candidates.length;index++) candidates[index]:payloads[index],
+          };
+        }
+        pathIndex++;
         if (checkpoint >= 32) {
           await _saveState(state);
           checkpoint = 0;
@@ -805,7 +830,7 @@ class SyncEngine {
 
         // Even when metadata appears unchanged, verify the current bytes
         // before any remote write. Mail.ru ignores conditional requests.
-        final bytes = await _remote.download(path);
+        final bytes = prefetched.remove(path) ?? await _remote.download(path);
         final remoteHash = await _hash(bytes);
         if (document == null ||
             (old != null && localHash == old.hash && remoteHash != localHash)) {
