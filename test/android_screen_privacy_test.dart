@@ -44,11 +44,13 @@ void main(){
     await tester.pumpAndSettle();
     final target=find.widgetWithText(SwitchListTile,'Защита снимков экрана');
     await tester.scrollUntilVisible(target,160,scrollable:find.byType(Scrollable).first);
+    await tester.ensureVisible(target);await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(target).value,isFalse);
     await tester.tap(target);await tester.pumpAndSettle();
     expect(enabled,isTrue);
     expect(tester.widget<SwitchListTile>(target).value,isTrue);
     fail=true;
+    await tester.ensureVisible(target);await tester.pumpAndSettle();
     await tester.tap(target);await tester.pumpAndSettle();
     expect(enabled,isTrue);
     expect(tester.widget<SwitchListTile>(target).value,isTrue);
