@@ -20,6 +20,8 @@ void main(){
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:SyncDiagnosticCopy(summary:summary))));
     expect(find.textContaining('списка файлов'),findsOneWidget);
     await tester.tap(find.text('Скопировать безопасную диагностику'));await tester.pumpAndSettle();
+    expect(copied,contains('Vellum'));
+    expect(copied,contains('сборка разработки'));
     expect(copied,contains('HTTP 403'));
     expect(copied,contains('Depth: 1'));
     expect(copied,isNot(contains('SECRET_HOST')));
