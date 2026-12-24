@@ -27,6 +27,10 @@ class TaskController extends ChangeNotifier {
   static const _captureChannel = MethodChannel('dev.pavelvault/quick_capture');
   String? pendingExternalSelection;
   bool notificationsEnabled = true;
+  bool notificationsUpdating=false;
+  String? notificationError;
+  bool _notificationsInitialized=false,_disposed=false;
+  Future<void> _notificationTail=Future.value();
   String? _pendingOpenedTaskId;
   final _taskOrigins = Expando<EncryptedObjectStore>('task-workspace');
   final _recurrenceWork = Expando<Map<String,Future<void>>>('task-recurrence');
@@ -90,11 +94,18 @@ class TaskController extends ChangeNotifier {
         for (final task in note.tasks) EmbeddedTask(note: note, task: task),
   ];
 
-  Future<void> initializeNotifications() async {
-    await _notifications.initialize((taskId) {
-      _pendingOpenedTaskId = taskId;
-      notifyListeners();
-    });
+  Future<void> initializeNotifications()async{
+    if(_disposed)return;
+    try{
+      await _notifications.initialize((taskId){
+        if(_disposed)return;
+        _pendingOpenedTaskId=taskId;notifyListeners();
+      });
+      _notificationsInitialized=true;
+    }catch(_){
+      if(!_disposed){notificationError='Не удалось инициализировать системные напоминания. Задачи остаются сохранены.';notifyListeners();}
+      return;
+    }
     await reconcileNotifications();
   }
 
@@ -105,9 +116,24 @@ class TaskController extends ChangeNotifier {
     return tasks.where((task) => task.id == id).firstOrNull;
   }
 
-  Future<void> reconcileNotifications() => _notifications.reconcile(
-    notificationsEnabled ? tasks : const <TaskDefinition>[],
-  );
+  Future<void> reconcileNotifications(){
+    final operation=_notificationTail.then((_)async{
+      if(_disposed||notificationsEnabled&&!_vault.ready)return;
+      notificationsUpdating=true;notifyListeners();
+      try{
+        await _notifications.reconcile(notificationsEnabled?tasks:const <TaskDefinition>[]);
+        if(!_disposed)notificationError=null;
+      }catch(_){
+        if(!_disposed)notificationError='Не удалось обновить системные напоминания. Задачи остаются сохранены.';
+      }finally{
+        if(!_disposed){notificationsUpdating=false;notifyListeners();}
+      }
+    });
+    _notificationTail=operation.then<void>((_){},onError:(Object _,StackTrace _){});
+    return operation;
+  }
+
+  Future<void> retryNotifications()=>_notificationsInitialized?reconcileNotifications():initializeNotifications();
 
   Future<void> configureNotifications(bool enabled) async {
     notificationsEnabled = enabled;
@@ -120,24 +146,21 @@ class TaskController extends ChangeNotifier {
     final weekStart = today.subtract(Duration(days: today.weekday - 1));
     final weekEnd = weekStart.add(const Duration(days: 7));
     final values = tasks.where((task) {
-      final date = task.scheduled ?? task.due;
-      return switch (view) {
+      final dates=[task.scheduled,task.due].whereType<DateTime>().map(taskDay);
+      return switch(view){
         TaskView.inbox =>
           !task.completed &&
               task.project == null &&
               task.scheduled == null &&
               task.due == null,
         TaskView.today =>
-          !task.completed && date != null && taskDay(date) == today,
+          !task.completed && dates.any((date)=>date==today),
         TaskView.overdue =>
           !task.completed &&
               task.due != null &&
               taskDay(task.due!).isBefore(today),
         TaskView.week =>
-          !task.completed &&
-              date != null &&
-              !taskDay(date).isBefore(weekStart) &&
-              taskDay(date).isBefore(weekEnd),
+          !task.completed&&dates.any((date)=>!date.isBefore(weekStart)&&date.isBefore(weekEnd)),
         TaskView.all => !task.completed,
         TaskView.completed => task.completed,
       };
@@ -359,16 +382,28 @@ ${description?.trim() ?? ''}
     notifyListeners();
   }
 
-  Future<void> setDate(TaskDefinition task, DateTime? value) async {
-    task = await _currentTask(task);
-    final store = _taskStore(task);
-    final source = _vault.parser.updateFrontmatter(
-      _withPersistentId(task, task.note.document.text),
-      ['due'],
-      value == null ? null : DateFormat('yyyy-MM-dd').format(value),
-    );
+  Future<void> setDate(TaskDefinition task,DateTime? value)=>
+      setSchedule(task,due:value,scheduled:task.scheduled);
+
+  Future<void> setSchedule(TaskDefinition original,{
+    required DateTime? due,required DateTime? scheduled,
+  })async{
+    DateTime? day(DateTime? value)=>value==null?null:taskDay(value);
+    due=day(due);scheduled=day(scheduled);
+    final oldDue=day(original.due),oldScheduled=day(original.scheduled);
+    final changeDue=due!=oldDue,changeScheduled=scheduled!=oldScheduled;
+    final task=await _currentTask(original);
+    final store=_taskStore(task);
+    if(!changeDue&&!changeScheduled)return;
+    if(changeDue&&day(task.due)!=oldDue||changeScheduled&&day(task.scheduled)!=oldScheduled){
+      throw StateError('Даты задачи изменились на другом устройстве. Откройте актуальную карточку.');
+    }
+    var source=_withPersistentId(task,task.note.document.text);
+    final format=DateFormat('yyyy-MM-dd');
+    if(changeDue){source=_vault.parser.updateFrontmatter(source,['due'],due==null?null:format.format(due));}
+    if(changeScheduled){source=_vault.parser.updateFrontmatter(source,['scheduled'],scheduled==null?null:format.format(scheduled));}
     await _saveRevision(task.note.document,source,store);
-    if (!identical(_vault.store, store)) return;
+    if(!identical(_vault.store,store))return;
     await reconcileNotifications();
     notifyListeners();
   }
@@ -464,6 +499,7 @@ ${description?.trim() ?? ''}
 
   @override
   void dispose() {
+    _disposed=true;
     _notifications.dispose();
     super.dispose();
   }
