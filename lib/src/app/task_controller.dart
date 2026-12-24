@@ -120,24 +120,21 @@ class TaskController extends ChangeNotifier {
     final weekStart = today.subtract(Duration(days: today.weekday - 1));
     final weekEnd = weekStart.add(const Duration(days: 7));
     final values = tasks.where((task) {
-      final date = task.scheduled ?? task.due;
-      return switch (view) {
+      final dates=[task.scheduled,task.due].whereType<DateTime>().map(taskDay);
+      return switch(view){
         TaskView.inbox =>
           !task.completed &&
               task.project == null &&
               task.scheduled == null &&
               task.due == null,
         TaskView.today =>
-          !task.completed && date != null && taskDay(date) == today,
+          !task.completed && dates.any((date)=>date==today),
         TaskView.overdue =>
           !task.completed &&
               task.due != null &&
               taskDay(task.due!).isBefore(today),
         TaskView.week =>
-          !task.completed &&
-              date != null &&
-              !taskDay(date).isBefore(weekStart) &&
-              taskDay(date).isBefore(weekEnd),
+          !task.completed&&dates.any((date)=>!date.isBefore(weekStart)&&date.isBefore(weekEnd)),
         TaskView.all => !task.completed,
         TaskView.completed => task.completed,
       };
@@ -359,16 +356,28 @@ ${description?.trim() ?? ''}
     notifyListeners();
   }
 
-  Future<void> setDate(TaskDefinition task, DateTime? value) async {
-    task = await _currentTask(task);
-    final store = _taskStore(task);
-    final source = _vault.parser.updateFrontmatter(
-      _withPersistentId(task, task.note.document.text),
-      ['due'],
-      value == null ? null : DateFormat('yyyy-MM-dd').format(value),
-    );
+  Future<void> setDate(TaskDefinition task,DateTime? value)=>
+      setSchedule(task,due:value,scheduled:task.scheduled);
+
+  Future<void> setSchedule(TaskDefinition original,{
+    required DateTime? due,required DateTime? scheduled,
+  })async{
+    DateTime? day(DateTime? value)=>value==null?null:taskDay(value);
+    due=day(due);scheduled=day(scheduled);
+    final oldDue=day(original.due),oldScheduled=day(original.scheduled);
+    final changeDue=due!=oldDue,changeScheduled=scheduled!=oldScheduled;
+    final task=await _currentTask(original);
+    final store=_taskStore(task);
+    if(!changeDue&&!changeScheduled)return;
+    if(changeDue&&day(task.due)!=oldDue||changeScheduled&&day(task.scheduled)!=oldScheduled){
+      throw StateError('Даты задачи изменились на другом устройстве. Откройте актуальную карточку.');
+    }
+    var source=_withPersistentId(task,task.note.document.text);
+    final format=DateFormat('yyyy-MM-dd');
+    if(changeDue){source=_vault.parser.updateFrontmatter(source,['due'],due==null?null:format.format(due));}
+    if(changeScheduled){source=_vault.parser.updateFrontmatter(source,['scheduled'],scheduled==null?null:format.format(scheduled));}
     await _saveRevision(task.note.document,source,store);
-    if (!identical(_vault.store, store)) return;
+    if(!identical(_vault.store,store))return;
     await reconcileNotifications();
     notifyListeners();
   }
