@@ -97,6 +97,18 @@ calories: 620
     expect(csv, contains('"0,7"'));
   });
 
+  test('CSV never executes formula-like note text while genuine numeric values remain numbers', () {
+    final csv=ReportService().detailedCsv([
+      WorkEntry(description:'=HYPERLINK("test")',hours:-1.5,projects:['@project'],
+        sourcePath:'-source.md',date:DateTime(2026,7,19)),
+    ],period);
+    expect(csv,contains('"\'=HYPERLINK(""test"")"'));
+    expect(csv,contains('"\'@project"'));
+    expect(csv,contains('"\'-source.md"'));
+    expect(csv,contains('"-1.5"'));
+    expect(csv,isNot(contains('"\'-1.5"')));
+  });
+
   test('PDF with Cyrillic and detailed metrics is generated', () async {
     final bytes = await ReportService().buildPdf(
       const [],
