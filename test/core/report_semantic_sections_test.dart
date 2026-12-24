@@ -36,6 +36,8 @@ void main() {
     final document=doc('## Задачи\n~~~md\n## Привычки\n~~~\n- [x] Реальная задача');
     final report=const PeriodReportDataBuilder().build([parser.parse(document)],period);
     expect(report.habits,isEmpty);
-    expect(report.tasks.single.name,'Реальная задача');
+    // Daily checkboxes are deliberately not part of project task totals.
+    expect(parser.parse(document).tasks.single.text,'Реальная задача');
+    expect(report.tasks,isEmpty);
   });
 }
