@@ -415,7 +415,9 @@ String appendCareJournal(
 String? suggestAppendOnlyCareMerge(String base, String local, String remote) {
   final newline = _careNewline(base);
   if (newline == null || _careNewline(local) != newline ||
-      _careNewline(remote) != newline) return null;
+      _careNewline(remote) != newline) {
+    return null;
+  }
   final b = _careTable(base, newline);
   final l = _careTable(local, newline);
   final r = _careTable(remote, newline);
@@ -473,7 +475,9 @@ bool _sameLines(List<String> first, List<String> second) {
 bool _validAddedCareRow(String line) {
   final cells = lifeTableCells(line);
   if (cells == null || cells.length != 5 ||
-      _date(_unescape(cells[0])) == null || _unescape(cells[2]).trim().isEmpty) return false;
+      _date(_unescape(cells[0])) == null || _unescape(cells[2]).trim().isEmpty) {
+    return false;
+  }
   final target = _unescape(cells[1]);
   final match = RegExp(r'\[\[([^\]]+)\]\]').firstMatch(target);
   final path = match?[1]?.split('|').first;
