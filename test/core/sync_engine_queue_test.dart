@@ -92,6 +92,9 @@ void main() {
     await active;
     await closing;
     expect(closed, isTrue);
+    expect(remote.closeCalls, 1);
+    await engine.close();
+    expect(remote.closeCalls, 1);
   });
 
   test('failed upload remains in encrypted outbox and is restored', () async {
@@ -410,6 +413,13 @@ class _FakeWebDav extends WebDavClient {
   final List<String> downloads = [];
   List<WebDavEntry> entries = const [];
   var quotaCalls = 0;
+  int closeCalls = 0;
+
+  @override
+  void close() {
+    closeCalls++;
+    super.close();
+  }
   final values = <String, Uint8List>{};
   final revisions = <String, int>{};
   bool withoutEtags = false;
