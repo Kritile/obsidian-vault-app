@@ -521,34 +521,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _clearCurrent() async {
-    if (ref.read(sessionControllerProvider).localWorkspaceActive) return;
-    final synced = await showDialog<bool>(
+    final session = ref.read(sessionControllerProvider);
+    final vault = ref.read(vaultControllerProvider);
+    final profile = session.activeProfile;
+    if (profile == null || !vault.ready || session.locked) return;
+    final store = vault.store;
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Очистить текущую офлайн-копию?'),
         content: const Text(
-          'Сначала будет выполнена синхронизация. После очистки заметки вернутся при следующей ручной синхронизации.',
+          'Сначала будет выполнена синхронизация. Удаляются только файлы, '
+          'которые совпадают с проверенной серверной версией. При черновиках, '
+          'конфликтах или незавершённых операциях очистка отменяется.',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Синхронизировать и очистить'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Синхронизировать и очистить')),
         ],
       ),
     );
-    if (synced != true) return;
-    final sync = ref.read(syncControllerProvider);
-    await sync.synchronize();
-    if (sync.error == null && sync.conflicts.isEmpty) {
-      await sync.close();
-      await ref.read(settingsControllerProvider).clearCurrentVaultCache();
-      sync.configure(ref.read(sessionControllerProvider).activeProfile);
+    if (confirmed != true || !mounted) return;
+    try {
+      await session.clearCurrentOfflineCache(expectedProfileId: profile.id, expectedStore: store);
       _refreshUsage();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Очистка отменена: $error')));
+      }
     }
   }
 
@@ -575,8 +575,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
     if (confirmed != true) return;
-    await action();
-    _refreshUsage();
+    if (!mounted) return;
+    try {
+      await action();
+      _refreshUsage();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Очистка отменена: $error')));
+      }
+    }
   }
 
   Future<void> _verifyCache() async {
