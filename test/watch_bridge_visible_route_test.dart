@@ -54,6 +54,7 @@ void main(){
     expect(availableWhileCovered,isFalse);
     navigator.pop();await tester.pumpAndSettle();
     expect(find.text('Локальное подключение остановлено'),findsOneWidget);
+    expect(find.textContaining('Не удалось запустить'),findsNothing);
     expect(tester.takeException(),isNull);
   });
 }
