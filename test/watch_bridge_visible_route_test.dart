@@ -23,11 +23,11 @@ class _Store extends EncryptedObjectStore{
   @override Future<void> remove(String key)async{values.remove(key);}
 }
 Future<int?> probe(WatchBridgeServer server)async{
-  final client=HttpClient();
+  final client=HttpClient()..connectionTimeout=const Duration(seconds:3);
   try{
     final req=await client.postUrl(server.uri);
     req.headers.contentType=ContentType.json;req.write('{}');
-    final response=await req.close();await response.drain<void>();return response.statusCode;
+    final response=await req.close().timeout(const Duration(seconds:3));await response.drain<void>().timeout(const Duration(seconds:3));return response.statusCode;
   } on SocketException {return null;}
   finally{client.close(force:true);}
 }
@@ -53,7 +53,7 @@ void main(){
     await tester.pumpAndSettle();
     final server=await tester.runAsync(()async{
       await tester.tap(find.text('Запустить'));
-      return started.future;
+      return started.future.timeout(const Duration(seconds:5));
     });
     expect(server,isNotNull);
     addTearDown(()async{try{await server!.close();}catch(_){}});
