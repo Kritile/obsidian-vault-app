@@ -63,6 +63,16 @@ class SyncController extends ChangeNotifier {
     attachmentPolicyRevision++;
     if (profile == null || !_vault.ready) {
       _engine = null;
+      if (profile == null) {
+        queue = const [];
+        conflicts = const [];
+        progress = null;
+        error = null;
+        _noticeTimer?.cancel();
+        operationNotice = null;
+        operationNoticeIsError = false;
+        operationNoticeInProgress = false;
+      }
     } else {
       final engine = _engineFactory(profile, (value) {
         progress = value;

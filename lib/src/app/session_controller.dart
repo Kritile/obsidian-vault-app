@@ -63,8 +63,56 @@ class SessionController extends ChangeNotifier {
   WebDavCredentials? get webDav => activeProfile?.credentials;
   bool get localWorkspaceActive => activeProfileId == localWorkspaceId;
 
-  Future<void> startLocalWorkspace({required String pin, bool syncCurrent = true}) async {
-    throw UnimplementedError('Local workspace');
+  /// The local workspace has its own encrypted default cache. Neither this
+  /// operation nor a later remote switch copies or merges notes across stores.
+  Future<void> startLocalWorkspace({
+    required String pin,
+    bool syncCurrent = true,
+  }) async {
+    if (locked) throw StateError('Сначала разблокируйте Vellum');
+    if (localWorkspaceActive) return;
+    if (busy || _sync.busy) throw StateError('Дождитесь окончания операции');
+    final previous = activeProfile;
+    if (previous != null && syncCurrent) {
+      await _sync.synchronize();
+      _throwIfSyncFailed();
+    }
+    await _run('Открытие локального хранилища', () async {
+      final existingPin = await _credentials.hasPin;
+      if (!existingPin && !RegExp(r'^\d{4,}$').hasMatch(pin)) {
+        throw const FormatException('PIN должен содержать не менее 4 цифр');
+      }
+      if (!existingPin) await _credentials.savePin(pin);
+      _hasConfiguredPin = true;
+      await _sync.close();
+      try {
+        if (previous != null || !_vault.ready) {
+          await _vault.initializeLocal(
+            imageCacheLimitBytes: _settings.imageCacheLimitBytes,
+          );
+        }
+        await _credentials.setActiveProfile(localWorkspaceId);
+      } catch (_) {
+        // Keep the previous remote cache usable if opening the local store
+        // or persisting the selection fails.
+        if (previous != null) {
+          await _vault.activateProfile(
+            previous,
+            imageCacheLimitBytes: _settings.imageCacheLimitBytes,
+          );
+          _sync.configure(previous);
+        }
+        rethrow;
+      }
+      activeProfileId = localWorkspaceId;
+      _sync.configure(null);
+      _sync.resetForProfile('Локальное хранилище; WebDAV отключён');
+      _settings.configureProfiles(webDavProfiles, activeProfileId);
+      await _reports.refresh();
+      await _tasks?.reconcileNotifications();
+      markUnlocked();
+    });
+    if (error != null) throw StateError(error!);
   }
 
   Future<void> initialize() async {
@@ -76,11 +124,14 @@ class SessionController extends ChangeNotifier {
       locked = _hasConfiguredPin;
       webDavProfiles = await _credentials.readProfiles();
       activeProfileId = await _credentials.readActiveProfileId();
-      final active = activeProfile ?? webDavProfiles.firstOrNull;
+      final active = localWorkspaceActive
+          ? null
+          : activeProfile ?? webDavProfiles.firstOrNull;
       if (active == null) {
         await _vault.initializeLocal(
           imageCacheLimitBytes: _settings.imageCacheLimitBytes,
         );
+        if (localWorkspaceActive) _sync.configure(null);
       } else {
         activeProfileId = active.id;
         await _vault.activateProfile(
@@ -151,7 +202,7 @@ class SessionController extends ChangeNotifier {
     AttachmentOfflineMode offlineMode = AttachmentOfflineMode.full,
   }) async {
     if (locked) throw StateError('Сначала разблокируйте Vellum');
-    if (activate && activeProfileId != null && activeProfileId != id) {
+    if (activate && webDav != null && activeProfileId != id) {
       await _sync.synchronize();
       _throwIfSyncFailed();
     }
@@ -205,6 +256,7 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> switchWebDavProfile(String id, {bool syncCurrent = true}) async {
+    if (locked) throw StateError('Сначала разблокируйте Vellum');
     if (id == activeProfileId) return;
     final target = webDavProfiles.where((item) => item.id == id).first;
     if (syncCurrent && webDav != null) {

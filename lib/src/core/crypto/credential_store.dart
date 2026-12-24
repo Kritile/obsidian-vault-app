@@ -47,7 +47,9 @@ class CredentialStore {
       password: legacy.password,
     );
     await saveProfile(profile);
-    await setActiveProfile(profile.id);
+    if (await readActiveProfileId() != localWorkspaceId) {
+      await setActiveProfile(profile.id);
+    }
     AppLog.info(
       'Credentials',
       'Старое WebDAV-подключение перенесено в профиль ${profile.name}',
@@ -100,6 +102,7 @@ class CredentialStore {
   Future<WebDavCredentials?> readWebDav() async {
     final profiles = await readProfiles();
     final activeId = await readActiveProfileId();
+    if (activeId == localWorkspaceId) return null;
     final active =
         profiles.where((item) => item.id == activeId).firstOrNull ??
         profiles.firstOrNull;
