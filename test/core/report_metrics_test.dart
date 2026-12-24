@@ -7,7 +7,6 @@ import 'package:pavel_vault/src/core/vault/report_metrics.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 void main(){
-  setUpAll(()=>initializeDateFormatting('ru'));
   final parser=ObsidianParser();
   final period=ReportPeriod(start:DateTime(2026,7,1),end:DateTime(2026,7,31,23,59),type:'monthly');
   final training=parser.parse(VaultDocument(path:'Areas/Health/Traning/2026-07-19/bike.md',
@@ -23,7 +22,11 @@ assessment:
 ---
 # Тренировка
 ''')));
-  final data=const PeriodReportDataBuilder().build([training],period);
+  late PeriodReportData data;
+  setUpAll(()async{
+    await initializeDateFormatting('ru');
+    data=const PeriodReportDataBuilder().build([training],period);
+  });
 
   test('dashboard and report core use real flattened training fields and source notes',(){
     const block=ReportBlockDefinition(id:'training',title:'Pulse',kind:'custom',source:ReportDataSource.training,
