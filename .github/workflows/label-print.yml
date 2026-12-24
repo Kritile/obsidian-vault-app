@@ -1,0 +1,47 @@
+name: Printable QR raster QA
+
+on:
+  push:
+    branches: ['**', '!release/**']
+    paths:
+      - 'lib/src/core/vault/label_sheet_pdf.dart'
+      - 'lib/src/core/vault/local_pdf_fonts.dart'
+      - 'lib/src/features/life_hub/label_dialog.dart'
+      - 'test/core/label_sheet_pdf_test.dart'
+      - 'scripts/check_label_pdf.py'
+      - '.github/workflows/label-print.yml'
+  pull_request:
+    paths:
+      - 'lib/src/core/vault/label_sheet_pdf.dart'
+      - 'lib/src/core/vault/local_pdf_fonts.dart'
+      - 'lib/src/features/life_hub/label_dialog.dart'
+      - 'test/core/label_sheet_pdf_test.dart'
+      - 'scripts/check_label_pdf.py'
+      - '.github/workflows/label-print.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: label-print-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  raster-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Install PDF rasterizer and QR decoder
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils zbar-tools python3-pil fonts-dejavu-core
+      - name: Generate synthetic two-page label PDF
+        run: VELLUM_LABEL_PDF_SAMPLE="$RUNNER_TEMP/vellum-labels.pdf" flutter test test/core/label_sheet_pdf_test.dart
+      - name: Rasterize and decode all 19 printed QR labels
+        run: /usr/bin/python3 scripts/check_label_pdf.py "$RUNNER_TEMP/vellum-labels.pdf"

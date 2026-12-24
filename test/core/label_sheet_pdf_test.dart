@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/core/vault/label_sheet_pdf.dart';
 import 'package:pavel_vault/src/core/vault/local_pdf_fonts.dart';
@@ -56,5 +57,10 @@ void main() {
     expect(latin1.decode(bytes.sublist(0,5)),'%PDF-');
     expect(bytes.length,greaterThan(1000));
     expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(bytes)),hasLength(2));
+    final sample=Platform.environment['VELLUM_LABEL_PDF_SAMPLE'];
+    if(sample!=null && sample.isNotEmpty) {
+      await File(sample).writeAsBytes(bytes);
+      await File('$sample.uris.json').writeAsString(jsonEncode(records.map((record)=>record.uri).toList()));
+    }
   });
 }
