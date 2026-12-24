@@ -244,9 +244,11 @@ class LifeEvent {
     this.hasTime = false,
     this.detail = '',
     this.recordPath,
+    this.targetId,
   });
   final String type, title, path, detail;
   final String? recordPath;
+  final String? targetId;
   final DateTime date;
   final bool hasTime;
   /// Actual Markdown record, as distinct from the object it describes.
@@ -276,6 +278,7 @@ LifeEvent? _event(
   Object? when, [
   String detail = '',
   String? recordPath,
+  String? targetId,
 ]) {
   final d = _date(when);
   return d == null
@@ -288,6 +291,7 @@ LifeEvent? _event(
           hasTime: _hasTime(when),
           detail: detail,
           recordPath: recordPath,
+          targetId: targetId,
         );
 }
 
@@ -405,6 +409,7 @@ List<LifeEvent> readCareJournal(String source) {
       _unescape(c[0]),
       details,
       careJournalPath,
+      ref!=null&&ref.length==2&&validCollectionLabelId(ref[1])?ref[1]:null,
     );
     if (event != null) result.add(event);
   }
@@ -521,12 +526,21 @@ List<LifeEvent> lifeHistory(
   Iterable<ParsedNote> notes, {
   Iterable<String> excluded = const [],
 }) {
+  final snapshot=notes.toList(growable:false);
+  final paths=snapshot.map((note)=>note.document.path).toSet();
+  final specimens=<String,List<String>>{};
+  for(final note in snapshot){
+    final identity=collectionLabelIdentity(note);
+    if(identity?.collection=='arachnids'){
+      specimens.putIfAbsent(identity!.id,()=>[]).add(note.document.path);
+    }
+  }
   final out = <LifeEvent>[];
   void add(LifeEvent? e) {
     if (e != null) out.add(e);
   }
 
-  for (final n in notes) {
+  for (final n in snapshot) {
     final p = n.document.path, f = n.frontmatter, type = lifeText(f['type']);
     if (lifeExcluded(p, excluded) ||
         p.split('/').last.startsWith('00 — ') ||
@@ -568,11 +582,20 @@ List<LifeEvent> lifeHistory(
       continue;
     }
     if (p == careJournalPath) {
-      out.addAll(
-        readCareJournal(
-          n.document.text,
-        ).where((e) => !lifeExcluded(e.path, excluded)),
-      );
+      for(final entry in readCareJournal(n.document.text)){
+        if(lifeExcluded(entry.path,excluded))continue;
+        final matches=specimens[entry.targetId];
+        if(!paths.contains(entry.path)&&matches?.length==1){
+          final resolved=matches!.single;
+          if(lifeExcluded(resolved,excluded))continue;
+          // Only a missing exact path with a unique, explicitly stored ID is
+          // recoverable. Preserve the journal record and never rewrite it.
+          out.add(LifeEvent(type:entry.type,title:entry.title,path:resolved,date:entry.date,
+            hasTime:entry.hasTime,detail:entry.detail,recordPath:entry.recordPath,targetId:entry.targetId));
+        }else{
+          out.add(entry);
+        }
+      }
       continue;
     }
     if (p == 'Areas/Музыка.md') continue;
