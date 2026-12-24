@@ -8,6 +8,7 @@ import '../core/crypto/encrypted_object_store.dart';
 import '../core/sync/attachment_policy.dart';
 import '../core/vault/vault_models.dart';
 import '../core/sync/sync_models.dart';
+import '../core/sync/sync_run_summary.dart';
 import '../core/sync/webdav_client.dart';
 import '../core/sync/webdav_profile.dart';
 import '../core/vault/report_layout.dart';
@@ -42,8 +43,18 @@ class SyncController extends ChangeNotifier {
 
   int _pendingOperations = 0;
   bool get busy => _pendingOperations > 0;
+  final _fullSyncStops=<SyncStopSignal>[];
+  bool get fullSyncActive=>_fullSyncStops.isNotEmpty;
+  bool _lastFullSyncCancelled=false;
+  bool get lastFullSyncCancelled=>_lastFullSyncCancelled;
+  bool get fullSyncStopping=>_fullSyncStops.any((signal)=>signal.requested);
+  void stopFullSync(){
+    for(final signal in _fullSyncStops){signal.request();}
+    notifyListeners();
+  }
   String? error;
   String? syncMessage;
+  List<SyncRunSummary> recentSyncRuns=const [];
   List<SyncConflict> conflicts = const [];
   List<SyncQueueEntry> queue = const [];
   SyncProgress? progress;
@@ -63,6 +74,7 @@ class SyncController extends ChangeNotifier {
       throw StateError('Закройте текущий SyncEngine перед перенастройкой');
     }
     activeProfile = profile;
+    recentSyncRuns=const [];
     _closingWorkspace = false;
     currentAttachmentPolicy = null;
     attachmentPolicyRevision++;
@@ -158,10 +170,35 @@ class SyncController extends ChangeNotifier {
   Future<void> synchronize() async {
     final engine = _engine;
     if (engine == null) return;
+    final stop=SyncStopSignal();
+    _fullSyncStops.add(stop);
+    _lastFullSyncCancelled=false;
+    final started=DateTime.now().toUtc(),elapsed=Stopwatch()..start();
+    SyncRunSummary? summary;
     try {
       await _run('Синхронизация', () async {
-        final result = await engine.synchronize();
+        final SyncResult result;
+        try {
+          result=await engine.synchronize(stop:stop);
+        } catch(error) {
+          summary=SyncRunSummary.failure(started,elapsed.elapsed,error);
+          rethrow;
+        }
+        summary=SyncRunSummary(startedAt:started,elapsed:elapsed.elapsed,
+          outcome:result.cancelled?SyncRunOutcome.stopped:SyncRunOutcome.completed,
+          downloaded:result.downloaded,uploaded:result.uploaded,deferred:result.deferredAttachments,
+          conflicts:result.conflicts.length);
         if (_disposed || !identical(_engine, engine)) return;
+        _lastFullSyncCancelled=result.cancelled;
+        if(result.cancelled){
+          final combined={for(final item in conflicts)item.path:item,
+            for(final item in result.conflicts)item.path:item};
+          conflicts=combined.values.toList(growable:false);
+          syncMessage='Остановлено · Загружено: ${result.downloaded} · отправлено: ${result.uploaded}';
+          await _vault.refreshIndex();
+          // Do not mark a partial sync as completed or start derived reports.
+          return;
+        }
         final unresolved = <SyncConflict>[];
         for (final conflict in result.conflicts) {
           if (conflict.path != ReportLayoutConfig.path) {
@@ -204,7 +241,12 @@ class SyncController extends ChangeNotifier {
         await onSynchronized?.call(now);
       });
     } finally {
-      progress = null;
+      final completed=summary;
+      if(completed!=null&&!_disposed&&identical(_engine,engine)){
+        recentSyncRuns=List.unmodifiable([completed,...recentSyncRuns].take(12));
+      }
+      _fullSyncStops.remove(stop);
+      if(_fullSyncStops.isEmpty)progress = null;
       notifyListeners();
     }
   }
@@ -576,6 +618,8 @@ class SyncController extends ChangeNotifier {
   }
 
   void resetForProfile(String message) {
+    recentSyncRuns=const [];
+    _lastFullSyncCancelled=false;
     conflicts = const [];
     syncMessage = message;
     error = null;
@@ -633,6 +677,7 @@ class SyncController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for(final signal in _fullSyncStops){signal.request();}
     _noticeTimer?.cancel();
     _retryTimer?.cancel();
     onVaultChanged = null;

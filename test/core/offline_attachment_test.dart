@@ -8,11 +8,41 @@ import 'package:pavel_vault/src/core/cache/image_cache_service.dart';
 import 'package:pavel_vault/src/core/sync/attachment_policy.dart';
 import 'package:pavel_vault/src/core/sync/storage_capacity_service.dart';
 import 'package:pavel_vault/src/core/sync/sync_engine.dart';
+import 'package:pavel_vault/src/core/sync/sync_models.dart';
 import 'package:pavel_vault/src/core/sync/webdav_client.dart';
 import 'package:pavel_vault/src/core/vault/encrypted_cached_repository.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 void main() {
+
+  test('stopping a full sync at a safe batch boundary checkpoints completed files and resumes only remaining data',()async{
+    final signal=SyncStopSignal(),remote=_StopRemote();
+    for(var i=0;i<8;i++){remote.put('Notes/${i.toString().padLeft(2,'0')}.md','# Note $i');}
+    remote.stop=signal;
+    final fixture=await _Fixture.open(remote:remote);
+    final partial=await fixture.engine.synchronize(stop:signal);
+    expect(partial.cancelled,isTrue);
+    expect(partial.downloaded,4);
+    expect((await fixture.repo.list()).length,4);
+    expect(remote.uploads,isEmpty);
+    expect(remote.deletes,isEmpty);
+    remote.stop=null;remote.downloads.clear();
+    final rest=await fixture.engine.synchronize();
+    expect(rest.cancelled,isFalse);
+    expect(rest.downloaded,4);
+    expect(remote.downloads.toSet(),{'Notes/04.md','Notes/05.md','Notes/06.md','Notes/07.md'});
+    expect((await fixture.repo.list()).length,8);
+  });
+  test('already requested stop does not fetch files or mutate queue',()async{
+    final fixture=await _Fixture.open();
+    fixture.remote.put('Notes/a.md','# A');
+    final signal=SyncStopSignal()..request();
+    final result=await fixture.engine.synchronize(stop:signal);
+    expect(result.cancelled,isTrue);
+    expect(fixture.remote.downloads,isEmpty);
+    expect((await fixture.repo.list()).isEmpty,isTrue);
+  });
+
 
   test('local note created while a prefetch is in flight is never overwritten', () async {
     final fixture=await _Fixture.open();
@@ -550,4 +580,13 @@ class _Remote extends WebDavClient {
 
   @override
   Future<void> createDirectory(String path) async {}
+}
+
+class _StopRemote extends _Remote {
+  SyncStopSignal? stop;
+  @override
+  Future<Uint8List> download(String path)async{
+    if(path=='Notes/04.md')stop?.request();
+    return super.download(path);
+  }
 }

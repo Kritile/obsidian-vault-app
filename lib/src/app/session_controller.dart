@@ -400,6 +400,9 @@ class SessionController extends ChangeNotifier {
   }
 
   void _throwIfSyncFailed() {
+    if(_sync.lastFullSyncCancelled){
+      throw StateError('Синхронизация остановлена. Действие отменено без очистки данных.');
+    }
     if (_sync.error != null || _sync.conflicts.isNotEmpty) {
       throw StateError(
         _sync.error ?? 'Перед переключением необходимо разрешить конфликты',

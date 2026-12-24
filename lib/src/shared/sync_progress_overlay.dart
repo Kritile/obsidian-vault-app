@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import '../core/sync/sync_models.dart';
 
 class SyncProgressOverlay extends StatelessWidget {
-  const SyncProgressOverlay({required this.progress, super.key});
+  const SyncProgressOverlay({required this.progress,this.onStop,this.stopping=false,super.key});
   final SyncProgress progress;
+  final VoidCallback? onStop;
+  final bool stopping;
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -48,6 +50,14 @@ class SyncProgressOverlay extends StatelessWidget {
                       style: Theme.of(context).textTheme.labelLarge,
                       textAlign: TextAlign.end,
                     ),
+                  ],
+                  if(onStop!=null||stopping)...[
+                    const SizedBox(height:12),
+                    OutlinedButton.icon(onPressed:stopping?null:onStop,
+                      icon:const Icon(Icons.stop_circle_outlined),
+                      label:Text(stopping?'Остановка…':'Остановить после файла')),
+                    Text('Выполненные операции и очередь сохраняются.',
+                      style:Theme.of(context).textTheme.bodySmall),
                   ],
                 ],
               ),
