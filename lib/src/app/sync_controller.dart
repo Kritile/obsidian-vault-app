@@ -343,6 +343,10 @@ class SyncController extends ChangeNotifier {
     }
   }
 
+  Future<void> saveAttachmentIfAbsent(String path, Uint8List bytes, {
+    required EncryptedObjectStore expectedStore,
+  }) => saveAttachment(path, bytes);
+
   Future<void> saveAttachment(String path, Uint8List bytes) async {
     _beginOperation();
     try {

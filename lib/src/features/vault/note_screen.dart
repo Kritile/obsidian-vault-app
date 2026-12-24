@@ -20,8 +20,9 @@ import '../../core/vault/training_yaml.dart';
 import '../../shared/rich_clipboard.dart';
 
 class NoteScreen extends ConsumerStatefulWidget {
-  const NoteScreen({required this.note, super.key});
+  const NoteScreen({required this.note, this.pickAttachment, super.key});
   final ParsedNote note;
+  final Future<FilePickerResult?> Function()? pickAttachment;
   @override
   ConsumerState<NoteScreen> createState() => _NoteScreenState();
 }
@@ -469,7 +470,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   }
 
   Future<void> _insertAttachment() async {
-    final result = await FilePicker.platform.pickFiles(withData: true);
+    final result = await (widget.pickAttachment?.call() ?? FilePicker.platform.pickFiles(withData: true));
     final file = result?.files.singleOrNull;
     final bytes = file?.bytes;
     if (file == null || bytes == null) return;
