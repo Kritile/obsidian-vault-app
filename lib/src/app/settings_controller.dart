@@ -21,6 +21,9 @@ class SettingsController extends ChangeNotifier {
   int imageCacheLimitBytes = 250 * 1024 * 1024;
   String attachmentFolder = 'Attachments';
   MotionPreference motionPreference = MotionPreference.expressive;
+  AppThemePreference appTheme=AppThemePreference.system;
+  AppAccentPreference appAccent=AppAccentPreference.original;
+  Future<void> _appearanceTail=Future.value();
   bool initialized = false;
   bool taskNotificationsEnabled = true;
   int taskReminderHour = 9;
@@ -29,6 +32,8 @@ class SettingsController extends ChangeNotifier {
     imageCacheLimitBytes = await _credentials.readImageCacheLimit();
     attachmentFolder = await _credentials.readAttachmentFolder();
     motionPreference = await _credentials.readMotionPreference();
+    appTheme=await _credentials.readAppTheme();
+    appAccent=await _credentials.readAppAccent();
     taskNotificationsEnabled =
         await _credentials.readTaskNotificationsEnabled();
     taskReminderHour = await _credentials.readTaskReminderHour();
@@ -55,6 +60,20 @@ class SettingsController extends ChangeNotifier {
     if (_vault.ready) await _vault.imageCache.setLimit(value);
     notifyListeners();
   }
+
+  Future<void> _appearanceWrite(Future<void> Function() task){
+    final operation=_appearanceTail.then((_)=>task());
+    _appearanceTail=operation.then<void>((_){},onError:(Object _,StackTrace __){});
+    return operation;
+  }
+  Future<void> setAppTheme(AppThemePreference value)=>_appearanceWrite(()async{
+    await _credentials.saveAppTheme(value);
+    appTheme=value;notifyListeners();
+  });
+  Future<void> setAppAccent(AppAccentPreference value)=>_appearanceWrite(()async{
+    await _credentials.saveAppAccent(value);
+    appAccent=value;notifyListeners();
+  });
 
   Future<void> setMotionPreference(MotionPreference value) async {
     motionPreference = value;

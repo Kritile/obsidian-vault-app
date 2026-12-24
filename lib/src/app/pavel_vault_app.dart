@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/settings/connect_screen.dart';
 import '../shared/app_lock_screen.dart';
+import '../shared/app_appearance.dart';
 import '../shared/sync_progress_overlay.dart';
 import 'app_shell.dart';
 import 'providers.dart';
@@ -19,9 +20,9 @@ class PavelVaultApp extends ConsumerWidget {
     return MaterialApp(
       title: 'Vellum',
       debugShowCheckedModeBanner: false,
-      themeMode: ThemeMode.system,
-      theme: _theme(Brightness.light, settings.motionPreference),
-      darkTheme: _theme(Brightness.dark, settings.motionPreference),
+      themeMode: appThemeMode(settings.appTheme),
+      theme: _theme(Brightness.light, settings.appAccent),
+      darkTheme: _theme(Brightness.dark, settings.appAccent),
       builder: (context, child) {
         final content = ColoredBox(
           color: Theme.of(context).scaffoldBackgroundColor,
@@ -87,9 +88,9 @@ class PavelVaultApp extends ConsumerWidget {
     );
   }
 
-  ThemeData _theme(Brightness brightness, MotionPreference motion) {
+  ThemeData _theme(Brightness brightness, AppAccentPreference accent) {
     final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xff6d5dfc),
+      seedColor: appAccentColor(accent),
       brightness: brightness,
     );
     return ThemeData(

@@ -15,6 +15,7 @@ import '../../core/vault/vault_models.dart';
 import '../../core/sync/webdav_profile.dart';
 import '../../core/sync/connection_template.dart';
 import '../../shared/page_scaffold.dart';
+import '../../shared/app_appearance.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -259,6 +260,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 22),
+          _Header(icon: Icons.palette_outlined, title: 'Оформление'),
+          const SizedBox(height:8),
+          Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(
+            crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('Тема',style:Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height:8),
+              Wrap(spacing:8,runSpacing:6,children:[
+                for(final value in AppThemePreference.values)
+                  ChoiceChip(label:Text(appThemeLabel(value)),
+                    selected:settings.appTheme==value,
+                    onSelected:(selected){if(selected)settings.setAppTheme(value);}),
+              ]),
+              const SizedBox(height:14),
+              Text('Акцент',style:Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height:8),
+              Wrap(spacing:8,runSpacing:6,children:[
+                for(final value in AppAccentPreference.values)
+                  ChoiceChip(avatar:CircleAvatar(radius:8,backgroundColor:appAccentColor(value)),
+                    label:Text(appAccentLabel(value)),selected:settings.appAccent==value,
+                    onSelected:(selected){if(selected)settings.setAppAccent(value);}),
+              ]),
+              const SizedBox(height:6),
+              const Text('Настройки оформления сохраняются только на этом устройстве.'),
+            ],
+          ))),
+          const SizedBox(height:22),
           _Header(icon: Icons.animation, title: 'Анимации'),
           const SizedBox(height: 8),
           Card(
