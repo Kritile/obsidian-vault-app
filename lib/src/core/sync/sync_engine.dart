@@ -23,12 +23,14 @@ class SyncEngine {
     required VaultRepository local,
     required EncryptedObjectStore store,
     required WebDavClient remote,
+    bool ownsRemote = true,
     void Function(SyncProgress progress)? onProgress,
     void Function(List<SyncQueueEntry> entries)? onQueueChanged,
     StorageCapacityService capacity = const StorageCapacityService(),
   }) : _local = local,
        _store = store,
        _remote = remote,
+       _ownsRemote = ownsRemote,
        _onProgress = onProgress,
        onQueueChanged = onQueueChanged,
        _capacity = capacity;
@@ -38,6 +40,7 @@ class SyncEngine {
   final VaultRepository _local;
   final EncryptedObjectStore _store;
   final WebDavClient _remote;
+  final bool _ownsRemote;
   final StorageCapacityService _capacity;
   final void Function(SyncProgress progress)? _onProgress;
   void Function(List<SyncQueueEntry> entries)? onQueueChanged;
@@ -50,6 +53,7 @@ class SyncEngine {
   bool _draining = false;
   bool _closed = false;
   Completer<void>? _idleCompleter;
+  Future<void>? _closeFuture;
 
   Future<SyncResult> synchronize() {
     if (_closed) return Future.error(_closedError());
@@ -235,6 +239,7 @@ class SyncEngine {
   Future<void> restorePending() async {
     if (_closed) return;
     await _loadOutbox();
+    if (_closed) return;
     for (final entry in [..._outbox.values]) {
       if ((entry.state == SyncQueueState.waiting || entry.retryable) &&
           !_pendingFiles.containsKey(entry.path)) {
@@ -258,6 +263,7 @@ class SyncEngine {
   Future<void> retry(String path) async {
     if (_closed) throw _closedError();
     await _loadOutbox();
+    if (_closed) return;
     final current = _outbox[path];
     if (current == null || _pendingFiles.containsKey(path)) return;
     _outbox[path] = current.copyWith(
@@ -266,6 +272,7 @@ class SyncEngine {
       updatedAt: DateTime.now().toUtc(),
     );
     await _saveOutbox();
+    if (_closed) return; // remains persisted for the next engine
     final operation = _FileQueueEntry(
       path,
       () =>
@@ -282,8 +289,10 @@ class SyncEngine {
   }
 
   Future<void> retryPending({bool automatic = false}) async {
+    if (_closed) return;
     await _loadOutbox();
     for (final entry in [..._outbox.values]) {
+      if (_closed) return;
       if (entry.state != SyncQueueState.error ||
           automatic && !entry.retryable) {
         continue;
@@ -308,8 +317,19 @@ class SyncEngine {
 
   Future<void> close() {
     _closed = true;
-    if (!_draining && _operations.isEmpty) return Future.value();
-    return (_idleCompleter ??= Completer<void>()).future;
+    return _closeFuture ??= _finishClose();
+  }
+
+  Future<void> _finishClose() async {
+    try {
+      if (_draining || _operations.isNotEmpty) {
+        await (_idleCompleter ??= Completer<void>()).future;
+      }
+      await _outboxWrite;
+    } finally {
+      onQueueChanged = null;
+      if (_ownsRemote) _remote.close();
+    }
   }
 
   StateError _closedError() => StateError('SyncEngine is closed');
