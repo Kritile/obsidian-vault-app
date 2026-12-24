@@ -241,7 +241,7 @@ class WebDavClient {
   /// or writes, so a denied root can be distinguished from a denied child.
   Future<void> probeRoot() async {
     final response = await _propfind(_base.toString(), '0');
-    final entries = _parseEntries(response.data ?? '', includeRoot: true);
+    final entries = _parseEntries(response.data ?? '');
     if (entries.length != 1 || entries.single.path.isNotEmpty ||
         !entries.single.isDirectory) {
       throw const FormatException('WebDAV не подтвердил указанную папку');
@@ -306,6 +306,17 @@ class WebDavClient {
       '1',
     );
     final entries = _parseEntries(response.data ?? '');
+    final prefix=directory.isEmpty?'':'$directory/';
+    for(final entry in entries){
+      if(entry.path==directory){
+        if(!entry.isDirectory)throw const FormatException('WebDAV не подтвердил тип запрошенной папки');
+        continue;
+      }
+      if(!entry.path.startsWith(prefix)||entry.path.substring(prefix.length).isEmpty||
+          entry.path.substring(prefix.length).contains('/')){
+        throw const FormatException('WebDAV вернул ресурс за пределами запрошенной папки или глубины; синхронизация остановлена');
+      }
+    }
     AppLog.debug('WebDAV', 'Каталог /$directory: ${entries.length} объектов');
     return entries;
   }
@@ -369,10 +380,14 @@ class WebDavClient {
     );
     if (response.statusCode == 404) return null;
     final entries = _parseEntries(response.data ?? '');
-    return entries.where((item) => item.path == path).firstOrNull;
+    final expected=path.endsWith('/')?path.substring(0,path.length-1):path;
+    if(entries.length!=1||entries.single.path!=expected){
+      throw const FormatException('WebDAV не подтвердил запрошенный ресурс; ответ Depth: 0 не соответствует запросу');
+    }
+    return entries.single;
   }
 
-  List<WebDavEntry> _parseEntries(String source, {bool includeRoot = false}) {
+  List<WebDavEntry> _parseEntries(String source) {
     if (source.trim().isEmpty) {
       throw const FormatException('Пустой ответ WebDAV 207; синхронизация остановлена');
     }
@@ -382,6 +397,7 @@ class WebDavClient {
       throw const FormatException('Некорректный ответ WebDAV 207');
     }
     final entries = <WebDavEntry>[];
+    final seen=<String>{};
     final responses = root.findElements('response', namespace: 'DAV:').toList();
     if (responses.isEmpty) {
       throw const FormatException('Ответ WebDAV 207 не содержит ресурсов');
@@ -392,6 +408,9 @@ class WebDavClient {
         throw const FormatException('Ответ WebDAV не содержит путь ресурса');
       }
       final path = WebDavPathCodec.relativePath(_base, href);
+      if(!seen.add(path)){
+        throw const FormatException('WebDAV вернул повторяющиеся адреса ресурсов; синхронизация остановлена');
+      }
       final directStatus = item.getElement('status', namespace: 'DAV:')?.innerText;
       if (directStatus != null && !_successfulDavStatus(directStatus)) {
         throw const FormatException('WebDAV вернул неполный список ресурсов; синхронизация остановлена');
@@ -416,7 +435,6 @@ class WebDavClient {
       if (resourceType == null) {
         throw const FormatException('WebDAV не подтвердил тип ресурса; синхронизация остановлена');
       }
-      if (path.isEmpty && !includeRoot) continue;
       final isDirectory = resourceType
           .findAllElements('collection', namespace: 'DAV:')
           .isNotEmpty;
