@@ -16,7 +16,7 @@ import 'package:pavel_vault/src/features/settings/settings_screen.dart';
 void main(){
   testWidgets('optional Android screen privacy reflects only acknowledged native state',(tester)async{
     debugDefaultTargetPlatformOverride=TargetPlatform.android;
-    addTearDown(()=>debugDefaultTargetPlatformOverride=null);
+    try {
     FlutterSecureStorage.setMockInitialValues({});
     var enabled=false,fail=false;
     const channel=MethodChannel('dev.pavelvault/privacy');
@@ -56,5 +56,6 @@ void main(){
     expect(tester.widget<SwitchListTile>(target).value,isTrue);
     expect(find.textContaining('Не удалось изменить защиту'),findsOneWidget);
     expect(tester.takeException(),isNull);
+    }finally{debugDefaultTargetPlatformOverride=null;}
   });
 }
