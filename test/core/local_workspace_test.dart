@@ -111,4 +111,16 @@ void main() {
     await expectLater(session.startLocalWorkspace(pin:'1234'),throwsA(isA<StateError>()));
     expect(await credentials.hasPin,isFalse);
   });
+
+  test('clear-cache operation cannot erase standalone local notes', () async {
+    final root=await Directory.systemTemp.createTemp('vellum-local-clear-');
+    addTearDown(()=>root.delete(recursive:true));
+    final vault=TestVault(root);
+    await vault.initializeLocal(imageCacheLimitBytes:1024);
+    await vault.saveLocal('Note.md','# Keep me');
+    final settings=SettingsController(CredentialStore(),vault);
+    settings.configureProfiles([],localWorkspaceId);
+    await expectLater(settings.clearCurrentVaultCache(),throwsA(isA<StateError>()));
+    expect((await vault.read('Note.md'))?.text,'# Keep me');
+  });
 }
