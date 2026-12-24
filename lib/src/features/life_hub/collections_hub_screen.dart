@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
 import '../../core/vault/care_overview.dart';
+import '../../core/vault/care_check_plan.dart';
+import 'care_check_dialog.dart';
 import '../../core/vault/vault_models.dart';
 import '../../shared/app_motion.dart';
 import '../../shared/cached_vault_image.dart';
@@ -795,8 +797,8 @@ Future<void> showCollectionAction(
 }
 
 
-/// A factual, action-specific view of the existing care journal. It does not
-/// invent treatment schedules or mark an animal as needing a particular action.
+/// Existing care facts with optional, explicitly configured check plans.
+/// No interval or care event is inferred for an unconfigured target.
 class CareOverviewScreen extends ConsumerStatefulWidget {
   const CareOverviewScreen({required this.section, super.key});
   final LifeSection section;
@@ -809,6 +811,7 @@ class _CareOverviewState extends ConsumerState<CareOverviewScreen> {
   late String _action;
   String _query = '';
   bool _onlyMissing = false;
+  bool _onlyDue = false;
 
   List<String> get _actions =>
       widget.section.key == 'arachnids' ? careActions : widget.section.actions;
@@ -822,13 +825,31 @@ class _CareOverviewState extends ConsumerState<CareOverviewScreen> {
   @override
   Widget build(BuildContext context) {
     final index = ref.watch(vaultControllerProvider).index;
+    final now = DateTime.now();
     final rows = careOverview(
       notes: index.notes,
       section: widget.section,
       events: lifeHistory(index.notes),
       action: _action,
-      now: DateTime.now(),
+      now: now,
     );
+    final records = <String, List<CarePlanRecord>>{};
+    for (final note in index.notes) {
+      final plan = parseCareCheckPlan(note);
+      if (plan == null || plan.section != widget.section.key || plan.action != _action) continue;
+      records.putIfAbsent(plan.targetPath, () => []).add((note, plan));
+    }
+    final states = <String, CareCheckDue>{
+      for (final row in rows)
+        if (records[row.note.document.path]?.length == 1)
+          row.note.document.path: evaluateCareCheck(
+            records[row.note.document.path]!.single.$2, row, now),
+    };
+    bool due(CareOverviewRow row) {
+      final state = states[row.note.document.path]?.status;
+      return state == CareCheckStatus.today || state == CareCheckStatus.overdue;
+    }
+    final dueCount = rows.where(due).length;
     final needle = _query.trim().toLowerCase();
     final filtered = rows.where((row) {
       final haystack = [
@@ -836,7 +857,7 @@ class _CareOverviewState extends ConsumerState<CareOverviewScreen> {
         row.note.document.path,
         ...widget.section.fields.map((field) => lifeText(lifeField(row.note, field))),
       ].join(' ').toLowerCase();
-      return (!_onlyMissing || row.last == null) && haystack.contains(needle);
+      return (!_onlyMissing || row.last == null) && (!_onlyDue || due(row)) && haystack.contains(needle);
     }).toList();
     final missing = rows.where((row) => row.last == null).length;
 
@@ -852,7 +873,7 @@ class _CareOverviewState extends ConsumerState<CareOverviewScreen> {
                 children: [
                   Text(widget.section.title, style: Theme.of(context).textTheme.titleLarge),
                   const Text(
-                    'Фактические записи журнала, не график кормления или полива.',
+                    'Факты журнала и ваши планы проверок. Интервалы не назначаются автоматически.',
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
@@ -886,6 +907,11 @@ class _CareOverviewState extends ConsumerState<CareOverviewScreen> {
                         selected: _onlyMissing,
                         onSelected: (value) => setState(() => _onlyMissing = value),
                       ),
+                      FilterChip(
+                        label: Text('К проверке: $dueCount'),
+                        selected: _onlyDue,
+                        onSelected: (value) => setState(() => _onlyDue = value),
+                      ),
                       Text('${filtered.length} из ${rows.length}'),
                     ],
                   ),
@@ -905,17 +931,48 @@ class _CareOverviewState extends ConsumerState<CareOverviewScreen> {
                             : days == 0 ? 'Сегодня'
                             : '$days дн. назад';
                         final last = row.last;
+                        final plans = records[row.note.document.path] ?? const <CarePlanRecord>[];
+                        final state = states[row.note.document.path];
+                        final planLabel = plans.length > 1 ? 'Дубли планов: требуется проверка' :
+                          state == null ? 'План не настроен' : switch (state.status) {
+                            CareCheckStatus.paused => 'План на паузе',
+                            CareCheckStatus.today => 'К проверке сегодня',
+                            CareCheckStatus.overdue => 'Просрочено: ${state.date}',
+                            CareCheckStatus.upcoming => 'Следующая проверка: ${state.date}',
+                          };
                         return Card(
                           key: ValueKey(row.note.document.path),
-                          child: ListTile(
-                            title: Text(lifeTitle(row.note)),
-                            subtitle: Text(last == null ? age : '$age · ${lifeDay(last.date)}'),
-                            trailing: IconButton(
-                              tooltip: 'Записать уход',
-                              icon: const Icon(Icons.add_task),
-                              onPressed: () => showCollectionAction(context, ref, widget.section, row.note),
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                InkWell(
+                                  onTap: () => openLifeNote(context, ref, row.note.document.path),
+                                  child: Text(lifeTitle(row.note), style: Theme.of(context).textTheme.titleMedium),
+                                ),
+                                Text(last == null ? age : '$age · ${lifeDay(last.date)}'),
+                                Text(planLabel, style: TextStyle(
+                                  color: due(row) ? Theme.of(context).colorScheme.error : null)),
+                                Wrap(
+                                  alignment: WrapAlignment.end,
+                                  spacing: 4,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'План проверки',
+                                      icon: const Icon(Icons.event_repeat),
+                                      onPressed: () => editCareCheckPlan(context, ref, widget.section,
+                                        row.note, _action, plans),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Записать уход',
+                                      icon: const Icon(Icons.add_task),
+                                      onPressed: () => showCollectionAction(context, ref, widget.section, row.note),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
-                            onTap: () => openLifeNote(context, ref, row.note.document.path),
                           ),
                         );
                       },

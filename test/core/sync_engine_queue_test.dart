@@ -57,6 +57,22 @@ void main() {
     await engine.close();
   });
 
+  test('full download does not overwrite edit arriving immediately before local write', () async {
+    final local = _DownloadRaceVault();
+    final remote = _FakeWebDav()..put('note.md','base');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    remote.put('note.md','remote revision');
+    local.raceNextWrite = true;
+    final result = await engine.synchronize();
+    expect((await local.read('note.md'))?.text,'new local edit');
+    expect(result.downloaded,0);
+    expect(result.conflicts.single.local,utf8.encode('new local edit'));
+    expect(result.conflicts.single.remote,utf8.encode('remote revision'));
+    expect(result.conflicts.single.base,utf8.encode('base'));
+    await engine.close();
+  });
+
   test(
     'file sync waits for full sync and queued saves coalesce by path',
     () async {
@@ -135,6 +151,39 @@ void main() {
     await active;
     await closing;
     expect(closed, isTrue);
+    expect(remote.closeCalls, 1);
+    await engine.close();
+    expect(remote.closeCalls, 1);
+  });
+
+  test('borrowed WebDAV client remains open after engine close', () async {
+    final remote = _FakeWebDav();
+    final engine = SyncEngine(local: _MemoryVault(), store: _MemoryStore(),
+      remote: remote, ownsRemote: false);
+    await engine.close();
+    await engine.close();
+    expect(remote.closeCalls, 0);
+    remote.close();
+  });
+
+  test('delayed outbox restore does not start network after close', () async {
+    final local = _MemoryVault()..put('note.md', 'offline');
+    final store = _GatedOutboxStore();
+    await store.write('__sync_outbox_v1__', Uint8List.fromList(utf8.encode(jsonEncode([
+      SyncQueueEntry(path: 'note.md', state: SyncQueueState.waiting,
+        updatedAt: DateTime.utc(2026)).toJson(),
+    ]))));
+    final remote = _FakeWebDav();
+    final engine = SyncEngine(local: local, store: store, remote: remote);
+    final restore = engine.restorePending();
+    await store.started.future;
+    await engine.close();
+    store.gate.complete();
+    await restore;
+    await Future<void>.delayed(Duration.zero);
+    expect(remote.uploads, isEmpty);
+    expect(remote.closeCalls, 1);
+    expect(engine.queue.single.state, SyncQueueState.waiting);
   });
 
   test('failed upload remains in encrypted outbox and is restored', () async {
@@ -293,7 +342,7 @@ void main() {
     final local = _MemoryVault()..put('note.md', 'local');
     final store = _MemoryStore();
     final remote = _FakeWebDav()..failAfterUpload = true;
-    final engine = SyncEngine(local: local, store: store, remote: remote);
+    final engine = SyncEngine(local: local, store: store, remote: remote, ownsRemote: false);
     await expectLater(engine.synchronizeFile('note.md'), throwsA(isA<DioException>()));
     await engine.close();
     final reopened = SyncEngine(local: local, store: store, remote: remote);
@@ -427,6 +476,41 @@ class _MemoryVault implements VaultRepository {
   }
 }
 
+class _DownloadRaceVault extends _MemoryVault implements ConditionalVaultRepository {
+  bool raceNextWrite = false;
+  void _editAtBoundary(String path) {
+    if (raceNextWrite) {
+      raceNextWrite = false;
+      put(path, 'new local edit');
+    }
+  }
+
+  @override
+  Future<void> write(VaultDocument document, {String? expectedEtag}) async {
+    _editAtBoundary(document.path);
+    await super.write(document,expectedEtag:expectedEtag);
+  }
+
+  @override
+  Future<bool> replaceIfUnchanged(VaultDocument document, String? expectedHash) async {
+    _editAtBoundary(document.path);
+    final current=await read(document.path);
+    final hash=current==null?null:base64UrlEncode((await Sha256().hash(current.bytes)).bytes);
+    if (hash!=expectedHash) return false;
+    await super.write(document);
+    return true;
+  }
+
+  @override
+  Future<bool> deleteIfUnchanged(String path, String? expectedHash) async {
+    final current=await read(path);
+    final hash=current==null?null:base64UrlEncode((await Sha256().hash(current.bytes)).bytes);
+    if (hash!=expectedHash) return false;
+    await super.delete(path);
+    return true;
+  }
+}
+
 class _MetadataVault extends _MemoryVault implements MetadataVaultRepository {
   int reads = 0;
   int lists = 0;
@@ -471,6 +555,20 @@ class _MemoryStore extends EncryptedObjectStore {
   }
 }
 
+class _GatedOutboxStore extends _MemoryStore {
+  final started = Completer<void>();
+  final gate = Completer<void>();
+
+  @override
+  Future<Uint8List?> read(String key) async {
+    if (key == '__sync_outbox_v1__') {
+      if (!started.isCompleted) started.complete();
+      await gate.future;
+    }
+    return super.read(key);
+  }
+}
+
 class _FakeWebDav extends WebDavClient {
   _FakeWebDav()
     : super(
@@ -489,6 +587,13 @@ class _FakeWebDav extends WebDavClient {
   final List<String> downloads = [];
   List<WebDavEntry> entries = const [];
   var quotaCalls = 0;
+  int closeCalls = 0;
+
+  @override
+  void close() {
+    closeCalls++;
+    super.close();
+  }
   final values = <String, Uint8List>{};
   final revisions = <String, int>{};
   bool withoutEtags = false;

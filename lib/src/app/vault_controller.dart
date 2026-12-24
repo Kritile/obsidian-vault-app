@@ -27,7 +27,9 @@ class VaultController extends ChangeNotifier {
 
   final ObsidianParser parser;
   final WorkEntryCodec workCodec;
-  final VaultIndex index;
+  VaultIndex index;
+  int _indexRefreshSequence = 0;
+  int _storeOpenSequence = 0;
 
   late EncryptedObjectStore store;
   late EncryptedCachedRepository cache;
@@ -65,27 +67,36 @@ class VaultController extends ChangeNotifier {
     EncryptedObjectStore value, {
     required int imageCacheLimitBytes,
   }) async {
-    documents = const [];
-    index.rebuild(documents);
-    store = value;
-    cache = EncryptedCachedRepository(store);
-    await cache.initialize();
-    imageCache = ImageCacheService(
-      store: store,
-      vault: cache,
-      maxBytes: imageCacheLimitBytes,
+    final sequence = ++_storeOpenSequence;
+    // Prepare everything without replacing the active workspace. A failed
+    // decrypt, cache migration or filesystem access leaves the old vault intact.
+    final candidate = EncryptedCachedRepository(value);
+    await candidate.initialize();
+    final candidateImages = ImageCacheService(
+      store: value, vault: candidate, maxBytes: imageCacheLimitBytes,
     );
-    await imageCache.initialize();
+    await candidateImages.initialize();
+    final candidateDocuments = await _readIndexDocuments(candidate, const {});
+    final candidateIndex = VaultIndex(ObsidianParser(), WorkEntryCodec());
+    candidateIndex.rebuild(candidateDocuments);
+    if (sequence != _storeOpenSequence) throw StateError('Открытие хранилища отменено');
+    _indexRefreshSequence++;
+    store = value;
+    cache = candidate;
+    imageCache = candidateImages;
+    documents = candidateDocuments;
+    index = candidateIndex;
     ready = true;
-    await refreshIndex();
+    notifyListeners();
   }
 
   Future<VaultDocument?> read(String path) => cache.read(path);
 
   Future<void> saveLocal(String path, String source) async {
     AppLog.info('Editor', 'Локальное сохранение $path');
-    final current = await cache.read(path);
-    await cache.write(
+    final repository = cache;
+    final current = await repository.read(path);
+    await repository.write(
       VaultDocument(
         path: path,
         bytes: parser.encode(source),
@@ -93,12 +104,13 @@ class VaultController extends ChangeNotifier {
         etag: current?.etag,
       ),
     );
-    await refreshIndex();
+    if (identical(cache, repository)) await refreshIndex();
   }
 
   Future<void> saveBytes(String path, Uint8List bytes) async {
-    final current = await cache.read(path);
-    await cache.write(
+    final repository = cache;
+    final current = await repository.read(path);
+    await repository.write(
       VaultDocument(
         path: path,
         bytes: bytes,
@@ -106,12 +118,13 @@ class VaultController extends ChangeNotifier {
         etag: current?.etag,
       ),
     );
-    await refreshIndex();
+    if (identical(cache, repository)) await refreshIndex();
   }
 
   Future<void> deleteLocal(String path) async {
-    await cache.delete(path);
-    await refreshIndex();
+    final repository = cache;
+    await repository.delete(path);
+    if (identical(cache, repository)) await refreshIndex();
   }
 
   Future<List<String>> moveNote(String from, String to) async {
@@ -175,11 +188,22 @@ class VaultController extends ChangeNotifier {
       });
 
   Future<void> refreshIndex() async {
+    final repository = cache;
+    final sequence = ++_indexRefreshSequence;
+    final next = await _readIndexDocuments(repository, {for (final file in documents) file.path: file});
+    if (sequence != _indexRefreshSequence || !identical(repository, cache)) return;
+    index.rebuild(next);
+    documents = next;
+    notifyListeners();
+  }
+
+  Future<List<VaultDocument>> _readIndexDocuments(
+    EncryptedCachedRepository repository, Map<String,VaultDocument> previous,
+  ) async {
     // Decrypt changed text/metadata only. Attachment bytes remain available
     // through read(path), rather than being held in every rebuilt UI index.
-    final previous = {for (final file in documents) file.path: file};
     final next = <VaultDocument>[];
-    for (final item in await cache.listMetadata()) {
+    for (final item in await repository.listMetadata()) {
       final path = item.path.toLowerCase();
       final needsContent =
           path.endsWith('.md') ||
@@ -208,13 +232,11 @@ class VaultController extends ChangeNotifier {
           old.etag == item.etag) {
         next.add(old);
       } else {
-        final file = await cache.read(item.path);
+        final file = await repository.read(item.path);
         if (file != null) next.add(file);
       }
     }
-    documents = next;
-    index.rebuild(documents);
-    notifyListeners();
+    return next;
   }
 
   Future<String?> recordLifeFileEvent({

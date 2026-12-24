@@ -84,6 +84,7 @@ class SessionController extends ChangeNotifier {
       }
       if (!existingPin) await _credentials.savePin(pin);
       _hasConfiguredPin = true;
+      if (_sync.busy) throw StateError('Дождитесь окончания операции');
       await _sync.close();
       try {
         if (previous != null || !_vault.ready) {
@@ -161,6 +162,7 @@ class SessionController extends ChangeNotifier {
     required String pin,
     AttachmentOfflineMode offlineMode = AttachmentOfflineMode.full,
   }) async {
+    if (busy || _sync.busy) throw StateError('Дождитесь окончания операции');
     await _run('Проверка подключения WebDAV', () async {
       if (locked) throw StateError('Сначала разблокируйте Vellum');
       final existingPin = await _credentials.hasPin;
@@ -183,9 +185,9 @@ class SessionController extends ChangeNotifier {
       if (!existingPin) await _credentials.savePin(pin);
       _hasConfiguredPin = true;
       await _credentials.saveProfile(profile);
-      await _credentials.setActiveProfile(profile.id);
       webDavProfiles = [...webDavProfiles, profile];
       await _activateProfile(profile);
+      await _credentials.setActiveProfile(profile.id);
       await _sync.setAttachmentPolicy(AttachmentPolicy(mode: offlineMode));
       markUnlocked();
       await _sync.synchronize();
@@ -202,10 +204,12 @@ class SessionController extends ChangeNotifier {
     AttachmentOfflineMode offlineMode = AttachmentOfflineMode.full,
   }) async {
     if (locked) throw StateError('Сначала разблокируйте Vellum');
+    if (busy || _sync.busy) throw StateError('Дождитесь окончания операции');
     if (activate && webDav != null && activeProfileId != id) {
       await _sync.synchronize();
       _throwIfSyncFailed();
     }
+    if (busy || _sync.busy) throw StateError('Дождитесь окончания операции');
     final profile = WebDavProfile(
       id: id ?? 'profile-${DateTime.now().microsecondsSinceEpoch}',
       name: name.trim().isEmpty ? url.host : name.trim(),
@@ -258,11 +262,13 @@ class SessionController extends ChangeNotifier {
   Future<void> switchWebDavProfile(String id, {bool syncCurrent = true}) async {
     if (locked) throw StateError('Сначала разблокируйте Vellum');
     if (id == activeProfileId) return;
+    if (busy || _sync.busy) throw StateError('Дождитесь окончания операции');
     final target = webDavProfiles.where((item) => item.id == id).first;
     if (syncCurrent && webDav != null) {
       await _sync.synchronize();
       _throwIfSyncFailed();
     }
+    if (busy || _sync.busy) throw StateError('Дождитесь окончания операции');
     await _run('Переключение хранилища', () async {
       await _activateProfile(target);
       await _credentials.setActiveProfile(target.id);
@@ -299,12 +305,20 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> _activateProfile(WebDavProfile profile) async {
+    if (_sync.busy) throw StateError('Дождитесь окончания операции');
+    final previous = _sync.activeProfile;
+    final hadVault = _vault.ready;
     await _sync.close();
+    try {
+      await _vault.activateProfile(
+        profile,
+        imageCacheLimitBytes: _settings.imageCacheLimitBytes,
+      );
+    } catch (_) {
+      if (hadVault) _sync.configure(previous);
+      rethrow;
+    }
     activeProfileId = profile.id;
-    await _vault.activateProfile(
-      profile,
-      imageCacheLimitBytes: _settings.imageCacheLimitBytes,
-    );
     _sync.configure(profile);
     _settings.configureProfiles(webDavProfiles, activeProfileId);
     await _reports.refresh();
