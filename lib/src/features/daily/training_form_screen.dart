@@ -55,9 +55,9 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
     ),
     body: AbsorbPointer(absorbing:_saving,child:Form(
       key: _form,
-      child: ListView(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(14),
-        children: [
+        child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children: [
           Text(
             'Вид тренировки',
             style: Theme.of(context).textTheme.titleMedium,
@@ -74,8 +74,7 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
                         avatar: Text(sport.icon),
                         label: Text(sport.name),
                         selected: _sportKey == sport.key,
-                        onSelected: (_) =>
-                            setState(() => _sportKey = sport.key),
+                        onSelected: _saving?null:(_) => setState(() => _sportKey = sport.key),
                       ),
                     ),
                   )
@@ -83,48 +82,28 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  initialValue: _mood,
-                  decoration: const InputDecoration(labelText: 'Самочувствие'),
-                  items: const [
-                    DropdownMenuItem(value: 'good', child: Text('Хорошее')),
-                    DropdownMenuItem(
-                      value: 'normal',
-                      child: Text('Нормальное'),
-                    ),
-                    DropdownMenuItem(value: 'tired', child: Text('Усталость')),
-                    DropdownMenuItem(value: 'bad', child: Text('Плохое')),
-                  ],
-                  onChanged: (value) => _mood = value ?? _mood,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: _selectTime,
-                  child: InputDecorator(
-                    decoration: const InputDecoration(labelText: 'Время'),
-                    child: Text(_time.format(context)),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              Text(
-                '${_sport.icon} Показатели · ${_sport.name}',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const Spacer(),
-              Chip(label: Text('Риск: ${_sport.jointRisk}')),
-            ],
-          ),
+          LayoutBuilder(builder:(context,constraints){
+            final mood=DropdownButtonFormField<String>(
+              isExpanded:true,initialValue:_mood,decoration:const InputDecoration(labelText:'Самочувствие'),
+              items:const [
+                DropdownMenuItem(value:'good',child:Text('Хорошее')),
+                DropdownMenuItem(value:'normal',child:Text('Нормальное')),
+                DropdownMenuItem(value:'tired',child:Text('Усталость')),
+                DropdownMenuItem(value:'bad',child:Text('Плохое')),
+              ],
+              onChanged:_saving?null:(value)=>setState(()=>_mood=value??_mood),
+            );
+            final time=InkWell(borderRadius:BorderRadius.circular(14),onTap:_saving?null:_selectTime,
+              child:InputDecorator(decoration:const InputDecoration(labelText:'Время'),child:Text(_time.format(context))));
+            return constraints.maxWidth<360?Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+              mood,const SizedBox(height:10),time,
+            ]):Row(children:[Expanded(child:mood),const SizedBox(width:10),Expanded(child:time)]);
+          }),
+          const SizedBox(height:18),
+          Wrap(spacing:8,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
+            Text('${_sport.icon} Показатели · ${_sport.name}',style:Theme.of(context).textTheme.titleMedium),
+            Chip(label:Text('Риск: ${_sport.jointRisk}')),
+          ]),
           const SizedBox(height: 10),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -145,10 +124,12 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
                                 label: metric.label,
                                 unit: DurationValueUnit.minutes,
                                 required: metric.required,
+                                enabled:!_saving,
                               )
                             : TextFormField(
                                 key: ValueKey('${_sport.key}-${metric.key}'),
                                 controller: _metrics[metric.key],
+                                enabled:!_saving,
                                 keyboardType:
                                     const TextInputType.numberWithOptions(
                                       decimal: true,
@@ -159,18 +140,7 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
                                       ? null
                                       : metric.unit,
                                 ),
-                                validator: metric.required
-                                    ? (value) =>
-                                          _number(value) == null ||
-                                              _number(value)! <= 0
-                                          ? 'Введите значение больше нуля'
-                                          : null
-                                    : (value) =>
-                                          value != null &&
-                                              value.trim().isNotEmpty &&
-                                              _number(value) == null
-                                          ? 'Требуется число'
-                                          : null,
+                                validator:(value)=>_metricError(metric,value),
                               ),
                       ),
                     )
@@ -181,6 +151,7 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
           const SizedBox(height: 16),
           TextFormField(
             controller: _analysis,
+            enabled:!_saving,
             minLines: 4,
             maxLines: 10,
             decoration: const InputDecoration(
@@ -197,19 +168,28 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
               child: Text('Сохранить тренировку'),
             ),
           ),
-        ],
+        ]),
       ),
     )),
   ));
 
   Future<void> _selectTime() async {
     final value = await showTimePicker(context: context, initialTime: _time);
-    if (value != null) setState(() => _time = value);
+    if (mounted&&value != null&&!_saving) setState(() => _time = value);
   }
 
-  double? _number(String? value) => value == null || value.trim().isEmpty
-      ? null
-      : double.tryParse(value.trim().replaceAll(',', '.'));
+  double? _number(String? value){
+    final parsed=double.tryParse(value?.trim().replaceAll(',','.')??'');
+    return parsed!=null&&parsed.isFinite?parsed:null;
+  }
+
+  String? _metricError(TrainingMetricDefinition metric,String? raw){
+    if((raw??'').trim().isEmpty)return metric.required?'Введите значение больше нуля':null;
+    final value=_number(raw);
+    if(value==null)return 'Требуется конечное число';
+    if(value<0||((metric.required||metric.key=='avg_hr'||metric.key=='max_hr')&&value==0))return 'Введите значение больше нуля';
+    return null;
+  }
 
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
