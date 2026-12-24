@@ -52,6 +52,14 @@ end_of_record
             self.assertIn("67%", bad.stdout)
             self.assertIn("Total", bad.stderr)
 
+    def test_tagged_release_enforces_the_same_coverage_gate_as_normal_ci(self):
+        workflows = pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows"
+        for filename in ("flutter.yml", "release.yml"):
+            source = (workflows / filename).read_text(encoding="utf-8")
+            self.assertIn("flutter test --coverage", source, filename)
+            self.assertRegex(source, r"coverage_summary\.py coverage/lcov\.info[^\n]*--min-total 65 --min-core 80", filename)
+            self.assertIn('exit "$result"', source, filename)
+
     def test_windows_drive_paths_match_case_insensitively_without_sibling_leak(self):
         data = "SF:c:\\Users\\Pasha\\repo\\lib\\src\\core\\a.dart\nDA:1,1\nend_of_record\nSF:C:\\Users\\Pasha\\repo-other\\lib\\external.dart\nDA:1,1\nend_of_record\n"
         files = parse_lcov(data, "C:/Users/Pasha/Repo")
