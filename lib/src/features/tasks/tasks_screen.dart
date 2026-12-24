@@ -167,7 +167,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         final calendar=constraints.maxWidth<330
           ? _CompactTaskCalendar(selected:_calendarDay,onSelected:(value)=>setState(()=>_calendarDay=value),
               taskDays:{for(final task in controller.tasks)...[task.scheduled,task.due].whereType<DateTime>().map(taskDay)})
-          : CalendarDatePicker(initialDate:_calendarDay,firstDate:DateTime(2000),lastDate:DateTime(2100),
+          : CalendarDatePicker(initialDate:_calendarDay,firstDate:DateTime(2000),lastDate:DateTime(2100,12,31),
               onDateChanged:(value)=>setState(()=>_calendarDay=value));
         final list = ListView(
           padding: const EdgeInsets.all(10),
@@ -430,8 +430,8 @@ class _CompactTaskCalendarState extends State<_CompactTaskCalendar> {
         IconButton(tooltip:'Следующий месяц',constraints:const BoxConstraints.tightFor(width:34,height:36),padding:EdgeInsets.zero,
           onPressed:_month.year<2100||_month.month<12?()=>_shift(1):null,icon:const Icon(Icons.chevron_right)),
       ]),
-      Row(children:const [for(final label in ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])
-        Expanded(child:Text(label,textAlign:TextAlign.center,style:TextStyle(fontSize:11)))]),
+      Row(children:[for(final label in ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])
+        Expanded(child:Text(label,textAlign:TextAlign.center,style:const TextStyle(fontSize:11)))]),
       GridView.count(crossAxisCount:7,shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),
         childAspectRatio:1.15,crossAxisSpacing:2,mainAxisSpacing:2,children:[
           for(var i=0;i<start;i++)const SizedBox(),

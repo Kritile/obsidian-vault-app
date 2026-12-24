@@ -51,6 +51,7 @@ void main() {
     expect(find.text('Same day'),findsOneWidget);
     expect(find.textContaining('Срок:'),findsWidgets);
     expect(find.textContaining('План:'),findsWidgets);
+    if(now.day==1){await tester.tap(find.byTooltip('Предыдущий месяц'));await tester.pumpAndSettle();}
     await tester.tap(find.byKey(ValueKey('task-calendar-day:$yesterday')));
     await tester.pumpAndSettle();
     expect(find.text('Deadline'),findsOneWidget);
