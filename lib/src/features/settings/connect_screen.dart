@@ -277,6 +277,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                       const SizedBox(height: 12),
                       DropdownButtonFormField<AttachmentOfflineMode>(
                         isExpanded: true,
+                        key: ValueKey(_offlineMode),
                         initialValue: _offlineMode,
                         decoration: const InputDecoration(labelText: 'Первичная загрузка'),
                         items: const [
@@ -284,6 +285,8 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                               child: Text('Все вложения офлайн')),
                           DropdownMenuItem(value: AttachmentOfflineMode.onDemand,
                               child: Text('Вложения по запросу')),
+                          DropdownMenuItem(value: AttachmentOfflineMode.hybrid,
+                              child: Text('Выбор папок для офлайна')),
                         ],
                         onChanged: busy ? null : (value) {
                           if (value != null) setState(() => _offlineMode = value);
