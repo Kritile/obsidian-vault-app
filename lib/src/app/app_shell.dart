@@ -239,7 +239,7 @@ class _AppShellState extends ConsumerState<AppShell>
 
   bool _keyboardAvailable(){
     if(!mounted||_openingCapture||_openingNotification||
-        ModalRoute.of(context)?.isCurrent!=true)return false;
+        ModalRoute.of(context)?.isCurrent!=true){return false;}
     final session=ref.read(sessionControllerProvider);
     return !session.locked&&!session.busy;
   }
