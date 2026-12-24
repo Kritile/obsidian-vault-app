@@ -14,6 +14,25 @@ import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
 
+  test('cancelled directory traversal remains stopped and never marks sync successful',()async{
+    final remote=_StopAwareWebDav();
+    final engine=SyncEngine(local:_EmptyVault(),store:_MemoryStore(),remote:remote);
+    final controller=SyncController(_TestVault()..ready=true,engineFactory:(_,_)=>engine);
+    controller.configure(WebDavProfile(id:'test',name:'Test',baseUrl:Uri.parse('https://example.test/'),
+      username:'user',password:'secret'));
+    var completed=0;
+    controller.onSynchronized=(_)async{completed++;};
+    final work=controller.synchronize();
+    await remote.firstStarted.future;
+    controller.stopFullSync();remote.firstGate.complete();
+    await work;
+    expect(controller.lastFullSyncCancelled,isTrue);
+    expect(controller.recentSyncRuns.single.outcome,SyncRunOutcome.stopped);
+    expect(completed,0);
+    expect(controller.error,isNull);
+    await controller.close();controller.dispose();
+  });
+
   test('stopped full sync does not mark last successful sync or trigger derived reports',()async{
     final vault=_TestVault()..ready=true;
     final remote=_GatedWebDav();
@@ -184,6 +203,16 @@ class _GatedWebDav extends WebDavClient {
       secondStarted.complete();
       await secondGate.future;
     }
+    return const [];
+  }
+}
+
+class _StopAwareWebDav extends _GatedWebDav {
+  @override
+  Future<List<WebDavEntry>> listTree({bool Function()? stopRequested})async{
+    if(!firstStarted.isCompleted)firstStarted.complete();
+    await firstGate.future;
+    if(stopRequested?.call()==true)throw const WebDavListingCancelled();
     return const [];
   }
 }
