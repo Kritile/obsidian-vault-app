@@ -82,8 +82,8 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   }
 
   @override
-  Widget build(BuildContext context) {
-    final compact=MediaQuery.sizeOf(context).width<640;
+  Widget build(BuildContext context)=>LayoutBuilder(builder:(context,constraints){
+    final compact=constraints.maxWidth<640;
     return Scaffold(
     appBar: AppBar(
       title: Text(_note.title),
@@ -282,7 +282,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
           )
         : PeriodReportView(period: _reportPeriod!),
   );
-  }
+  });
 
   Widget _noteActions(bool compact){
     final busy=_saving||_pickingAttachment;

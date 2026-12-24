@@ -86,9 +86,11 @@ void main() {
     expect(tester.widget<PopupMenuItem>(remove).enabled,isFalse);
     await tester.tap(find.text('Копировать текущий текст'));await tester.pumpAndSettle();
     expect(copied,'# Dirty draft');
+    ScaffoldMessenger.of(tester.element(find.byType(NoteScreen))).clearSnackBars();await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Действия заметки'));await tester.pumpAndSettle();
     await tester.tap(find.text('Копировать путь'));await tester.pumpAndSettle();
     expect(copied,'Folder/Note.md');
+    ScaffoldMessenger.of(tester.element(find.byType(NoteScreen))).clearSnackBars();await tester.pumpAndSettle();
     vault.store=_DraftStore();
     await tester.tap(find.byTooltip('Действия заметки'));await tester.pumpAndSettle();
     await tester.tap(find.text('Копировать текущий текст'));await tester.pumpAndSettle();
