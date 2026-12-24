@@ -6,7 +6,18 @@ import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/life_hub.dart';
 import 'package:pavel_vault/src/core/vault/music_status_service.dart';
 
-Future<(VaultController,SyncController,MusicStatusService)> fixture()async{
+class _PartialSync extends SyncController {
+  _PartialSync(super.vault);
+  int attempts=0;
+  int? failAt;
+  @override
+  Future<String> saveNewNoteQueued(String path,String source,{required EncryptedObjectStore expectedStore})async{
+    attempts++;
+    if(attempts==failAt)throw StateError('Test failure');
+    return super.saveNewNoteQueued(path,source,expectedStore:expectedStore);
+  }
+}
+Future<(VaultController,_PartialSync,MusicStatusService)> fixture()async{
   final dir=await Directory.systemTemp.createTemp('vellum-music-status-');
   addTearDown(()=>dir.delete(recursive:true));
   final vault=VaultController();
@@ -17,11 +28,29 @@ Future<(VaultController,SyncController,MusicStatusService)> fixture()async{
       'album':'Album','downloaded':false,
     },'Track $id'));
   }
-  final sync=SyncController(vault);sync.configure(null);addTearDown(sync.dispose);
+  final sync=_PartialSync(vault);sync.configure(null);addTearDown(sync.dispose);
   return(vault,sync,MusicStatusService(vault,sync));
 }
 List<MusicTrack> tracks(VaultController vault)=>loadMusicLibrary(vault.index.documents,vault.index.notes);
 void main(){
+
+  test('partial music batch retry changes only the remaining metadata',()async{
+    final (vault,sync,service)=await fixture();
+    sync.failAt=2;
+    final result=await service.record(selected:tracks(vault),downloaded:true,expectedStore:vault.store);
+    expect(result.completed.length,1);
+    expect(result.remaining.length,2);
+    expect(result.error,isNotNull);
+    final first=tracks(vault).singleWhere((t)=>t.id==result.completed.single);
+    final firstSource=(await vault.read(musicStatusPath(first)))!.text;
+    sync.failAt=null;
+    final retry=await service.record(selected:tracks(vault).where((t)=>result.remaining.contains(t.id)).toList(),
+      downloaded:true,expectedStore:vault.store);
+    expect(retry.remaining,isEmpty);
+    expect(tracks(vault).every((t)=>t.downloaded),isTrue);
+    expect((await vault.read(musicStatusPath(first)))!.text,firstSource);
+  });
+
   test('batch marks only selected music metadata as downloaded and avoids a duplicate status write',()async{
     final (vault,_,service)=await fixture();
     final selected=tracks(vault).where((t)=>t.id!='c').toList();

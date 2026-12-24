@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,26 @@ import 'package:pavel_vault/src/features/quick_capture/capture_routes.dart';
 import 'package:pavel_vault/src/features/quick_capture/capture_bridge.dart';
 
 void main() {
+
+  testWidgets('quick capture returns after durable local save without awaiting derived sync hooks',(tester)async{
+    final fixture=_Fixture();
+    final gate=Completer<void>();
+    fixture.sync.onVaultChanged=()=>gate.future;
+    await tester.pumpWidget(fixture.app());
+    await tester.tap(find.text('Capture'));await tester.pumpAndSettle();
+    final submit=find.widgetWithText(FilledButton,'Сохранить');
+    await tester.ensureVisible(submit);await tester.tap(submit);
+    for(var i=0;i<8;i++){await tester.pump(const Duration(milliseconds:100));}
+    final handledBeforeNetwork=fixture.handled;
+    final savedBeforeNetwork=fixture.vault.files.length;
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(savedBeforeNetwork,1);
+    expect(handledBeforeNetwork,isTrue);
+    expect(fixture.handled,isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('same profile with replaced store cannot receive an old quick capture',(tester)async{
     final fixture=_Fixture();
     await tester.pumpWidget(fixture.app());

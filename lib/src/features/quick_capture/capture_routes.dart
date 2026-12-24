@@ -400,7 +400,7 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
         }
         _savedPath=path;
         try{
-          await sync.saveNewNoteIfAbsent(path,draft.markdown,expectedStore:_originStore);
+          await sync.saveNewNoteQueued(path,draft.markdown,expectedStore:_originStore);
           if(mounted)Navigator.of(context).pop(true);
           return;
         }on NoteRevisionChanged{

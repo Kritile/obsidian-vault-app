@@ -38,32 +38,24 @@ Future<void> showBatchCare(BuildContext context, WidgetRef ref, List<ParsedNote>
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Нет однозначно идентифицированных особей')));
     return;
   }
-  final draft = await showDialog<CareBatchDraft>(
-    context: context,
-    builder: (_) => CareBatchEditor(notes: candidates),
+  final count = await showDialog<int>(
+    context: context, barrierDismissible: false,
+    builder: (_) => CareBatchEditor(notes: candidates, save: (draft) {
+      if (!current()) throw StateError('Хранилище было переключено. Запись отменена.');
+      return CareBatchService(vault, sync).record(targets: draft.targets,
+        action: draft.action, at: draft.at, expectedStore: store,
+        result: draft.result, comment: draft.comment);
+    }),
   );
-  if (draft == null || !context.mounted) return;
-  if (!current()) {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Хранилище было переключено. Запись отменена.')));
-    return;
-  }
-  try {
-    final count = await CareBatchService(vault, sync).record(targets: draft.targets,
-      action: draft.action, at: draft.at, expectedStore: store,
-      result: draft.result, comment: draft.comment);
-    if (context.mounted && current()) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Записано локально: $count особей')));
-    }
-  } catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось записать уход: $error')));
-    }
+  if (count != null && context.mounted && current()) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Записано локально: $count особей')));
   }
 }
 
 class CareBatchEditor extends StatefulWidget {
-  const CareBatchEditor({required this.notes, super.key});
+  const CareBatchEditor({required this.notes, required this.save, super.key});
   final List<ParsedNote> notes;
+  final Future<int> Function(CareBatchDraft) save;
   @override
   State<CareBatchEditor> createState() => _CareBatchEditorState();
 }
@@ -71,7 +63,8 @@ class CareBatchEditor extends StatefulWidget {
 class _CareBatchEditorState extends State<CareBatchEditor> {
   final _selected = <String>{};
   final _result = TextEditingController(), _comment = TextEditingController();
-  String? _action;
+  String? _action, _error;
+  bool _saving = false;
   DateTime _date = DateTime.now();
   @override
   void dispose() {
@@ -88,8 +81,25 @@ class _CareBatchEditorState extends State<CareBatchEditor> {
     }
   }
 
+  Future<void> _submit() async {
+    if (_saving || _action == null || _selected.isEmpty) return;
+    final targets = [
+      for (final note in widget.notes)
+        if (_selected.contains(note.document.path))
+          (path: note.document.path, id: lifeText(note.frontmatter['id'])),
+    ];
+    setState(() { _saving = true; _error = null; });
+    try {
+      final count = await widget.save(CareBatchDraft(targets:targets,action:_action!,at:_date,
+        result:_result.text,comment:_comment.text));
+      if (mounted) { setState(() => _saving=false); Navigator.pop(context,count); }
+    } catch (error) {
+      if(mounted)setState((){_saving=false;_error=error.toString();});
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => PopScope(canPop: !_saving, child: AlertDialog(
     title: const Text('Групповой уход'),
     content: SizedBox(
       width: 440,
@@ -110,7 +120,7 @@ class _CareBatchEditorState extends State<CareBatchEditor> {
               dense: true,
               controlAffinity: ListTileControlAffinity.leading,
               value: _selected.contains(note.document.path),
-              onChanged: (value) => setState(() {
+              onChanged: _saving ? null : (value) => setState(() {
                 if (value == true) {
                   _selected.add(note.document.path);
                 } else {
@@ -124,32 +134,25 @@ class _CareBatchEditorState extends State<CareBatchEditor> {
             initialValue: _action,
             decoration: const InputDecoration(labelText: 'Действие'),
             items: [for (final action in careActions) DropdownMenuItem(value: action, child: Text(action, overflow: TextOverflow.ellipsis))],
-            onChanged: (value) => setState(() => _action = value),
+            onChanged: _saving ? null : (value) => setState(() => _action = value),
           ),
           const SizedBox(height: 8),
-          OutlinedButton.icon(onPressed: _pickDate, icon: const Icon(Icons.calendar_today), label: Text(lifeDay(_date))),
-          TextField(controller: _result, decoration: const InputDecoration(labelText: 'Результат / корм / способ')),
+          OutlinedButton.icon(onPressed: _saving ? null : _pickDate, icon: const Icon(Icons.calendar_today), label: Text(lifeDay(_date))),
+          TextField(controller: _result, enabled: !_saving, decoration: const InputDecoration(labelText: 'Результат / корм / способ')),
           const SizedBox(height: 6),
-          TextField(controller: _comment, maxLines: 2, decoration: const InputDecoration(labelText: 'Общий комментарий')),
+          TextField(controller: _comment, enabled: !_saving, maxLines: 2, decoration: const InputDecoration(labelText: 'Общий комментарий')),
+          if (_error != null) Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
         ],
       )),
     ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+      TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Отмена')),
       FilledButton(
-        onPressed: _action == null || _selected.isEmpty ? null : () {
-          final targets = [
-            for (final note in widget.notes)
-              if (_selected.contains(note.document.path))
-                (path: note.document.path, id: lifeText(note.frontmatter['id'])),
-          ];
-          Navigator.pop(context, CareBatchDraft(targets: targets, action: _action!, at: _date,
-            result: _result.text, comment: _comment.text));
-        },
-        child: const Text('Записать уход'),
+        onPressed: _saving || _action == null || _selected.isEmpty ? null : _submit,
+        child: Text(_saving ? 'Сохранение…' : 'Записать уход'),
       ),
     ],
-  );
+  ));
 }
 
 class CollectionActionDetails {
@@ -159,7 +162,8 @@ class CollectionActionDetails {
 }
 
 class CollectionActionEditor extends StatefulWidget {
-  const CollectionActionEditor({required this.title,required this.action,required this.showResult,super.key});
+  const CollectionActionEditor({required this.title,required this.action,required this.showResult,required this.save,super.key});
+  final Future<void> Function(CollectionActionDetails) save;
   final String title,action;
   final bool showResult;
   @override
@@ -169,6 +173,8 @@ class CollectionActionEditor extends StatefulWidget {
 class _CollectionActionEditorState extends State<CollectionActionEditor> {
   final _memo=TextEditingController(),_result=TextEditingController();
   DateTime _date=DateTime.now();
+  bool _saving=false;
+  String? _error;
   @override
   void dispose(){
     _memo.dispose();_result.dispose();super.dispose();
@@ -179,20 +185,29 @@ class _CollectionActionEditorState extends State<CollectionActionEditor> {
       setState(()=>_date=DateTime(day.year,day.month,day.day,_date.hour,_date.minute));
     }
   }
+  Future<void> _submit() async {
+    if(_saving)return;
+    setState((){_saving=true;_error=null;});
+    try{
+      await widget.save(CollectionActionDetails(at:_date,result:_result.text,comment:_memo.text));
+      if(mounted){setState(()=>_saving=false);Navigator.pop(context,true);}
+    }catch(error){if(mounted)setState((){_saving=false;_error=error.toString();});}
+  }
   @override
-  Widget build(BuildContext context)=>AlertDialog(
+  Widget build(BuildContext context)=>PopScope(canPop:!_saving,child:AlertDialog(
     title:Text(widget.action),
     content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
       Text(widget.title),
       const SizedBox(height:12),
-      OutlinedButton.icon(onPressed:_pickDate,icon:const Icon(Icons.calendar_today),label:Text(lifeDay(_date))),
-      if(widget.showResult)TextField(controller:_result,decoration:const InputDecoration(labelText:'Результат / корм / способ')),
+      OutlinedButton.icon(onPressed:_saving?null:_pickDate,icon:const Icon(Icons.calendar_today),label:Text(lifeDay(_date))),
+      if(widget.showResult)TextField(controller:_result,enabled:!_saving,decoration:const InputDecoration(labelText:'Результат / корм / способ')),
       const SizedBox(height:8),
-      TextField(controller:_memo,maxLines:3,decoration:const InputDecoration(labelText:'Комментарий')),
+      TextField(controller:_memo,enabled:!_saving,maxLines:3,decoration:const InputDecoration(labelText:'Комментарий')),
+      if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
     ])),
     actions:[
-      TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Отмена')),
-      FilledButton(onPressed:()=>Navigator.pop(context,CollectionActionDetails(at:_date,result:_result.text,comment:_memo.text)),child:const Text('Записать')),
+      TextButton(onPressed:_saving?null:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:_saving?null:_submit,child:Text(_saving?'Сохранение…':'Записать')),
     ],
-  );
+  ));
 }

@@ -275,6 +275,12 @@ class SyncController extends ChangeNotifier {
 
   /// Persist local bytes and the outgoing intent before returning. Network
   /// delivery continues separately, including when WebDAV is slow/offline.
+  Future<String> saveEditedNoteQueued(String path, String source, {
+    required String expectedHash,
+    required EncryptedObjectStore expectedStore,
+  }) async => (await _saveNote(path, source, expectedHash: expectedHash,
+      expectedStore: expectedStore, queueOnly: true))!;
+
   Future<String> saveNewNoteQueued(String path, String source, {
     required EncryptedObjectStore expectedStore,
   }) async => (await _saveNote(path, source, expectedStore: expectedStore, queueOnly: true))!;

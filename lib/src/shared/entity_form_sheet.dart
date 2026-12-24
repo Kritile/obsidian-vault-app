@@ -5,6 +5,14 @@ import '../app/providers.dart';
 import '../core/vault/native_entity.dart';
 
 Future<void> showCreateEntityPicker(BuildContext context, WidgetRef ref) async {
+  final vault = ref.read(vaultControllerProvider);
+  final session = ref.read(sessionControllerProvider);
+  if (!vault.ready || session.locked || session.busy) return;
+  final store = vault.store;
+  final profile = session.activeProfileId;
+  final service = ref.read(nativeEntityServiceProvider);
+  bool current() => context.mounted && vault.ready && identical(vault.store,store) &&
+      !session.locked && !session.busy && session.activeProfileId == profile;
   final definition = await showModalBottomSheet<NativeEntityDefinition>(
     context: context,
     showDragHandle: true,
@@ -26,26 +34,18 @@ Future<void> showCreateEntityPicker(BuildContext context, WidgetRef ref) async {
       ),
     ),
   );
-  if (definition == null || !context.mounted) return;
-  final values = await Navigator.of(context).push<Map<String, Object?>>(
-    MaterialPageRoute(builder: (_) => EntityFormScreen(definition: definition)),
+  if (definition == null || !context.mounted || !current()) return;
+  final path = await Navigator.of(context).push<String>(
+    MaterialPageRoute(builder: (_) => EntityFormScreen(
+      definition: definition,
+      save: (values) {
+        if (!current()) throw StateError('Хранилище было переключено. Откройте форму заново.');
+        return service.create(definition.kind, values, expectedStore: store);
+      },
+    )),
   );
-  if (values == null || !context.mounted) return;
-  try {
-    final path = await ref
-        .read(nativeEntityServiceProvider)
-        .create(definition.kind, values);
-    if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Создано: $path')));
-    }
-  } catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('$error')));
-    }
+  if (path != null && context.mounted && current()) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Создано локально: $path')));
   }
 }
 
@@ -59,8 +59,9 @@ IconData entityKindIcon(NativeEntityKind kind) => switch (kind) {
 };
 
 class EntityFormScreen extends StatefulWidget {
-  const EntityFormScreen({required this.definition, super.key});
+  const EntityFormScreen({required this.definition, required this.save, super.key});
   final NativeEntityDefinition definition;
+  final Future<String> Function(Map<String, Object?> values) save;
   @override
   State<EntityFormScreen> createState() => _EntityFormScreenState();
 }
@@ -69,6 +70,7 @@ class _EntityFormScreenState extends State<EntityFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final Map<String, TextEditingController> _controllers = {};
   final Map<String, Object?> _values = {};
+  bool _saving = false;
 
   @override
   void initState() {
@@ -95,7 +97,7 @@ class _EntityFormScreenState extends State<EntityFormScreen> {
   @override
   Widget build(BuildContext context) {
     final narrow = MediaQuery.sizeOf(context).width < 380;
-    return Scaffold(
+    return PopScope(canPop: !_saving, child: Scaffold(
       appBar: AppBar(title: Text('Новая запись · ${widget.definition.label}')),
       body: Form(
         key: _formKey,
@@ -114,8 +116,8 @@ class _EntityFormScreenState extends State<EntityFormScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: _submit,
-                      icon: const Icon(Icons.save_outlined),
+                      onPressed: _saving ? null : _submit,
+                      icon: _saving ? const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)) : const Icon(Icons.save_outlined),
                       label: const Padding(
                         padding: EdgeInsets.symmetric(vertical: 12),
                         child: Text('Создать'),
@@ -128,7 +130,7 @@ class _EntityFormScreenState extends State<EntityFormScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   Widget _field(EntityFieldDefinition field) {
@@ -137,7 +139,7 @@ class _EntityFormScreenState extends State<EntityFormScreen> {
         contentPadding: const EdgeInsets.symmetric(horizontal: 4),
         title: Text(field.label),
         value: _values[field.key] as bool? ?? false,
-        onChanged: (value) => setState(() => _values[field.key] = value),
+        onChanged: _saving ? null : (value) => setState(() => _values[field.key] = value),
       );
     }
     if (field.type == EntityFieldType.choice) {
@@ -149,11 +151,12 @@ class _EntityFormScreenState extends State<EntityFormScreen> {
               (option) => DropdownMenuItem(value: option, child: Text(option)),
             )
             .toList(growable: false),
-        onChanged: (value) => _values[field.key] = value,
+        onChanged: _saving ? null : (value) => _values[field.key] = value,
       );
     }
     return TextFormField(
       controller: _controllers[field.key],
+      enabled: !_saving,
       minLines: field.type == EntityFieldType.multiline ? 4 : 1,
       maxLines: field.type == EntityFieldType.multiline ? 10 : 1,
       keyboardType: field.type == EntityFieldType.number
@@ -172,8 +175,9 @@ class _EntityFormScreenState extends State<EntityFormScreen> {
     );
   }
 
-  void _submit() {
-    if (!_formKey.currentState!.validate()) return;
+  Future<void> _submit() async {
+    if (_saving || !_formKey.currentState!.validate()) return;
+    setState(() => _saving = true);
     for (final entry in _controllers.entries) {
       final field = widget.definition.fields.firstWhere(
         (item) => item.key == entry.key,
@@ -190,7 +194,16 @@ class _EntityFormScreenState extends State<EntityFormScreen> {
         _ => raw,
       };
     }
-    Navigator.pop(context, Map<String, Object?>.from(_values));
+    try {
+      final path = await widget.save(Map<String,Object?>.from(_values));
+      if (!mounted) return;
+      setState(() => _saving = false);
+      Navigator.pop(context, path);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось сохранить: $error')));
+    }
   }
 }
 

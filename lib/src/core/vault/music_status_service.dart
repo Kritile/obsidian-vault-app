@@ -63,7 +63,7 @@ class MusicStatusService {
     }else{
       final hash=old.contentHash??base64UrlEncode((await Sha256().hash(old.bytes)).bytes);
       if(!_current(store))throw StateError('Хранилище было переключено');
-      await sync.saveEditedNote(path,source,expectedHash:hash,expectedStore:store);
+      await sync.saveEditedNoteQueued(path,source,expectedHash:hash,expectedStore:store);
     }
   }
 

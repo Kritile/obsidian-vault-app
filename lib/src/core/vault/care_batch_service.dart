@@ -60,7 +60,7 @@ class CareBatchService {
     }
     final hash = old.contentHash ?? base64UrlEncode((await Sha256().hash(old.bytes)).bytes);
     requireWorkspace();
-    await sync.saveEditedNote(careJournalPath, source, expectedHash: hash, expectedStore: expectedStore);
+    await sync.saveEditedNoteQueued(careJournalPath, source, expectedHash: hash, expectedStore: expectedStore);
     return selected.length;
   }
 }
