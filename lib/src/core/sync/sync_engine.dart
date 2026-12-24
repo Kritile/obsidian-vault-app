@@ -348,13 +348,14 @@ class SyncEngine {
     unawaited(operation.future.then<void>((_) {}, onError: (_, _) {}));
   }
 
-  Future<void> retryPending({bool automatic = false}) async {
+  Future<void> retryPending({bool automatic = false,DateTime? now}) async {
     if (_closed) return;
     await _loadOutbox();
+    final currentTime=(now??DateTime.now()).toUtc();
     for (final entry in [..._outbox.values]) {
       if (_closed) return;
       if (entry.state != SyncQueueState.error ||
-          automatic && !entry.retryable) {
+          automatic && !entry.automaticRetryDue(currentTime)) {
         continue;
       }
       await retry(entry.path);

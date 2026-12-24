@@ -11,6 +11,7 @@ import '../../shared/page_scaffold.dart';
 import '../../shared/cached_vault_image.dart';
 import 'note_screen.dart';
 import 'attachment_batch_pin_dialog.dart';
+import 'attachment_inspector_screen.dart';
 
 class VaultBrowserScreen extends ConsumerStatefulWidget {
   const VaultBrowserScreen({super.key});
@@ -554,9 +555,9 @@ class _FileCard extends ConsumerWidget {
         !sync.busy;
     return Card(
       child: InkWell(
-        onTap: file.remoteOnly && selectable
-            ? () => _act(context, ref, _OfflineFileAction.download)
-            : null,
+        onTap: file.remoteOnly
+            ? (selectable?()=>_act(context,ref,_OfflineFileAction.download):null)
+            : ()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>AttachmentInspectorScreen(file:file))),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(

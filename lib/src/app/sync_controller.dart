@@ -630,8 +630,8 @@ class SyncController extends ChangeNotifier {
 
   Future<void> retry(String path) => _engine?.retry(path) ?? Future.value();
 
-  Future<void> retryPending() =>
-      _engine?.retryPending(automatic: true) ?? Future.value();
+  Future<void> retryPending({bool automatic=false}) =>
+      _engine?.retryPending(automatic:automatic) ?? Future.value();
 
   Future<void> recoverCacheFromWebDav() async {
     final profile = activeProfile;
