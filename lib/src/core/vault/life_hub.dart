@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'vault_models.dart';
+import 'reading_progress.dart';
 
 const careJournalPath = 'Areas/Паукообразные/Журнал ухода.md';
 const actionJournalFolder = 'Resources/Журнал действий';
@@ -546,6 +547,8 @@ List<LifeEvent> lifeHistory(
     if (type == 'vault-action') {
       final target = lifeText(f['target_path']);
       if (lifeExcluded(target, excluded)) continue;
+      final progress = f['action'] == readingProgressAction ? parseReadingProgress(n) : null;
+      if (f['action'] == readingProgressAction && progress == null) continue;
       final day = lifeText(f['day']);
       final created = lifeText(f['created']);
       final when =
@@ -556,7 +559,7 @@ List<LifeEvent> lifeHistory(
           '${lifeText(f['action'])} · ${lifeText(f['target_title'])}',
           target,
           when,
-          lifeText(f['comment']),
+          progress == null ? lifeText(f['comment']) : readingProgressDetail(progress),
         ),
       );
       continue;

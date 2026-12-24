@@ -4,6 +4,8 @@ import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
 import '../../core/vault/care_overview.dart';
 import '../../core/vault/care_check_plan.dart';
+import '../../core/vault/reading_progress.dart';
+import 'book_progress_dialog.dart';
 import 'care_check_dialog.dart';
 import '../../core/vault/vault_models.dart';
 import '../../shared/app_motion.dart';
@@ -274,6 +276,7 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
         events = lifeHistory(idx.notes),
         motion = ref.watch(settingsControllerProvider).motionPreference;
     final all = idx.notes.where(s.includes).toList();
+    final reading = s.key == 'books' ? latestReadingProgress(idx.notes, DateTime.now()) : const <String,ReadingProgressRecord>{};
     final paths = all.map((n) => n.document.path).toSet();
     final journal = events
         .where(
@@ -474,6 +477,7 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                       itemCount: shown.length,
                       itemBuilder: (context, i) {
                         final n = shown[i];
+                        final progress = reading[n.document.path];
                         final last = journal
                             .where((e) => e.path == n.document.path)
                             .firstOrNull;
@@ -578,6 +582,14 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                                       ],
                                     ),
                                   ),
+                                  if (progress != null) ...[
+                                    const SizedBox(height: 8),
+                                    Text(progress.totalPages == null ? 'Стр. ${progress.currentPage}' : 'Стр. ${progress.currentPage} / ${progress.totalPages}'),
+                                    if (!compact && progress.fraction != null) ...[
+                                      const SizedBox(height: 4),
+                                      LinearProgressIndicator(value: progress.fraction),
+                                    ],
+                                  ],
                                   if (!compact) ...[
                                     const SizedBox(height: 9),
                                     Wrap(
@@ -622,6 +634,12 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                                                   s,
                                                   n,
                                                 ),
+                                          ),
+                                        if (s.key == 'books')
+                                          OutlinedButton.icon(
+                                            icon: const Icon(Icons.auto_stories_outlined),
+                                            label: const Text('Страницы'),
+                                            onPressed: () => showBookProgress(context,ref,n,progress),
                                           ),
                                         if (canQr)
                                           OutlinedButton.icon(
