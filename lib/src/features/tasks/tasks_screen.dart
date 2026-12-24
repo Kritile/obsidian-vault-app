@@ -164,12 +164,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       (task.due!=null&&taskDay(task.due!)==day)).toList();
     return LayoutBuilder(
       builder: (context, constraints) {
-        final calendar = CalendarDatePicker(
-          initialDate: _calendarDay,
-          firstDate: DateTime(2000),
-          lastDate: DateTime(2100),
-          onDateChanged: (value) => setState(() => _calendarDay = value),
-        );
+        final calendar=constraints.maxWidth<330
+          ? _CompactTaskCalendar(selected:_calendarDay,onSelected:(value)=>setState(()=>_calendarDay=value),
+              taskDays:{for(final task in controller.tasks)...[task.scheduled,task.due].whereType<DateTime>().map(taskDay)})
+          : CalendarDatePicker(initialDate:_calendarDay,firstDate:DateTime(2000),lastDate:DateTime(2100),
+              onDateChanged:(value)=>setState(()=>_calendarDay=value));
         final list = ListView(
           padding: const EdgeInsets.all(10),
           children: [
@@ -401,6 +400,63 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   void _open(ParsedNote note) => Navigator.of(
     context,
   ).push(MaterialPageRoute(builder: (_) => NoteScreen(note: note)));
+}
+
+class _CompactTaskCalendar extends StatefulWidget {
+  const _CompactTaskCalendar({required this.selected,required this.onSelected,required this.taskDays});
+  final DateTime selected;
+  final ValueChanged<DateTime> onSelected;
+  final Set<DateTime> taskDays;
+  @override State<_CompactTaskCalendar> createState()=>_CompactTaskCalendarState();
+}
+class _CompactTaskCalendarState extends State<_CompactTaskCalendar> {
+  late DateTime _month=DateTime(widget.selected.year,widget.selected.month);
+  @override
+  void didUpdateWidget(covariant _CompactTaskCalendar oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(taskDay(oldWidget.selected)!=taskDay(widget.selected))_month=DateTime(widget.selected.year,widget.selected.month);
+  }
+  void _shift(int value)=>setState(()=>_month=DateTime(_month.year,_month.month+value));
+  @override
+  Widget build(BuildContext context){
+    final days=DateTime(_month.year,_month.month+1,0).day;
+    final start=_month.weekday-1;
+    final selected=taskDay(widget.selected),colors=Theme.of(context).colorScheme;
+    return Padding(padding:const EdgeInsets.symmetric(horizontal:10),child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Row(children:[
+        IconButton(tooltip:'Предыдущий месяц',constraints:const BoxConstraints.tightFor(width:34,height:36),padding:EdgeInsets.zero,
+          onPressed:_month.year>2000||_month.month>1?()=>_shift(-1):null,icon:const Icon(Icons.chevron_left)),
+        Expanded(child:Text(DateFormat('MMMM yyyy','ru').format(_month),textAlign:TextAlign.center,maxLines:1,overflow:TextOverflow.ellipsis)),
+        IconButton(tooltip:'Следующий месяц',constraints:const BoxConstraints.tightFor(width:34,height:36),padding:EdgeInsets.zero,
+          onPressed:_month.year<2100||_month.month<12?()=>_shift(1):null,icon:const Icon(Icons.chevron_right)),
+      ]),
+      Row(children:const [for(final label in ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])
+        Expanded(child:Text(label,textAlign:TextAlign.center,style:TextStyle(fontSize:11)))]),
+      GridView.count(crossAxisCount:7,shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),
+        childAspectRatio:1.15,crossAxisSpacing:2,mainAxisSpacing:2,children:[
+          for(var i=0;i<start;i++)const SizedBox(),
+          for(var i=1;i<=days;i++)
+            Builder(builder:(context){
+              final day=DateTime(_month.year,_month.month,i);
+              final active=day==selected,hasTask=widget.taskDays.contains(day);
+              final foreground=active?colors.onPrimaryContainer:colors.onSurface;
+              return Semantics(label:DateFormat('d MMMM yyyy','ru').format(day),selected:active,button:true,
+                value:hasTask?'Есть задачи':null,
+                child:Material(color:active?colors.primaryContainer:Colors.transparent,
+                  borderRadius:BorderRadius.circular(7),
+                  child:InkWell(key:ValueKey('task-calendar-day:${DateFormat('yyyy-MM-dd').format(day)}'),
+                    borderRadius:BorderRadius.circular(7),onTap:()=>widget.onSelected(day),
+                    child:Stack(alignment:Alignment.center,children:[
+                      Text('$i',style:TextStyle(fontSize:12,color:foreground)),
+                      if(hasTask)Positioned(bottom:2,child:Container(width:4,height:4,decoration:BoxDecoration(
+                        color:active?colors.onPrimaryContainer:colors.primary,shape:BoxShape.circle))),
+                    ]),
+                  ),
+                ));
+            }),
+        ]),
+    ]));
+  }
 }
 
 /// Column identifiers are stable. Clearing a label is an error, not an

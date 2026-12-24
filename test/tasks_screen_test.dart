@@ -46,10 +46,12 @@ void main() {
     tester.widget<SegmentedButton<String>>(find.byType(SegmentedButton<String>)).onSelectionChanged!({'calendar'});
     await tester.pumpAndSettle();
     expect(find.text('Deadline'),findsOneWidget);
+    final scrollable=find.ancestor(of:find.text('Deadline'),matching:find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.text('Same day'),120,scrollable:scrollable);
     expect(find.text('Same day'),findsOneWidget);
     expect(find.textContaining('Срок:'),findsWidgets);
     expect(find.textContaining('План:'),findsWidgets);
-    tester.widget<CalendarDatePicker>(find.byType(CalendarDatePicker)).onDateChanged(now.subtract(const Duration(days:1)));
+    await tester.tap(find.byKey(ValueKey('task-calendar-day:$yesterday')));
     await tester.pumpAndSettle();
     expect(find.text('Deadline'),findsOneWidget);
     expect(find.text('Same day'),findsNothing);
