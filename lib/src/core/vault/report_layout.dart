@@ -208,11 +208,13 @@ class ReportBlockDefinition {
 }
 
 class ReportLayoutConfig {
-  const ReportLayoutConfig({required this.blocks, this.version = 2});
+  const ReportLayoutConfig({required this.blocks, this.version = 2, this.deleted = const {}, this.orderUpdatedAt});
 
   static const path = '.pavel-vault/reports-layout.v1.json';
   final int version;
   final List<ReportBlockDefinition> blocks;
+  final Map<String,DateTime> deleted;
+  final DateTime? orderUpdatedAt;
 
   static ReportLayoutConfig defaults() => ReportLayoutConfig(
     blocks: const [
