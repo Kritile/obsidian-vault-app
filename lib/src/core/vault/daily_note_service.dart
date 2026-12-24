@@ -75,6 +75,18 @@ final class DailyNoteService extends VaultCreationService {
     EncryptedObjectStore? expectedStore,
     void Function()? ensureAvailable,
   }) async {
+    steps = _integerMetric(steps, 'Шаги');
+    calories = _integerMetric(calories, 'Калории');
+    final normalizedSleep = sleep.trim().replaceAll(',', '.');
+    if (normalizedSleep.isNotEmpty) {
+      final hours = double.tryParse(normalizedSleep);
+      if (hours == null || !hours.isFinite || hours < 0 || hours > 24) {
+        throw ArgumentError('Укажите длительность сна от 0 до 24 часов');
+      }
+      sleep = hours.toString();
+    } else {
+      sleep = '';
+    }
     final store = _store(expectedStore);
     final path = _path(date);
     if (await vault.read(path) != null) {
@@ -114,6 +126,16 @@ final class DailyNoteService extends VaultCreationService {
     ensureAvailable?.call();
     await sync.saveNewNoteIfAbsent(path,source,expectedStore:store);
     return path;
+  }
+
+  String _integerMetric(String value, String label) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return '';
+    final number = int.tryParse(trimmed);
+    if (number == null || number < 0) {
+      throw ArgumentError('$label: укажите неотрицательное целое число');
+    }
+    return number.toString();
   }
 
   String _path(DateTime date) =>
