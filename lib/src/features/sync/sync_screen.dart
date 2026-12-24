@@ -62,7 +62,17 @@ class SyncScreen extends ConsumerWidget {
           ),
           if(controller.recentSyncRuns.isNotEmpty)...[
             const SizedBox(height:12),
-            _SyncRunHistory(runs:controller.recentSyncRuns),
+            _SyncRunHistory(runs:controller.recentSyncRuns,onClear:controller.busy||controller.fullSyncActive?null:()async{
+              final profile=controller.activeProfile?.id;
+              final confirmed=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+                title:const Text('Очистить диагностику?'),
+                content:const Text('Будут удалены только локальные результаты попыток синхронизации, не заметки и не очередь.'),
+                actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Отмена')),
+                  FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Очистить'))]));
+              if(confirmed!=true||!context.mounted||controller.activeProfile?.id!=profile)return;
+              try {await controller.clearRunHistory();}
+              catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Не удалось очистить диагностику')));}
+            }),
           ],
           const SizedBox(height: 18),
           Row(
@@ -301,22 +311,24 @@ class _ConflictDialogState extends State<_ConflictDialog> {
 }
 
 class _SyncRunHistory extends StatelessWidget {
-  const _SyncRunHistory({required this.runs});
+  const _SyncRunHistory({required this.runs,required this.onClear});
   final List<SyncRunSummary> runs;
+  final VoidCallback? onClear;
   @override
   Widget build(BuildContext context)=>Card(child:ExpansionTile(
     leading:const Icon(Icons.monitor_heart_outlined),
     title:const Text('Диагностика попыток'),
-    subtitle:Text('${runs.first.outcomeLabel} · ${(runs.first.elapsed.inMilliseconds/1000).toStringAsFixed(1)} сек. · текущий сеанс'),
+    subtitle:Text('${runs.first.outcomeLabel} · ${(runs.first.elapsed.inMilliseconds/1000).toStringAsFixed(1)} сек. · на этом устройстве'),
     children:[
-      for(final run in runs.take(5))
+      for(final run in runs)
         Padding(padding:const EdgeInsets.fromLTRB(12,4,12,8),child:Column(
           crossAxisAlignment:CrossAxisAlignment.stretch,children:[
             SelectableText(run.safeText,style:Theme.of(context).textTheme.bodySmall),
             SyncDiagnosticCopy(summary:run),
-            if(!identical(run,runs.take(5).last))const Divider(),
+            if(!identical(run,runs.last))const Divider(),
           ],
         )),
+      TextButton.icon(onPressed:onClear,icon:const Icon(Icons.delete_outline),label:const Text('Очистить локальную диагностику')),
     ],
   ));
 }
