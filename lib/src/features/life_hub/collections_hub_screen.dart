@@ -162,13 +162,15 @@ class _CollectionsHubState extends ConsumerState<CollectionsHubScreen>{
     final needle=_query.trim().toLowerCase().replaceAll('ё','е');
     final shown=tiles.where((tile)=>(!_onlyPopulated||tile.count>0)&&
       tile.name.toLowerCase().replaceAll('ё','е').contains(needle)).toList();
-    if(_recentFirst)shown.sort((a,b){
-      final first=a.last,second=b.last;
-      if(first==null)return second==null?a.name.compareTo(b.name):1;
-      if(second==null)return -1;
-      final order=second.compareTo(first);
-      return order==0?a.name.compareTo(b.name):order;
-    });
+    if(_recentFirst) {
+      shown.sort((a,b){
+        final first=a.last,second=b.last;
+        if(first==null)return second==null?a.name.compareTo(b.name):1;
+        if(second==null)return -1;
+        final order=second.compareTo(first);
+        return order==0?a.name.compareTo(b.name):order;
+      });
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('Личные коллекции'),
