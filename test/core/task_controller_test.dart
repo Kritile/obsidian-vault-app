@@ -14,6 +14,41 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 void main() {
+  test('task status change preserves a newer local body edit instead of saving stale snapshot', () async {
+    final fixture=await _Fixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.vault.saveLocal('Tasks/Stale.md',_task(id:'stale',title:'Task'));
+    final stale=fixture.task('stale');
+    await fixture.vault.saveLocal('Tasks/Stale.md',_task(id:'stale',title:'Task')+'\nNewer body edit');
+    await fixture.controller.setStatusId(stale,'in-progress');
+    final latest=fixture.task('stale');
+    expect(latest.note.document.text,contains('Newer body edit'));
+    expect(latest.statusId,'in-progress');
+  });
+
+  test('task replaced under same path cannot be mutated through stale id', () async {
+    final fixture=await _Fixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.vault.saveLocal('Tasks/Reused.md',_task(id:'old',title:'Old'));
+    final stale=fixture.task('old');
+    await fixture.vault.saveLocal('Tasks/Reused.md',_task(id:'replacement',title:'Replacement'));
+    await expectLater(fixture.controller.setDate(stale,DateTime(2026,12,24)),throwsStateError);
+    expect(fixture.task('replacement').due,isNull);
+    expect(fixture.controller.tasks.single.id,'replacement');
+  });
+
+  test('task snapshot from prior vault cannot mutate identical path and id in another vault', () async {
+    final fixture=await _Fixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.vault.saveLocal('Tasks/Same.md',_task(id:'same',title:'First'));
+    final stale=fixture.task('same');
+    await fixture.vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:Directory('${fixture.root.path}/second')));
+    await fixture.vault.saveLocal('Tasks/Same.md',_task(id:'same',title:'Second'));
+    await expectLater(fixture.controller.setComplete(stale,true),throwsStateError);
+    expect(fixture.task('same').title,'Second');
+    expect(fixture.task('same').completed,isFalse);
+  });
+
   test(
     'done status uses dependency checks and creates next occurrence',
     () async {
