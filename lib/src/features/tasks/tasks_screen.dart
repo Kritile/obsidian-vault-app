@@ -224,8 +224,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         .where((task) => task.project == selected)
         .toList();
     final columns = _kanbanColumns(projectNote).toList();
-    final available=MediaQuery.sizeOf(context).width;
-    final columnWidth=available<330?(available-24).clamp(170.0,290.0).toDouble():290.0;
     final known = columns.map((column) => column.id).toSet();
     for (final status in tasks.map((task) => task.statusId).toSet()) {
       if (!known.contains(status)) columns.add((id:status,title:'Статус: $status'));
@@ -262,7 +260,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         ),
         const SizedBox(height: 10),
         Expanded(
-          child: ListView(
+          child:LayoutBuilder(builder:(context,constraints){
+            final columnWidth=constraints.maxWidth<330?(constraints.maxWidth-24).clamp(120.0,290.0).toDouble():290.0;
+            return ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
             children: [
@@ -313,7 +313,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   ),
                 ),
             ],
-          ),
+          );}),
         ),
       ],
     );
