@@ -51,6 +51,8 @@ class SyncEngine {
   final Map<String, _FileQueueEntry> _pendingFiles = {};
   String? _activeFilePath;
   final Map<String, SyncQueueEntry> _outbox = {};
+  int _outboxQuarantineCount=0;
+  int get outboxQuarantineCount=>_outboxQuarantineCount;
   Future<void>? _outboxLoad;
   Future<void> _outboxWrite = Future.value();
   bool _draining = false;
@@ -629,34 +631,47 @@ class SyncEngine {
   }
 
   Future<void> _readOutbox() async {
-    final bytes = await _store.read(_outboxKey);
-    if (bytes == null) {
-      _emitQueue();
-      return;
-    }
-    try {
-      final values = jsonDecode(utf8.decode(bytes)) as List<Object?>;
-      for (final value in values) {
-        try {
-          final item = SyncQueueEntry.fromJson(
-            Map<String, Object?>.from(value! as Map),
-          );
-          if (isInternalVaultStoreKey(item.path) ||
-              (item.destinationPath != null &&
-                  isInternalVaultStoreKey(item.destinationPath!))) {
-            continue;
+    try{
+      _outboxQuarantineCount=(await _store.keys()).where((key)=>key.startsWith(syncOutboxQuarantinePrefix)).length;
+    }catch(_){ /* metadata count is best-effort, never hides the active queue */ }
+    final bytes=await _store.read(_outboxKey);
+    if(bytes==null){_emitQueue();return;}
+    var malformed=false;
+    try{
+      final values=jsonDecode(utf8.decode(bytes)) as List<Object?>;
+      for(final value in values){
+        try{
+          final item=SyncQueueEntry.fromJson(Map<String,Object?>.from(value! as Map));
+          final destination=item.destinationPath;
+          if(!AttachmentPolicy.safePath(item.path)||isInternalVaultStoreKey(item.path)||
+              item.attempts<0||
+              item.kind==SyncOperationKind.move&&(destination==null||!AttachmentPolicy.safePath(destination)||isInternalVaultStoreKey(destination))){
+            malformed=true;continue;
           }
           // A new in-memory request supersedes only its own historical path.
-          _outbox.putIfAbsent(item.path, () => item.state == SyncQueueState.sending
-              ? item.copyWith(state: SyncQueueState.waiting)
-              : item);
-        } catch (error) {
-          AppLog.warning('Sync', 'Пропущена повреждённая запись outbox: $error');
+          _outbox.putIfAbsent(item.path,()=>item.state==SyncQueueState.sending
+            ?item.copyWith(state:SyncQueueState.waiting):item);
+        }catch(error){
+          malformed=true;
+          AppLog.warning('Sync','Повреждённая запись очереди: ${error.runtimeType}');
         }
       }
-    } catch (error) {
-      // Do not discard new operations enqueued while the old file was read.
-      AppLog.warning('Sync', 'Повреждён outbox, он будет пересоздан: $error');
+    }catch(error){
+      malformed=true;
+      AppLog.warning('Sync','Повреждена очередь: ${error.runtimeType}');
+    }
+    if(malformed){
+      // Never replace an unreadable queue until its exact original bytes are
+      // protected in the same encrypted profile store. Deduplicate by content.
+      final key='$syncOutboxQuarantinePrefix${await _hash(bytes)}';
+      final existing=await _store.read(key);
+      if(existing==null){
+        await _store.write(key,bytes);
+        _outboxQuarantineCount++;
+      }else if(_outboxQuarantineCount==0){
+        _outboxQuarantineCount=1;
+      }
+      AppLog.warning('Sync','Сохранена зашифрованная резервная копия повреждённой очереди');
     }
     _emitQueue();
   }
