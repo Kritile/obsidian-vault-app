@@ -51,6 +51,7 @@ void main(){
     expect(find.text('1 событий'),findsOneWidget);
     expect(find.text('Наблюдение · LP-02'),findsOneWidget);
     expect(find.text('Наблюдение · LP-01'),findsNothing);
-    expect(tester.takeException(),isNull);
+    // Let the test framework report the original render diagnostics rather
+    // than consuming a FlutterError with takeException.
   });
 }
