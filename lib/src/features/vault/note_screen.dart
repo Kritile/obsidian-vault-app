@@ -15,6 +15,8 @@ import '../../core/vault/vault_models.dart';
 import '../../core/vault/workspace_navigation.dart';
 import 'attachment_inspector_screen.dart';
 import '../../core/editor/note_editing_controller.dart';
+import '../../core/editor/markdown_toolbar.dart';
+import '../../shared/markdown_format_toolbar.dart';
 import '../../shared/obsidian_markdown_view.dart';
 import '../reports/reports_screen.dart';
 import '../projects/project_forms.dart';
@@ -44,6 +46,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   bool _recoveredUnknownBase = false;
   final _search = TextEditingController();
   final _replacement = TextEditingController();
+  final _editorFocus = FocusNode();
   var _searching = false;
 
   TextEditingController get _source => _editor.text;
@@ -72,6 +75,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       ..dispose();
     _search.dispose();
     _replacement.dispose();
+    _editorFocus.dispose();
     super.dispose();
   }
 
@@ -160,6 +164,16 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
             children: [
               if (_searching) _buildSearchBar(),
               ?_buildSuggestions(),
+              MarkdownFormatToolbar(
+                enabled: !_saving&&!_pickingAttachment,
+                onAction: (action){
+                  final next=applyMarkdownEdit(_source.value, action);
+                  if(next!=_source.value){
+                    _source.value=next;
+                  }
+                  _editorFocus.requestFocus();
+                },
+              ),
               Expanded(
                 child: CallbackShortcuts(
                   bindings: {
@@ -181,6 +195,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
                   },
                   child: TextField(
                     controller: _source,
+                    focusNode: _editorFocus,
                     expands: true,
                     maxLines: null,
                     minLines: null,
