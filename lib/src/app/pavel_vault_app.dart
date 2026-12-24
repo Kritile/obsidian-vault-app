@@ -124,11 +124,8 @@ class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindi
   }
 
   ThemeData _theme(Brightness brightness, AppAccentPreference accent) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: appAccentColor(accent),
-      brightness: brightness,
-    );
-    return ThemeData(
+    final scheme = appColorScheme(brightness,accent);
+    final theme = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       // Route zoom/fade transitions keep the previous route in a translucent
@@ -154,6 +151,7 @@ class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindi
         ),
       ),
     );
+    return theme.copyWith(textTheme:appTextTheme(theme.textTheme,accent));
   }
 }
 
