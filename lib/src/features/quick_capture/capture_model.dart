@@ -38,10 +38,11 @@ class CaptureRequest {
 
 /// Strictly a local Obsidian note label, not a URL to be launched.
 class ObsidianQrTarget {
-  const ObsidianQrTarget(this.vault, this.file);
+  const ObsidianQrTarget(this.vault, this.file, {this.collection, this.specimenId});
 
   final String vault;
   final String file;
+  final String? collection, specimenId;
 }
 
 ObsidianQrTarget? parseObsidianQr(String raw) {

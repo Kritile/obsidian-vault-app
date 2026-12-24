@@ -211,6 +211,9 @@ String lifeNewId(DateTime now, {String prefix = ''}) =>
 String lifeUri(String vault, String path) =>
     'obsidian://open?vault=${Uri.encodeComponent(vault)}&file=${Uri.encodeComponent(path.replaceFirst(RegExp(r'\.md$', caseSensitive: false), ''))}';
 
+String lifeLabelUri(String vault, ParsedNote note, {bool stableId = false}) =>
+    lifeUri(vault, note.document.path);
+
 class LifeEvent {
   const LifeEvent({
     required this.type,
