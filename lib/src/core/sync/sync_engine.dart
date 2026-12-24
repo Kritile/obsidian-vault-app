@@ -178,7 +178,12 @@ class SyncEngine {
       return Future.error(ArgumentError('Internal vault key'));
     }
     final pending = _pendingFiles[path];
-    if (pending != null) return pending.future;
+    if (pending?.kind == SyncOperationKind.upload) return pending!.future;
+    if (_outbox[path]?.kind == SyncOperationKind.move) {
+      return Future.error(StateError('Сначала завершите перемещение заметки'));
+    }
+    // A note recreated before a queued delete starts should be uploaded.
+    if (pending != null) pending.superseded = true;
     _outbox[path] = SyncQueueEntry(
       path: path,
       state: SyncQueueState.waiting,
@@ -198,7 +203,13 @@ class SyncEngine {
       return Future.error(ArgumentError('Internal vault key'));
     }
     final pending = _pendingFiles[from];
-    if (pending != null) return pending.future;
+    if (pending?.kind == SyncOperationKind.move && pending?.destinationPath == to) {
+      return pending!.future;
+    }
+    if (_outbox[from]?.kind == SyncOperationKind.move) {
+      return Future.error(StateError('Сначала завершите предыдущее перемещение'));
+    }
+    if (pending != null) pending.superseded = true;
     _outbox[from] = SyncQueueEntry(
       path: from,
       destinationPath: to,
@@ -208,7 +219,7 @@ class SyncEngine {
     );
     _emitQueue();
     _persistQueueInBackground();
-    final operation = _FileQueueEntry(from, () => _runTrackedMove(from, to));
+    final operation = _FileQueueEntry(from, () => _runTrackedMove(from, to), kind: SyncOperationKind.move, destinationPath: to);
     _pendingFiles[from] = operation;
     _enqueue(operation);
     return operation.future;
@@ -220,7 +231,11 @@ class SyncEngine {
       return Future.error(ArgumentError('Internal vault key'));
     }
     final pending = _pendingFiles[path];
-    if (pending != null) return pending.future;
+    if (pending?.kind == SyncOperationKind.delete) return pending!.future;
+    if (_outbox[path]?.kind == SyncOperationKind.move) {
+      return Future.error(StateError('Сначала завершите перемещение заметки'));
+    }
+    if (pending != null) pending.superseded = true;
     _outbox[path] = SyncQueueEntry(
       path: path,
       kind: SyncOperationKind.delete,
@@ -229,7 +244,7 @@ class SyncEngine {
     );
     _emitQueue();
     _persistQueueInBackground();
-    final operation = _FileQueueEntry(path, () => _runTrackedDelete(path));
+    final operation = _FileQueueEntry(path, () => _runTrackedDelete(path), kind: SyncOperationKind.delete);
     _pendingFiles[path] = operation;
     _enqueue(operation);
     return operation.future;
@@ -253,6 +268,7 @@ class SyncEngine {
               : entry.kind == SyncOperationKind.delete
               ? _runTrackedDelete(entry.path)
               : _runTrackedFile(entry.path),
+          kind: entry.kind, destinationPath: entry.destinationPath,
         );
         _pendingFiles[entry.path] = operation;
         _enqueue(operation);
@@ -283,6 +299,7 @@ class SyncEngine {
           : current.kind == SyncOperationKind.delete
           ? _runTrackedDelete(path)
           : _runTrackedFile(path),
+      kind: current.kind, destinationPath: current.destinationPath,
     );
     _pendingFiles[path] = operation;
     _enqueue(operation);
@@ -371,6 +388,9 @@ class SyncEngine {
 
   Future<SyncResult> _runTrackedFile(String path) async {
     await _loadOutbox();
+    if (_outbox[path] != null && _outbox[path]!.kind != SyncOperationKind.upload) {
+      return const SyncResult(downloaded: 0, uploaded: 0, conflicts: []);
+    }
     final current =
         _outbox[path] ??
         SyncQueueEntry(
@@ -417,7 +437,10 @@ class SyncEngine {
 
   Future<SyncResult> _runTrackedMove(String from, String to) async {
     await _loadOutbox();
-    final current = _outbox[from]!;
+    final current = _outbox[from];
+    if (current == null || current.kind != SyncOperationKind.move || current.destinationPath != to) {
+      return const SyncResult(downloaded: 0, uploaded: 0, conflicts: []);
+    }
     _outbox[from] = current.copyWith(
       state: SyncQueueState.sending,
       attempts: current.attempts + 1,
@@ -472,16 +495,18 @@ class SyncEngine {
       await _store.remove(_baseKey(from));
       await _record(to, document.bytes, verified.etag, state, entry: verified);
       await _saveState(state);
-      _outbox.remove(from);
+      if (!_pendingFiles.containsKey(from)) _outbox.remove(from);
       await _saveOutbox();
       return const SyncResult(downloaded: 0, uploaded: 1, conflicts: []);
     } catch (error) {
-      _outbox[from] = _outbox[from]!.copyWith(
-        state: SyncQueueState.error,
-        error: error.toString(),
-        retryable: _isRetryable(error),
-        updatedAt: DateTime.now().toUtc(),
-      );
+      if (!_pendingFiles.containsKey(from) && _outbox[from] != null) {
+        _outbox[from] = _outbox[from]!.copyWith(
+          state: SyncQueueState.error,
+          error: error.toString(),
+          retryable: _isRetryable(error),
+          updatedAt: DateTime.now().toUtc(),
+        );
+      }
       await _saveOutbox();
       rethrow;
     }
@@ -489,7 +514,10 @@ class SyncEngine {
 
   Future<SyncResult> _runTrackedDelete(String path) async {
     await _loadOutbox();
-    final current = _outbox[path]!;
+    final current = _outbox[path];
+    if (current == null || current.kind != SyncOperationKind.delete) {
+      return const SyncResult(downloaded: 0, uploaded: 0, conflicts: []);
+    }
     _outbox[path] = current.copyWith(
       state: SyncQueueState.sending,
       attempts: current.attempts + 1,
@@ -514,16 +542,18 @@ class SyncEngine {
       state.remove(path);
       await _store.remove(_baseKey(path));
       await _saveState(state);
-      _outbox.remove(path);
+      if (!_pendingFiles.containsKey(path)) _outbox.remove(path);
       await _saveOutbox();
       return const SyncResult(downloaded: 0, uploaded: 1, conflicts: []);
     } catch (error) {
-      _outbox[path] = _outbox[path]!.copyWith(
-        state: SyncQueueState.error,
-        error: error.toString(),
-        retryable: _isRetryable(error),
-        updatedAt: DateTime.now().toUtc(),
-      );
+      if (!_pendingFiles.containsKey(path) && _outbox[path] != null) {
+        _outbox[path] = _outbox[path]!.copyWith(
+          state: SyncQueueState.error,
+          error: error.toString(),
+          retryable: _isRetryable(error),
+          updatedAt: DateTime.now().toUtc(),
+        );
+      }
       await _saveOutbox();
       rethrow;
     }
@@ -1284,10 +1314,23 @@ class _QueuedOperation<T> implements _QueueEntry {
 }
 
 final class _FileQueueEntry extends _QueuedOperation<SyncResult> {
-  _FileQueueEntry(this.path, Future<SyncResult> Function() action)
-    : super(action);
+  _FileQueueEntry(this.path, Future<SyncResult> Function() action, {
+    this.kind = SyncOperationKind.upload, this.destinationPath,
+  }) : super(action);
 
   final String path;
+  final SyncOperationKind kind;
+  final String? destinationPath;
+  bool superseded = false;
+
+  @override
+  Future<void> run() async {
+    if (superseded) {
+      _completer.complete(const SyncResult(downloaded: 0, uploaded: 0, conflicts: []));
+      return;
+    }
+    await super.run();
+  }
 }
 
 class _SyncRecord {
