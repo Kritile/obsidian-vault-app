@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:pavel_vault/src/core/markdown/obsidian_parser.dart';
@@ -107,6 +108,42 @@ calories: 620
     expect(csv,contains('"\'-source.md"'));
     expect(csv,contains('"-1.5"'));
     expect(csv,isNot(contains('"\'-1.5"')));
+  });
+
+  test('two concurrent CSV exports never overwrite existing report', () async {
+    final folder=await Directory.systemTemp.createTemp('vellum-report-csv-');
+    addTearDown(()=>folder.delete(recursive:true));
+    final prior=File('${folder.path}/report-20260701-20260731.csv');
+    await prior.writeAsString('original');
+    final service=ReportService(chooseDirectory:(_)=>Future.value(folder.path));
+    final paths=await Future.wait([
+      service.exportCsv(const [],period),
+      service.exportCsv(const [],period),
+    ]);
+    expect(await prior.readAsString(),'original');
+    expect(paths.toSet(),hasLength(2));
+    expect(paths, isNot(contains(prior.path)));
+    for(final path in paths){
+      expect(await File(path!).readAsString(),startsWith('record_type,'));
+    }
+  });
+
+  test('PDF export retains previous document and writes a new PDF', () async {
+    final folder=await Directory.systemTemp.createTemp('vellum-report-pdf-');
+    addTearDown(()=>folder.delete(recursive:true));
+    final prior=File('${folder.path}/report-20260701-20260731.pdf');
+    await prior.writeAsString('original');
+    final service=ReportService(chooseDirectory:(_)=>Future.value(folder.path));
+    final path=await service.exportPdf(const [],period,reportData:reportData());
+    expect(await prior.readAsString(),'original');
+    expect(path,isNot(prior.path));
+    expect(String.fromCharCodes((await File(path!).readAsBytes()).take(4)),'%PDF');
+  });
+
+  test('cancelled folder picker writes nothing', () async {
+    final service=ReportService(chooseDirectory:(_)=>Future.value(null));
+    expect(await service.exportCsv(const [],period),isNull);
+    expect(await service.exportPdf(const [],period),isNull);
   });
 
   test('PDF with Cyrillic and detailed metrics is generated', () async {

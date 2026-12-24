@@ -12,15 +12,19 @@ import 'spreadsheet_csv.dart';
 import 'local_pdf_fonts.dart';
 
 class ReportService {
+  ReportService({Future<String?> Function(String)? chooseDirectory})
+      : _chooseDirectory=chooseDirectory??_pickDirectory;
+  final Future<String?> Function(String) _chooseDirectory;
+  static Future<String?> _pickDirectory(String title)=>
+      FilePicker.platform.getDirectoryPath(dialogTitle:title);
+
   Future<String?> exportCsv(
     List<WorkEntry> entries,
     ReportPeriod period, {
     List<ParsedNote> trainings = const [],
     PeriodReportData? reportData,
   }) async {
-    final folder = await FilePicker.platform.getDirectoryPath(
-      dialogTitle: 'Папка для CSV-отчёта',
-    );
+    final folder = await _chooseDirectory('Папка для CSV-отчёта');
     if (folder == null) return null;
     final file = File(
       '$folder/report-${_compactDate(period.start)}-${_compactDate(period.end)}.csv',
@@ -203,9 +207,7 @@ class ReportService {
     List<ParsedNote> trainings = const [],
     PeriodReportData? reportData,
   }) async {
-    final folder = await FilePicker.platform.getDirectoryPath(
-      dialogTitle: 'Папка для PDF-отчёта',
-    );
+    final folder = await _chooseDirectory('Папка для PDF-отчёта');
     if (folder == null) return null;
     final file = File(
       '$folder/report-${_compactDate(period.start)}-${_compactDate(period.end)}.pdf',
