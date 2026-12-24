@@ -60,4 +60,33 @@ void main(){
    expect(replacement.values[workspacePinsKey],isNull);
    expect(tester.takeException(),isNull);
  });
+
+ testWidgets('reading mode narrows the preview and remains reversible',(tester)async{
+   tester.view.devicePixelRatio=1;
+   tester.view.physicalSize=const Size(1280,900);
+   addTearDown(tester.view.resetDevicePixelRatio);
+   addTearDown(tester.view.resetPhysicalSize);
+   final vault=VaultController()..ready=true..store=_LocalStore();
+   final note=vault.parser.parse(VaultDocument(path:'Folder/Reading.md',
+     bytes:vault.parser.encode('# Reading\n\nSome text.'),modifiedAt:DateTime.utc(2026,12,24)));
+   final credentials=CredentialStore(),sync=SyncController(vault);
+   final settings=SettingsController(credentials,vault);
+   final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+     settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+   await tester.pumpWidget(ProviderScope(overrides:[
+     vaultControllerProvider.overrideWith((ref)=>vault),
+     syncControllerProvider.overrideWith((ref)=>sync),
+     sessionControllerProvider.overrideWith((ref)=>session),
+   ],child:MaterialApp(home:NoteScreen(note:note))));
+   await tester.pumpAndSettle();
+   await tester.tap(find.byTooltip('Действия заметки'));await tester.pumpAndSettle();
+   await tester.tap(find.text('Режим чтения'));await tester.pumpAndSettle();
+   final column=find.byKey(const ValueKey('note-reading-column'));
+   expect(tester.getSize(column).width,lessThanOrEqualTo(800));
+   expect(find.text('Some text.'),findsOneWidget);
+   await tester.tap(find.byTooltip('Действия заметки'));await tester.pumpAndSettle();
+   await tester.tap(find.text('Обычный просмотр'));await tester.pumpAndSettle();
+   expect(tester.getSize(column).width,greaterThan(1000));
+   expect(tester.takeException(),isNull);
+ });
 }
