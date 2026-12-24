@@ -44,6 +44,7 @@ class SyncEngine {
   final _sha256 = Sha256();
   final Queue<_QueueEntry> _operations = Queue<_QueueEntry>();
   final Map<String, _FileQueueEntry> _pendingFiles = {};
+  String? _activeFilePath;
   final Map<String, SyncQueueEntry> _outbox = {};
   Future<void>? _outboxLoad;
   Future<void> _outboxWrite = Future.value();
@@ -180,7 +181,7 @@ class SyncEngine {
       updatedAt: DateTime.now().toUtc(),
     );
     _emitQueue();
-    unawaited(_saveOutbox());
+    _persistQueueInBackground();
     final operation = _FileQueueEntry(path, () => _runTrackedFile(path));
     _pendingFiles[path] = operation;
     _enqueue(operation);
@@ -202,7 +203,7 @@ class SyncEngine {
       updatedAt: DateTime.now().toUtc(),
     );
     _emitQueue();
-    unawaited(_saveOutbox());
+    _persistQueueInBackground();
     final operation = _FileQueueEntry(from, () => _runTrackedMove(from, to));
     _pendingFiles[from] = operation;
     _enqueue(operation);
@@ -223,7 +224,7 @@ class SyncEngine {
       updatedAt: DateTime.now().toUtc(),
     );
     _emitQueue();
-    unawaited(_saveOutbox());
+    _persistQueueInBackground();
     final operation = _FileQueueEntry(path, () => _runTrackedDelete(path));
     _pendingFiles[path] = operation;
     _enqueue(operation);
@@ -237,7 +238,7 @@ class SyncEngine {
     await _loadOutbox();
     for (final entry in [..._outbox.values]) {
       if ((entry.state == SyncQueueState.waiting || entry.retryable) &&
-          !_pendingFiles.containsKey(entry.path)) {
+          !_pendingFiles.containsKey(entry.path) && _activeFilePath != entry.path) {
         final operation = _FileQueueEntry(
           entry.path,
           () =>
@@ -259,7 +260,7 @@ class SyncEngine {
     if (_closed) throw _closedError();
     await _loadOutbox();
     final current = _outbox[path];
-    if (current == null || _pendingFiles.containsKey(path)) return;
+    if (current == null || _pendingFiles.containsKey(path) || _activeFilePath == path) return;
     _outbox[path] = current.copyWith(
       state: SyncQueueState.waiting,
       clearError: true,
@@ -329,8 +330,13 @@ class SyncEngine {
           if (identical(_pendingFiles[file.path], file)) {
             _pendingFiles.remove(file.path);
           }
+          _activeFilePath = file.path;
         }
-        await operation.run();
+        try {
+          await operation.run();
+        } finally {
+          _activeFilePath = null;
+        }
       }
     } finally {
       _draining = false;
@@ -552,6 +558,12 @@ class SyncEngine {
       AppLog.warning('Sync', 'Повреждён outbox, он будет пересоздан: $error');
     }
     _emitQueue();
+  }
+
+  void _persistQueueInBackground() {
+    unawaited(_saveOutbox().then<void>((_) {}, onError: (Object error, StackTrace stack) {
+      AppLog.error('Sync', 'Не удалось сохранить очередь', error, stack);
+    }));
   }
 
   Future<void> _saveOutbox() async {
