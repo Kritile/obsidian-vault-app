@@ -10,6 +10,7 @@ import '../../core/vault/local_pdf_fonts.dart';
 import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
 import '../../core/vault/vault_models.dart';
+import '../../core/vault/plant_identity_service.dart';
 
 class _QrPainter extends CustomPainter {
   _QrPainter(this.data)
@@ -59,6 +60,8 @@ String _species(ParsedNote n) {
   return raw.replaceAll('[[', '').replaceAll(']]', '').split('|').first;
 }
 
+typedef _PlantLabelAssignment=Future<({List<ParsedNote> notes,int count,String? error})> Function(List<ParsedNote> notes);
+
 typedef LabelPdfExport = Future<String?> Function(
   List<ParsedNote> notes, List<String> uris, bool Function() isCurrent,
 );
@@ -80,22 +83,54 @@ Future<void> showLabels(
     session.activeProfileId == activeProfileId &&
     (store == null ? !vault.ready : vault.ready && identical(vault.store, store));
   if (!current()) return;
+  final service=PlantIdentityService(vault,ref.read(syncControllerProvider));
+  bool unique(ParsedNote note){
+    final identity=collectionLabelIdentity(note);
+    if(identity==null)return false;
+    final known=vault.ready?vault.index.notes:notes;
+    final hits=known.where((n)=>collectionLabelIdentity(n)==identity).length;
+    return hits==1;
+  }
+  Future<({List<ParsedNote> notes,int count,String? error})> assign(List<ParsedNote> selected)async{
+    final result=List<ParsedNote>.of(selected);
+    var count=0;
+    for(var index=0;index<result.length;index++){
+      final note=result[index];
+      if(!_missingPlantId(note))continue;
+      if(store==null||!current())return(notes:result,count:count,error:'Хранилище было переключено');
+      try{
+        await service.assign(note,expectedStore:store);
+        if(!current())return(notes:result,count:count,error:'Хранилище было переключено');
+        final updated=vault.index.byPath(note.document.path);
+        if(updated==null)throw StateError('Карточка недоступна');
+        result[index]=updated;count++;
+      }catch(error){
+        return(notes:result,count:count,error:'Не удалось назначить оставшиеся ID: $error');
+      }
+    }
+    return(notes:result,count:count,error:null);
+  }
   await showDialog<void>(
     context: context,
     builder: (_) => _LabelDialog(
       initialVault: segments?.isNotEmpty == true ? segments!.last : profile?.name ?? '',
-      notes: List.unmodifiable(notes), isCurrent: current,
+      notes: List.unmodifiable(notes), isCurrent: current, unique:unique,
+      assign:store==null?null:assign,
       pdfExport: pdfExport ?? exportLabelsPdf,
     ),
   );
 }
 
+bool _missingPlantId(ParsedNote note)=>lifeSections.firstWhere((s)=>s.key=='plants').includes(note)&&lifeText(note.frontmatter['id']).trim().isEmpty;
+
 class _LabelDialog extends StatefulWidget {
   const _LabelDialog({required this.initialVault,required this.notes,
-    required this.isCurrent,required this.pdfExport});
+    required this.isCurrent,required this.pdfExport,required this.unique,this.assign});
   final String initialVault;
   final List<ParsedNote> notes;
   final bool Function() isCurrent;
+  final bool Function(ParsedNote) unique;
+  final _PlantLabelAssignment? assign;
   final LabelPdfExport pdfExport;
   @override
   State<_LabelDialog> createState() => _LabelDialogState();
@@ -103,11 +138,15 @@ class _LabelDialog extends StatefulWidget {
 
 class _LabelDialogState extends State<_LabelDialog> {
   late final TextEditingController controller;
-  bool exporting = false, stableIds = false;
+  late List<ParsedNote> _notes;
+  bool exporting = false, stableIds = false, assigning=false;
+  String? _assignmentError;
+  bool get busy=>exporting||assigning;
   @override
   void initState() {
     super.initState();
     controller = TextEditingController(text: widget.initialVault);
+    _notes=List.of(widget.notes);
   }
   @override
   void dispose() {
@@ -116,15 +155,29 @@ class _LabelDialogState extends State<_LabelDialog> {
   }
 
   bool current() => mounted && widget.isCurrent();
+  String _uri(String vault,ParsedNote note)=>lifeLabelUri(vault,note,stableId:stableIds&&widget.unique(note));
+  Future<void> _assign()async{
+    if(busy||widget.assign==null||!current())return;
+    setState((){assigning=true;_assignmentError=null;});
+    try{
+      final result=await widget.assign!(_notes);
+      if(!mounted)return;
+      setState((){
+        _notes=List.of(result.notes);_assignmentError=result.error;
+        if(result.count>0)stableIds=true;
+      });
+    }catch(error){if(mounted)setState(()=>_assignmentError=error.toString());}
+    finally{if(mounted)setState(()=>assigning=false);}
+  }
   Future<void> export(bool pdf) async {
     final vault = controller.text.trim();
-    if (exporting || vault.isEmpty || !current()) return;
-    final uris = widget.notes.map((note)=>lifeLabelUri(vault,note,stableId:stableIds)).toList(growable:false);
+    if (busy || vault.isEmpty || !current()) return;
+    final uris = _notes.map((note)=>_uri(vault,note)).toList(growable:false);
     setState(() => exporting = true);
     try {
       final count = pdf
-          ? (await widget.pdfExport(widget.notes, uris, current) == null ? 0 : (widget.notes.length + labelsPerPage - 1) ~/ labelsPerPage)
-          : (await exportLabelsSvg(widget.notes, uris, isCurrent: current)).length;
+          ? (await widget.pdfExport(_notes, uris, current) == null ? 0 : (_notes.length + labelsPerPage - 1) ~/ labelsPerPage)
+          : (await exportLabelsSvg(_notes, uris, isCurrent: current)).length;
       if (mounted && current() && count > 0) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Сохранено листов: $count')));
       }
@@ -140,7 +193,9 @@ class _LabelDialogState extends State<_LabelDialog> {
   @override
   Widget build(BuildContext context) {
     final vault = controller.text.trim();
-    final uri = vault.isEmpty ? '' : lifeLabelUri(vault, widget.notes.first, stableId:stableIds);
+    final uri = vault.isEmpty ? '' : _uri(vault,_notes.first);
+    final missing=_notes.where(_missingPlantId).length;
+    final stableCount=_notes.where(widget.unique).length;
     _QrPainter? painter;
     if (uri.isNotEmpty) {
       try {
@@ -149,44 +204,50 @@ class _LabelDialogState extends State<_LabelDialog> {
         // The text field stays editable if the QR payload is too large.
       }
     }
-    return AlertDialog(
+    return PopScope(canPop:!assigning,child:AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
       scrollable: true,
-      title: Text(widget.notes.length == 1 ? 'QR · ${_labelId(widget.notes.first)}' : 'Бирки A4'),
+      title: Text(_notes.length == 1 ? 'QR · ${_labelId(_notes.first)}' : 'Бирки A4'),
       content: SizedBox(width: 340, child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(controller: controller, decoration: const InputDecoration(labelText: 'Имя Vault в Obsidian'),
             onChanged: (_) => setState(() {})),
-          if (widget.notes.any((note)=>collectionLabelIdentity(note)!=null))
+          if (stableCount>0)
             SwitchListTile(
               contentPadding:EdgeInsets.zero,
               title:const Text('Устойчивый ID в Vellum'),
               subtitle:const Text('Vellum сможет найти карточку по уникальному ID после переименования. Для других сканеров используйте обычную метку.'),
               value:stableIds,
-              onChanged:exporting?null:(value)=>setState(()=>stableIds=value),
+              onChanged:busy?null:(value)=>setState(()=>stableIds=value),
             ),
+          if(missing>0&&widget.assign!=null)...[
+            Text('$missing растений без ID. Можно один раз добавить уникальное свойство id в эти карточки; существующие ID не меняются.'),
+            OutlinedButton.icon(onPressed:busy?null:_assign,icon:const Icon(Icons.tag),label:Text(assigning?'Назначение…':'Назначить ID ($missing)')),
+          ],
+          if(stableIds&&stableCount<_notes.length)Text('Устойчивые метки: $stableCount из ${_notes.length}; остальные используют путь.'),
+          if(_assignmentError!=null)Text(_assignmentError!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
           const SizedBox(height: 12),
           if (painter != null) AspectRatio(aspectRatio: 1, child: CustomPaint(painter: painter)),
           if (uri.isNotEmpty && painter == null) const Text('Слишком длинная ссылка для QR.'),
           const SizedBox(height: 8),
-          Text(widget.notes.length == 1 ? lifeTitle(widget.notes.first) : '${widget.notes.length} бирок', textAlign: TextAlign.center),
+          Text(_notes.length == 1 ? lifeTitle(_notes.first) : '${_notes.length} бирок', textAlign: TextAlign.center),
           const Text('Бирки 60×34 мм. Печать A4 в масштабе 100%. Проверь открытие карточки на телефоне. Интернет не нужен.',textAlign: TextAlign.center),
-          if (exporting) const LinearProgressIndicator(),
+          if (busy) const LinearProgressIndicator(),
         ],
       )),
       actions: [
         if (painter != null)
-          TextButton(onPressed: exporting ? null : () async {
+          TextButton(onPressed: busy ? null : () async {
             if (!current()) return;
             await Clipboard.setData(ClipboardData(text: uri));
             if (context.mounted && current()) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Ссылка скопирована')));
           },child: const Text('Скопировать URI')),
-        TextButton(onPressed: exporting || painter == null ? null : () => export(false),child: const Text('SVG A4')),
-        FilledButton(onPressed: exporting || painter == null ? null : () => export(true),child: const Text('PDF A4')),
-        TextButton(onPressed: () => Navigator.pop(context),child: const Text('Закрыть')),
+        TextButton(onPressed: busy || painter == null ? null : () => export(false),child: const Text('SVG A4')),
+        FilledButton(onPressed: busy || painter == null ? null : () => export(true),child: const Text('PDF A4')),
+        TextButton(onPressed: assigning?null:()=>Navigator.pop(context),child: const Text('Закрыть')),
       ],
-    );
+    ));
   }
 }
 
