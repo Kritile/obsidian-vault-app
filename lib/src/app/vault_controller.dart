@@ -155,6 +155,18 @@ class VaultController extends ChangeNotifier {
     if (identical(cache, repository)) await refreshIndex();
   }
 
+  Future<void> deleteLocalIfUnchanged(String path, {
+    required String expectedHash,
+    required EncryptedObjectStore expectedStore,
+  }) async {
+    if (!identical(store, expectedStore)) throw StateError('Хранилище было переключено');
+    final repository = cache;
+    if (expectedHash.isEmpty || !await repository.deleteIfUnchanged(path, expectedHash)) {
+      throw const NoteRevisionChanged();
+    }
+    if (identical(cache, repository)) await refreshIndex();
+  }
+
   Future<List<String>> moveNote(String from, String to, {
     String? expectedHash, EncryptedObjectStore? expectedStore,
   }) async {

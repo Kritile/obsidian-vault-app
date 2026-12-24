@@ -362,14 +362,22 @@ class SyncController extends ChangeNotifier {
     }
   }
 
-  Future<void> moveEditedNote(String from,String to,{
-    required String expectedHash,required EncryptedObjectStore expectedStore,
-  }) => moveNote(from,to);
+  Future<void> moveEditedNote(String from, String to, {
+    required String expectedHash,
+    required EncryptedObjectStore expectedStore,
+  }) => _moveNote(from, to, expectedHash: expectedHash, expectedStore: expectedStore);
 
-  Future<void> moveNote(String from, String to) async {
+  Future<void> moveNote(String from, String to) => _moveNote(from, to);
+
+  Future<void> _moveNote(String from, String to, {
+    String? expectedHash, EncryptedObjectStore? expectedStore,
+  }) async {
     _beginOperation();
     try {
-      final changed = await _vault.moveNote(from, to);
+      final changed = await _vault.moveNote(from, to, expectedHash: expectedHash, expectedStore: expectedStore);
+      if (expectedStore != null && !identical(_vault.store, expectedStore)) {
+        throw StateError('Хранилище было переключено');
+      }
       final destination = to.toLowerCase().endsWith('.md') ? to : '$to.md';
       if (from.startsWith('Archive/') != destination.startsWith('Archive/')) {
         await _captureLife('archive', destination, oldPath: from);
@@ -377,28 +385,39 @@ class SyncController extends ChangeNotifier {
       await onVaultChanged?.call();
       final engine = _engine;
       if (engine == null) return;
-      await engine.synchronizeMove(
-        from,
-        to.toLowerCase().endsWith('.md') ? to : '$to.md',
-      );
-      for (final path in changed.where(
-        (path) => path != to && path != '$to.md',
-      )) {
-        await engine.synchronizeFile(path);
+      try {
+        await engine.synchronizeMove(from, destination);
+        for (final path in changed.where((path) => path != destination)) {
+          await engine.synchronizeFile(path);
+        }
+      } catch (exception, stackTrace) {
+        error = exception.toString();
+        AppLog.error('Editor', 'Перемещение сохранено локально', exception, stackTrace);
+        _showNotice('Перемещено локально · WebDAV не обновлён', isError: true);
       }
     } finally {
       _endOperation();
     }
   }
 
-  Future<void> deleteEditedNote(String path,{
-    required String expectedHash,required EncryptedObjectStore expectedStore,
-  }) => deleteNote(path);
+  Future<void> deleteEditedNote(String path, {
+    required String expectedHash,
+    required EncryptedObjectStore expectedStore,
+  }) => _deleteNote(path, expectedHash: expectedHash, expectedStore: expectedStore);
 
-  Future<void> deleteNote(String path) async {
+  Future<void> deleteNote(String path) => _deleteNote(path);
+
+  Future<void> _deleteNote(String path, {
+    String? expectedHash, EncryptedObjectStore? expectedStore,
+  }) async {
     _beginOperation();
     try {
-      await _vault.deleteLocal(path);
+      if (expectedStore != null) {
+        await _vault.deleteLocalIfUnchanged(path, expectedHash: expectedHash!, expectedStore: expectedStore);
+        if (!identical(_vault.store, expectedStore)) throw StateError('Хранилище было переключено');
+      } else {
+        await _vault.deleteLocal(path);
+      }
       await onVaultChanged?.call();
       final engine = _engine;
       if (engine == null) return;
@@ -406,12 +425,7 @@ class SyncController extends ChangeNotifier {
         await engine.synchronizeDelete(path);
       } catch (exception, stackTrace) {
         error = exception.toString();
-        AppLog.error(
-          'Editor',
-          'Удаление сохранено в outbox: $path',
-          exception,
-          stackTrace,
-        );
+        AppLog.error('Editor', 'Удаление сохранено в outbox: $path', exception, stackTrace);
       }
     } finally {
       _endOperation();
