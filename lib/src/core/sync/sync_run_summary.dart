@@ -59,7 +59,35 @@ class SyncRunSummary {
       errorKind:kind,httpStatus:status,method:method,depth:depth);
   }
 
-  String? get suggestion=>null;
+  /// Localized, conditional advice. Deliberately separate from factual safeText.
+  String? get suggestion {
+    if(outcome!=SyncRunOutcome.failed)return null;
+    final status=_status(httpStatus);
+    if(status==401)return 'Проверьте полный логин и пароль приложения, если облако использует отдельный пароль для WebDAV.';
+    if(status==403){
+      if(_method(method)=='PROPFIND'&&_depth(depth)=='0'){
+        return 'Отказ при проверке корневой папки. Проверьте конечный HTTPS-адрес, права на папку и пароль приложения.';
+      }
+      if(_method(method)=='PROPFIND'&&_depth(depth)=='1'){
+        return 'Отказ при чтении списка файлов папки. Корень мог быть доступен; проверьте право читать содержимое и повторите проверку подключения.';
+      }
+      return 'Сервер отказал в доступе. Проверьте права на эту операцию и настройки подключения.';
+    }
+    if(status!=null&&status>=300&&status<400)
+      return 'Сервер перенаправляет запрос. Укажите конечный HTTPS-адрес WebDAV явно; авторизация не передаётся по перенаправлению.';
+    if(status==405||status==501)return 'Сервер не поддерживает запрошенный метод. Проверьте, что указан именно адрес WebDAV.';
+    if(status==409||status==412)return 'Сервер сообщает о конфликте версии. Проверьте очереди и сравните конфликтующие файлы.';
+    if(status==429)return 'Сервер ограничил частоту запросов. Повторите позже; локальные изменения сохраняются.';
+    if(status!=null&&status>=500)return 'Сбой на стороне сервера. Повторите позже; локальные данные не нужно удалять.';
+    return switch(errorKind){
+      SyncFailureKind.timeout=>'Сервер не ответил вовремя. Проверьте сеть и повторите подключение.',
+      SyncFailureKind.network=>'Проверьте доступность сети и адрес сервера. Офлайн-изменения остаются локально.',
+      SyncFailureKind.certificate=>'Проверьте сертификат сервера, HTTPS-адрес и дату устройства. Не обходите проверку сертификата.',
+      SyncFailureKind.invalidResponse=>'Сервер прислал неожиданный ответ. Проверьте прямой адрес WebDAV, а не адрес веб-страницы.',
+      SyncFailureKind.conflict=>'Сравните версии в разделе конфликтов перед перезаписью.',
+      _=>'Скопируйте безопасную диагностику для проверки; пароль и содержимое заметок в неё не входят.',
+    };
+  }
 
   String get outcomeLabel=>switch(outcome){
     SyncRunOutcome.completed=>'Завершено',
