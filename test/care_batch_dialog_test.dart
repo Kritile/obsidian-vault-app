@@ -57,7 +57,7 @@ void main(){
     Future<void> select() async {
       await tester.tap(find.text('Групповой уход').first);
       await tester.pumpAndSettle();
-      expect(tester.widgetList<CheckboxListTile>(find.byType(CheckboxListTile)).every((tile)=>!tile.value),isTrue);
+      expect(tester.widgetList<CheckboxListTile>(find.byType(CheckboxListTile)).every((tile)=>tile.value!=true),isTrue);
       final save=find.widgetWithText(FilledButton,'Записать уход');
       expect(tester.widget<FilledButton>(save).onPressed,isNull);
       await tester.tap(find.widgetWithText(CheckboxListTile,'A'));
