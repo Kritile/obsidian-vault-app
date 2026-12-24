@@ -15,8 +15,9 @@ import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/features/life_hub/life_log_screen.dart';
 
 class _LogStore extends EncryptedObjectStore {
-  _LogStore(this.limit,{this.gate});
+  _LogStore(this.limit,{this.gate,this.compact=false});
   final int limit;
+  final bool compact;
   final Completer<void>? gate;
   final started=Completer<void>();
   final writes=<String>[];
@@ -24,7 +25,7 @@ class _LogStore extends EncryptedObjectStore {
   Future<Uint8List?> read(String key) async {
     if (!started.isCompleted) started.complete();
     await gate?.future;
-    return Uint8List.fromList(utf8.encode(jsonEncode({'limit':limit,'exclude':[]})));
+    return Uint8List.fromList(utf8.encode(jsonEncode({'limit':limit,'exclude':[],'compact':compact})));
   }
   @override
   Future<void> write(String key,Uint8List clearBytes) async {writes.add(utf8.decode(clearBytes));}
@@ -59,6 +60,24 @@ class _Harness {
 }
 
 void main() {
+
+  testWidgets('compact log density is stored only for current workspace and restored on switch',(tester)async{
+    final old=_LogStore(30,compact:true),fresh=_LogStore(20,compact:false);
+    final h=_Harness(old);
+    await tester.pumpWidget(h.app());await tester.pumpAndSettle();
+    expect(find.byTooltip('Развёрнутый журнал'),findsOneWidget);
+    await tester.tap(find.byTooltip('Развёрнутый журнал'));await tester.pumpAndSettle();
+    expect(find.byTooltip('Компактный журнал'),findsOneWidget);
+    expect(jsonDecode(old.writes.single)['compact'],false);
+    expect(fresh.writes,isEmpty);
+    h.change(fresh);await tester.pumpAndSettle();
+    expect(find.byTooltip('Компактный журнал'),findsOneWidget);
+    await tester.tap(find.byTooltip('Компактный журнал'));await tester.pumpAndSettle();
+    expect(jsonDecode(fresh.writes.single)['compact'],true);
+    expect(old.writes.length,1);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('late log preference load cannot overwrite newly selected profile settings', (tester) async {
     final old=_LogStore(100,gate:Completer<void>()),fresh=_LogStore(20);
     final h=_Harness(old);
