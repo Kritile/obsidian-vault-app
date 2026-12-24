@@ -18,6 +18,7 @@ import '../vault/note_screen.dart';
 import 'label_dialog.dart';
 import 'music_library_screen.dart';
 import 'life_log_screen.dart';
+import 'life_care_facts.dart';
 
 IconData _sectionIcon(String key) => switch (key) {
   'arachnids' => Icons.bug_report_outlined,
@@ -275,9 +276,20 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
   String journalAction = '', journalSpecies='',journalTarget='';
   DateTimeRange? journalRange;
   final _history=LifeHistoryCache();
+  Object? _activeStore;
+  String? _activeProfile;
   @override
   Widget build(BuildContext context) {
-    final idx = ref.watch(vaultControllerProvider).index,
+    final vault = ref.watch(vaultControllerProvider);
+    final profile = ref.watch(sessionControllerProvider).activeProfileId;
+    final activeStore=vault.ready?vault.store:null;
+    if(!identical(_activeStore,activeStore)||_activeProfile!=profile){
+      _activeStore=activeStore;
+      _activeProfile=profile;
+      query=filter=journalAction=journalSpecies=journalTarget='';
+      journalRange=null;sort='Название';_history.clear();
+    }
+    final idx = vault.index,
         s = widget.section,
         events = _history.read(idx,const []),
         motion = ref.watch(settingsControllerProvider).motionPreference;
@@ -332,12 +344,25 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
               ].join(' ').toLowerCase().contains(needle),
         )
         .toList();
-    shown.sort(
-      (a, b) => sort == 'Недавние'
+    final now=DateTime.now();
+    final careSortAction=switch(sort){
+      'Корм: старые записи'=>'Корм принят',
+      'Грунт: старые записи'=>'Грунт увлажнён',
+      'Полив: старые записи'=>'Полил',
+      _=>null,
+    };
+    shown.sort((a,b){
+      final title=lifeTitle(a).toLowerCase().compareTo(lifeTitle(b).toLowerCase());
+      if(careSortAction!=null){
+        final first=lastCareFact(byPath[a.document.path]??const [],careSortAction,now);
+        final second=lastCareFact(byPath[b.document.path]??const [],careSortAction,now);
+        final order=compareCareFactsOldest(first,second);
+        return order==0?title:order;
+      }
+      return sort=='Недавние'
           ? b.document.modifiedAt.compareTo(a.document.modifiedAt)
-          : lifeTitle(a).toLowerCase().compareTo(lifeTitle(b).toLowerCase()) *
-                (sort == 'Я–А' ? -1 : 1),
-    );
+          : title*(sort=='Я–А'?-1:1);
+    });
     final canQr = s.key == 'plants' || s.key == 'arachnids',
         hasActions = s.actions.isNotEmpty || s.key == 'arachnids';
     return Scaffold(
@@ -379,6 +404,7 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
               child: Column(
                 children: [
                   SearchBar(
+                    key:ValueKey((_activeStore,_activeProfile)),
                     leading: const Icon(Icons.search),
                     hintText: 'Поиск',
                     onChanged: (v) => setState(() => query = v),
@@ -470,7 +496,10 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                           )),
                         DropdownButton<String>(
                           value: sort,
-                          items: ['Название', 'Я–А', 'Недавние']
+                          isExpanded:false,
+                          items: ['Название', 'Я–А', 'Недавние',
+                            if(s.key=='arachnids')...['Корм: старые записи','Грунт: старые записи'],
+                            if(s.key=='plants')'Полив: старые записи']
                               .map(
                                 (x) =>
                                     DropdownMenuItem(value: x, child: Text(x)),
@@ -598,6 +627,13 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                                                   context,
                                                 ).textTheme.titleMedium,
                                               ),
+                                              if(canQr&&_id(n).trim().isNotEmpty)
+                                                Align(alignment:Alignment.centerLeft,child:Container(
+                                                  margin:const EdgeInsets.only(top:3,bottom:3),
+                                                  padding:const EdgeInsets.symmetric(horizontal:6,vertical:2),
+                                                  decoration:BoxDecoration(color:cs.primaryContainer,borderRadius:BorderRadius.circular(6)),
+                                                  child:Text(_id(n),style:Theme.of(context).textTheme.labelMedium?.copyWith(color:cs.onPrimaryContainer)),
+                                                )),
                                               if (s.groupKey.isNotEmpty)
                                                 Text(
                                                   _recentGroup(s, n, events),
@@ -622,6 +658,10 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                                       ],
                                     ),
                                   ),
+                                  if(canQr) ...[
+                                    const SizedBox(height:8),
+                                    CareQuickFacts(section:s.key,events:byPath[n.document.path]??const [],now:now),
+                                  ],
                                   if (progress != null) ...[
                                     const SizedBox(height: 8),
                                     Text(progress.totalPages == null ? 'Стр. ${progress.currentPage}' : 'Стр. ${progress.currentPage} / ${progress.totalPages}'),
@@ -637,7 +677,7 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                                       runSpacing: 5,
                                       children: [
                                         for (final k in s.fields)
-                                          if (lifeText(
+                                          if (!(canQr&&k=='id') && lifeText(
                                             lifeField(n, k),
                                           ).isNotEmpty)
                                             Chip(
