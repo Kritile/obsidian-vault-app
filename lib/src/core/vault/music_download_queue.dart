@@ -1,4 +1,5 @@
 import 'life_hub.dart';
+import 'spreadsheet_csv.dart';
 
 List<MusicTrack> _pending(Iterable<MusicTrack> tracks) =>
     tracks.where((track) => !track.downloaded).toList()
@@ -26,16 +27,9 @@ String musicDownloadQueueText(Iterable<MusicTrack> tracks) => _pending(tracks)
     })
     .join('\n');
 
-String _csvCell(String source) {
-  // A quoted CSV cell may still be evaluated as an Excel formula. Preserve
-  // literal text by prefixing cells that begin with formula markers.
-  final safe = RegExp(r'^\s*[=+\-@]').hasMatch(source) ? "'$source" : source;
-  return '"${safe.replaceAll('"', '""')}"';
-}
-
 String musicDownloadQueueCsv(Iterable<MusicTrack> tracks) => [
   'artist,title,album,genre,release_mbid',
   for (final track in _pending(tracks))
     [track.artist, track.title, track.album, track.genre, track.releaseMbid]
-        .map(_csvCell).join(','),
+        .map(spreadsheetCsvCell).join(','),
 ].join('\r\n');
