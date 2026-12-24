@@ -137,7 +137,7 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 
   Future<void> _showQuickActions() async {
-    if (_openingCapture || _openingNotification) return;
+    if (_openingCapture || _openingNotification || ref.read(sessionControllerProvider).locked) return;
     _openingCapture = true;
     var commands = false;
     try {
@@ -245,7 +245,7 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 
   void _openNotificationTask() {
-    if (_openingNotification || _openingCapture || !mounted) return;
+    if (_openingNotification || _openingCapture || !mounted || ref.read(sessionControllerProvider).locked) return;
     final task = _taskController.takeOpenedTask();
     if (task == null) return;
     _openingNotification = true;
@@ -282,6 +282,9 @@ class _AppShellState extends ConsumerState<AppShell>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(sessionControllerProvider,(_,state){
+      if(!state.locked){_scheduleExternalCapture();_openNotificationTask();}
+    });
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final visibleIndex = wide && _screenIndex == 8 ? 0 : _screenIndex;
     final screens = <Widget>[
