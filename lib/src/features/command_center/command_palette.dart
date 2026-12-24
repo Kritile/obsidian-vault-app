@@ -112,7 +112,7 @@ class _CommandPaletteState extends State<_CommandPalette> {
     if(event is! KeyDownEvent&&event is! KeyRepeatEvent)return KeyEventResult.ignored;
     final keyboard=HardwareKeyboard.instance;
     if(keyboard.isControlPressed||keyboard.isAltPressed||keyboard.isMetaPressed||keyboard.isShiftPressed||
-        (_query.value.composing.isValid&&!_query.value.composing.isCollapsed))return KeyEventResult.ignored;
+        (_query.value.composing.isValid&&!_query.value.composing.isCollapsed)){return KeyEventResult.ignored;}
     if(event.logicalKey==LogicalKeyboardKey.arrowDown||event.logicalKey==LogicalKeyboardKey.arrowUp){
       _flushQuery(_query.text);
       final count=_hits.length+_matchedCommands.length;
