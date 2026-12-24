@@ -14,6 +14,82 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('queued upload followed by explicit delete persists the delete, not a stale upload', () async {
+    final local = _MemoryVault()..put('note.md','original');
+    final remote = _FakeWebDav()..put('note.md','original');
+    final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    await engine.synchronize();
+    remote.listStarted=Completer<void>();
+    remote.listGate=Completer<void>();
+    final full=engine.synchronize();
+    await remote.listStarted.future;
+    final upload=engine.synchronizeFile('note.md');
+    await local.delete('note.md');
+    final deletion=engine.synchronizeDelete('note.md');
+    // Keep the worker moving even when the identity assertion would fail.
+    final distinct=!identical(upload,deletion);
+    final kind=engine.queue.single.kind;
+    final consumedUpload=upload.then<void>((_) {},onError:(Object _,StackTrace _){});
+    final consumedDelete=deletion.then<void>((_) {},onError:(Object _,StackTrace _){});
+    remote.listGate!.complete();
+    await full;await consumedUpload;await consumedDelete;
+    expect(distinct,isTrue);
+    expect(kind,SyncOperationKind.delete);
+    expect(remote.values.containsKey('note.md'),isFalse);
+    expect(engine.queue,isEmpty);
+    await engine.close();
+  });
+
+  test('queued upload followed by explicit rename retains the move intent', () async {
+    final local = _MemoryVault()..put('old.md','original');
+    final remote = _FakeWebDav()..put('old.md','original');
+    final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    await engine.synchronize();
+    remote.listStarted=Completer<void>();
+    remote.listGate=Completer<void>();
+    final full=engine.synchronize();
+    await remote.listStarted.future;
+    final upload=engine.synchronizeFile('old.md');
+    await local.move('old.md','new.md');
+    final moving=engine.synchronizeMove('old.md','new.md');
+    final distinct=!identical(upload,moving);
+    final kind=engine.queue.single.kind;
+    final consumedUpload=upload.then<void>((_) {},onError:(Object _,StackTrace _){});
+    final consumedMove=moving.then<void>((_) {},onError:(Object _,StackTrace _){});
+    remote.listGate!.complete();
+    await full;await consumedUpload;await consumedMove;
+    expect(distinct,isTrue);
+    expect(kind,SyncOperationKind.move);
+    expect(remote.values.containsKey('old.md'),isFalse);
+    expect(utf8.decode(remote.values['new.md']!),'original');
+    expect(engine.queue,isEmpty);
+    await engine.close();
+  });
+
+  test('recreated note supersedes a queued deletion before network work begins', () async {
+    final local = _MemoryVault()..put('note.md','original');
+    final remote = _FakeWebDav()..put('note.md','original');
+    final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    await engine.synchronize();
+    remote.listStarted=Completer<void>();
+    remote.listGate=Completer<void>();
+    final full=engine.synchronize();
+    await remote.listStarted.future;
+    await local.delete('note.md');
+    final deletion=engine.synchronizeDelete('note.md');
+    local.put('note.md','recreated');
+    final upload=engine.synchronizeFile('note.md');
+    final distinct=!identical(upload,deletion);
+    final consumedUpload=upload.then<void>((_) {},onError:(Object _,StackTrace _){});
+    final consumedDelete=deletion.then<void>((_) {},onError:(Object _,StackTrace _){});
+    remote.listGate!.complete();
+    await full;await consumedUpload;await consumedDelete;
+    expect(distinct,isTrue);
+    expect(utf8.decode(remote.values['note.md']!),'recreated');
+    expect(engine.queue,isEmpty);
+    await engine.close();
+  });
+
   test('a new save during initial outbox read preserves other persisted pending operations', () async {
     final local=_MemoryVault()..put('new.md','new content');
     final store=_DelayedInitialOutboxStore();
@@ -630,7 +706,7 @@ class _FakeWebDav extends WebDavClient {
 
   Completer<void>? listGate;
   Completer<void>? firstUploadGate;
-  final listStarted = Completer<void>();
+  var listStarted = Completer<void>();
   final uploadStarted = Completer<void>();
   final List<Uint8List> uploads = [];
   final List<String> downloads = [];
@@ -710,6 +786,14 @@ class _FakeWebDav extends WebDavClient {
 
   @override
   Future<void> createDirectory(String path) async {}
+
+  @override
+  Future<void> move(String from,String to,{String? expectedEtag}) async {
+    final bytes=values.remove(from);
+    if(bytes==null) throw StateError('missing source');
+    values[to]=bytes;
+    revisions[to]=(revisions[to]??0)+1;
+  }
 
   @override
   Future<void> delete(String path, {String? expectedEtag}) async {
