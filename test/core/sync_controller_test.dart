@@ -44,6 +44,23 @@ void main() {
     remote.secondGate.complete();
     await Future.wait([first, second]);
     expect(controller.busy, isFalse);
+    await controller.close();
+    controller.dispose();
+  });
+
+  test('disposing controller while an operation is in flight does not notify dead listeners', () async {
+    final vault = _TestVault()..ready = true;
+    final remote = _GatedWebDav();
+    final engine = SyncEngine(local: _EmptyVault(), store: _MemoryStore(), remote: remote);
+    final controller = SyncController(vault, engineFactory: (_, _) => engine);
+    controller.configure(WebDavProfile(id: 'test', name: 'Test',
+      baseUrl: Uri.parse('https://example.test/vault/'), username: 'user', password: 'secret'));
+    final operation = controller.synchronize();
+    await remote.firstStarted.future;
+    controller.dispose();
+    remote.firstGate.complete();
+    await operation;
+    await engine.close();
   });
 }
 
