@@ -26,7 +26,7 @@ Widget _app(_Vault vault) {
   return ProviderScope(overrides:[
     vaultControllerProvider.overrideWith((ref)=>vault),
     taskControllerProvider.overrideWith((ref)=>task),
-  ],child:const MaterialApp(home:TasksScreen()));
+  ],child:const MaterialApp(home:Scaffold(body:TasksScreen())));
 }
 void main() {
   testWidgets('Kanban tolerates duplicate logical project names without duplicate dropdown values', (tester) async {
