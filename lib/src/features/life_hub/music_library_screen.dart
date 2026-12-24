@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
 import '../../core/vault/music_download_queue.dart';
+import '../../core/vault/music_status_service.dart';
+import 'music_status_dialog.dart';
 
 class MusicLibraryScreen extends ConsumerStatefulWidget {
   const MusicLibraryScreen({super.key});
@@ -19,7 +21,9 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
   bool saving = false;
   @override
   Widget build(BuildContext context) {
-    final idx = ref.watch(vaultControllerProvider).index;
+    final vault = ref.watch(vaultControllerProvider);
+    final store = vault.ready ? vault.store : null;
+    final idx = vault.index;
     final tracks = loadMusicLibrary(idx.documents, idx.notes);
     final filtered = tracks
         .where(
@@ -58,6 +62,12 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
             onPressed: tracks.any((track) => !track.downloaded)
                 ? () => showMusicDownloadQueue(context, tracks)
                 : null,
+          ),
+          IconButton(
+            tooltip: 'Отметить загруженные',
+            icon: const Icon(Icons.checklist),
+            onPressed: tracks.any((track)=>!track.downloaded)
+              ? ()=>showMusicBatchStatus(context,ref,tracks.where((track)=>!track.downloaded).toList()) : null,
           ),
           IconButton(
             tooltip: 'Добавить трек',
@@ -192,15 +202,15 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                                   : () async {
                                       setState(() => saving = true);
                                       try {
-                                        await ref
-                                            .read(syncControllerProvider)
-                                            .saveNote(
-                                              musicStatusPath(t),
-                                              musicStatusSource(
-                                                t,
-                                                DateTime.now(),
-                                              ),
-                                            );
+                                        final session=ref.read(sessionControllerProvider);
+                                        if(store==null||!vault.ready||!identical(vault.store,store)||session.locked||session.busy){
+                                          throw StateError('Хранилище было переключено');
+                                        }
+                                        final result=await MusicStatusService(vault,ref.read(syncControllerProvider)).record(
+                                          selected:[t],downloaded:!t.downloaded,expectedStore:store);
+                                        if(result.error!=null)throw StateError(result.error!);
+                                      } catch(error) {
+                                        if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось изменить статус: $error')));
                                       } finally {
                                         if (mounted) {
                                           setState(() => saving = false);
