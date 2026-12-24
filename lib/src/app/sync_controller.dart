@@ -273,9 +273,16 @@ class SyncController extends ChangeNotifier {
     required EncryptedObjectStore expectedStore,
   }) async => (await _saveNote(path, source, expectedStore: expectedStore))!;
 
+  /// Persist local bytes and the outgoing intent before returning. Network
+  /// delivery continues separately, including when WebDAV is slow/offline.
+  Future<String> saveNewNoteQueued(String path, String source, {
+    required EncryptedObjectStore expectedStore,
+  }) async => (await _saveNote(path, source, expectedStore: expectedStore, queueOnly: true))!;
+
   Future<String?> _saveNote(String path, String source, {
     String? expectedHash,
     EncryptedObjectStore? expectedStore,
+    bool queueOnly = false,
   }) async {
     _beginOperation();
     try {
@@ -295,7 +302,13 @@ class SyncController extends ChangeNotifier {
       if (previous != null && previous.text != source) {
         await _captureLife('edit', path);
       }
-      await onVaultChanged?.call();
+      // The vault index is already refreshed by the local write. Do not
+      // await derived report/notification hooks that may perform network IO
+      // for an explicitly local-first save. Refresh on ordinary sync later.
+      if (!queueOnly) await onVaultChanged?.call();
+      if (expectedStore != null && !identical(_vault.store, expectedStore)) {
+        throw StateError('Хранилище было переключено');
+      }
       final engine = _engine;
       if (engine == null) {
         if (activeProfile == null) {
@@ -306,6 +319,25 @@ class SyncController extends ChangeNotifier {
         return savedHash;
       }
       error = null;
+      if (queueOnly) {
+        final operation = engine.synchronizeFile(path);
+        unawaited(_finishQueuedNote(engine, path, operation));
+        try {
+          await engine.persistPending();
+          if (!_disposed && identical(_engine, engine) && engine.queue.any((entry) => entry.path == path)) {
+            _showNotice('Сохранено локально · в очереди WebDAV');
+          }
+        } catch (exception, stackTrace) {
+          // Local content is already durable. Never encourage a blind retry
+          // of the event merely because persisting the remote queue failed.
+          if (!_disposed && identical(_engine, engine)) {
+            error = exception.toString();
+            AppLog.error('Editor', 'Не удалось сохранить очередь; локальная заметка осталась', exception, stackTrace);
+            _showNotice('Сохранено локально · проверьте синхронизацию', isError: true);
+          }
+        }
+        return savedHash;
+      }
       _showNotice('Отправка в WebDAV…', inProgress: true);
       try {
         final result = await engine.synchronizeFile(path);
@@ -340,6 +372,24 @@ class SyncController extends ChangeNotifier {
       return savedHash;
     } finally {
       _endOperation();
+    }
+  }
+
+  Future<void> _finishQueuedNote(SyncEngine engine, String path, Future<SyncResult> operation) async {
+    try {
+      final result = await operation;
+      if (_disposed || !identical(_engine, engine)) return;
+      conflicts = [...conflicts.where((item)=>item.path != path), ...result.conflicts];
+      if (result.conflicts.isNotEmpty) {
+        _showNotice('Сохранено локально · обнаружен конфликт', isError: true);
+      } else {
+        _showNotice('Сохранено и отправлено в WebDAV');
+      }
+    } catch (exception, stackTrace) {
+      if (_disposed || !identical(_engine, engine)) return;
+      error = exception.toString();
+      AppLog.error('Editor', 'Локальная заметка остаётся в очереди', exception, stackTrace);
+      _showNotice('Сохранено локально · ошибка WebDAV', isError: true);
     }
   }
 

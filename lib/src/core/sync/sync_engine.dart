@@ -252,6 +252,13 @@ class SyncEngine {
 
   List<SyncQueueEntry> get queue => _orderedOutbox();
 
+  /// Wait only for encrypted queue persistence, not remote network work.
+  Future<void> persistPending() async {
+    if (_closed) throw _closedError();
+    await _loadOutbox();
+    await _saveOutbox();
+  }
+
   Future<void> restorePending() async {
     if (_closed) return;
     await _loadOutbox();
