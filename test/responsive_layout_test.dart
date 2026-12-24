@@ -8,6 +8,7 @@ import 'package:pavel_vault/src/app/providers.dart';
 import 'package:pavel_vault/src/core/markdown/obsidian_parser.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/features/dashboard/dashboard_screen.dart';
+import 'package:pavel_vault/src/features/life_hub/life_log_screen.dart';
 import 'package:pavel_vault/src/features/projects/projects_screen.dart';
 import 'package:pavel_vault/src/features/reports/report_layout_editor_screen.dart';
 import 'package:pavel_vault/src/features/reports/reports_screen.dart';
@@ -35,6 +36,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('app-tab-0')), findsOneWidget);
+    expect(find.byType(LifeLogScreen), findsOneWidget);
+    expect(find.byType(DashboardScreen), findsNothing);
+    expect(find.byType(FloatingActionButton), findsOneWidget);
+    expect(find.byTooltip('Быстрые действия'), findsOneWidget);
     expect(find.byKey(const ValueKey('app-tab-2')), findsNothing);
 
     tester
@@ -59,6 +64,32 @@ void main() {
     tester.widget<NavigationBar>(find.byType(NavigationBar)).onDestinationSelected!(3);
     await tester.pumpAndSettle();
     expect(find.text('Командный центр'), findsOneWidget);
+    await tester.ensureVisible(find.text('Обзор'));
+    await tester.tap(find.text('Обзор'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DashboardScreen), findsOneWidget);
+    expect(find.byType(LifeLogScreen), findsNothing);
+    tester.widget<NavigationBar>(find.byType(NavigationBar)).onDestinationSelected!(0);
+    await tester.pumpAndSettle();
+    expect(find.byType(LifeLogScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Desktop rail opens Overview without competing capture buttons', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1240, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [vaultControllerProvider.overrideWith((ref) => VaultController())],
+      child: const MaterialApp(home: AppShell()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(LifeLogScreen), findsOneWidget);
+    final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
+    expect(rail.selectedIndex, 0);
+    rail.onDestinationSelected!(8);
+    await tester.pumpAndSettle();
+    expect(find.byType(DashboardScreen), findsOneWidget);
+    expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex, 8);
     expect(tester.takeException(), isNull);
   });
 

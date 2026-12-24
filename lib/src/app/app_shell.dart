@@ -45,9 +45,9 @@ class _AppShellState extends ConsumerState<AppShell>
   late final TaskController _taskController;
   static const _destinations = <NavigationDestination>[
     NavigationDestination(
-      icon: Icon(Icons.space_dashboard_outlined),
-      selectedIcon: Icon(Icons.space_dashboard),
-      label: 'Главная',
+      icon: Icon(Icons.timeline_outlined),
+      selectedIcon: Icon(Icons.timeline),
+      label: 'Лог',
     ),
     NavigationDestination(
       icon: Icon(Icons.folder_outlined),
@@ -83,6 +83,11 @@ class _AppShellState extends ConsumerState<AppShell>
       icon: Icon(Icons.settings_outlined),
       selectedIcon: Icon(Icons.settings),
       label: 'Настройки',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.space_dashboard_outlined),
+      selectedIcon: Icon(Icons.space_dashboard),
+      label: 'Обзор',
     ),
   ];
 
@@ -207,7 +212,7 @@ class _AppShellState extends ConsumerState<AppShell>
         case WorkspaceCommand.collections:
           await _openWorkspaceRoute(const CollectionsHubScreen());
         case WorkspaceCommand.lifeLog:
-          await _openWorkspaceRoute(const LifeLogScreen());
+          _selectScreen(0);
         case WorkspaceCommand.analytics:
           await _openWorkspaceRoute(const LifeAnalyticsScreen());
         case WorkspaceCommand.music:
@@ -288,7 +293,7 @@ class _AppShellState extends ConsumerState<AppShell>
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final visibleIndex = wide && _screenIndex == 8 ? 0 : _screenIndex;
     final screens = <Widget>[
-      const DashboardScreen(),
+      LifeLogScreen(onOpenQuickActions: _showQuickActions),
       const VaultBrowserScreen(),
       const DailyScreen(),
       const TasksScreen(),
@@ -297,6 +302,10 @@ class _AppShellState extends ConsumerState<AppShell>
       const SyncScreen(),
       const SettingsScreen(),
       _MoreScreen(onSelect: _selectScreen, onOpenCommands: _openCommandCenter),
+      Scaffold(
+        appBar: AppBar(title: const Text('Обзор')),
+        body: DashboardScreen(onOpenLog: () => _selectScreen(0)),
+      ),
     ];
     final motion = ref.watch(settingsControllerProvider).motionPreference;
     final tabDuration = motionDuration(
@@ -332,7 +341,7 @@ class _AppShellState extends ConsumerState<AppShell>
       child: Focus(
         autofocus: true,
         child: Scaffold(
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: visibleIndex == 0 ? null : FloatingActionButton(
         heroTag: 'vellum-quick-capture',
         tooltip: 'Быстрые действия',
         onPressed: _showQuickActions,
@@ -343,8 +352,9 @@ class _AppShellState extends ConsumerState<AppShell>
           children: [
             if (wide)
               NavigationRail(
-                selectedIndex: visibleIndex.clamp(0, 7),
-                onDestinationSelected: _selectScreen,
+                selectedIndex: visibleIndex == 9 ? 8 : visibleIndex.clamp(0, 7),
+                onDestinationSelected: (index) => _selectScreen(index == 8 ? 9 : index),
+                scrollable: true,
                 extended: MediaQuery.sizeOf(context).width >= 1180,
                 leading: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
@@ -376,9 +386,9 @@ class _AppShellState extends ConsumerState<AppShell>
                   _selectScreen(const [0, 2, 1, 8][value]),
               destinations: const [
                 NavigationDestination(
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home),
-                  label: 'Главная',
+                  icon: Icon(Icons.timeline_outlined),
+                  selectedIcon: Icon(Icons.timeline),
+                  label: 'Лог',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.today_outlined),
@@ -467,12 +477,10 @@ class _MoreScreen extends StatelessWidget {
                 ),
               ),
               _MoreCard(
-                icon: Icons.timeline,
-                title: 'Лог жизни',
-                subtitle: 'События и быстрые записи',
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const LifeLogScreen()),
-                ),
+                icon: Icons.space_dashboard_outlined,
+                title: 'Обзор',
+                subtitle: 'Сводка, проекты и метрики',
+                onTap: () => onSelect(9),
               ),
               _MoreCard(
                 icon: Icons.dashboard_customize_outlined,

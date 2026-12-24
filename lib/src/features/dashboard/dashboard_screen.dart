@@ -18,7 +18,8 @@ import '../projects/project_forms.dart';
 import '../vault/note_screen.dart';
 
 class DashboardScreen extends ConsumerWidget {
-  const DashboardScreen({super.key});
+  const DashboardScreen({super.key, this.onOpenLog});
+  final VoidCallback? onOpenLog;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -141,7 +142,7 @@ class DashboardScreen extends ConsumerWidget {
                 FilledButton.tonalIcon(
                   icon: const Icon(Icons.timeline),
                   label: const Text('Лог жизни'),
-                  onPressed: () => Navigator.of(context).push(
+                  onPressed: onOpenLog ?? () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const LifeLogScreen()),
                   ),
                 ),
