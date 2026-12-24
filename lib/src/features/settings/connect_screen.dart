@@ -6,7 +6,8 @@ import '../../core/sync/webdav_client.dart';
 import '../../core/sync/attachment_policy.dart';
 
 class ConnectScreen extends ConsumerStatefulWidget {
-  const ConnectScreen({super.key});
+  const ConnectScreen({this.readTemplate, super.key});
+  final Future<String?> Function()? readTemplate;
   @override
   ConsumerState<ConnectScreen> createState() => _ConnectScreenState();
 }
