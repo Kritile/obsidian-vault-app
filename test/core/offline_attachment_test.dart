@@ -13,6 +13,63 @@ import 'package:pavel_vault/src/core/vault/encrypted_cached_repository.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 void main() {
+
+  test('local note created while a prefetch is in flight is never overwritten', () async {
+    final fixture=await _Fixture.open();
+    fixture.remote.put('Notes/a.md','# remote A');
+    fixture.remote.put('Notes/b.md','# remote B');
+    fixture.remote.gate=Completer<void>();
+    final operation=fixture.engine.synchronize();
+    await fixture.remote.started.future;
+    await fixture.repo.write(VaultDocument(path:'Notes/b.md',
+      bytes:Uint8List.fromList(utf8.encode('# local B')),modifiedAt:DateTime.utc(2026,12,24)));
+    fixture.remote.gate!.complete();
+    final result=await operation;
+    expect((await fixture.repo.read('Notes/b.md'))?.text,'# local B');
+    expect(result.conflicts.single.path,'Notes/b.md');
+    expect(fixture.remote.uploads,isEmpty);
+    expect(fixture.remote.deletes,isEmpty);
+  });
+  test('a failed small prefetch is drained and can be retried without an upload', () async {
+    final fixture=await _Fixture.open();
+    fixture.remote.put('Notes/a.md','# A');
+    fixture.remote.put('Notes/b.md','# B');
+    fixture.remote.failPath='Notes/a.md';
+    await expectLater(fixture.engine.synchronize(),throwsStateError);
+    expect(fixture.remote.downloads.toSet(),{'Notes/a.md','Notes/b.md'});
+    expect(fixture.remote.uploads,isEmpty);
+    fixture.remote.failPath=null;
+    final result=await fixture.engine.synchronize();
+    expect(result.downloaded,2);
+    expect((await fixture.repo.read('Notes/a.md'))?.text,'# A');
+    expect((await fixture.repo.read('Notes/b.md'))?.text,'# B');
+    expect(fixture.remote.uploads,isEmpty);
+  });
+
+
+  test('initial sync overlaps at most four small Markdown downloads without fetching deferred attachments', () async {
+    final fixture=await _Fixture.open();
+    await fixture.engine.setAttachmentPolicy(const AttachmentPolicy(mode:AttachmentOfflineMode.onDemand));
+    for(var i=0;i<8;i++){fixture.remote.put('Notes/${i.toString().padLeft(2,'0')}.md','# Note $i');}
+    fixture.remote.put('Assets/large.pdf','deferred');
+    fixture.remote.gate=Completer<void>();
+    final operation=fixture.engine.synchronize();
+    await fixture.remote.started.future;
+    await Future<void>.delayed(Duration.zero);
+    final concurrent=fixture.remote.downloads.length;
+    fixture.remote.gate!.complete();
+    final result=await operation;
+    expect(concurrent,greaterThan(1));
+    expect(concurrent,lessThanOrEqualTo(4));
+    expect(result.downloaded,8);
+    expect(result.deferredAttachments,1);
+    expect(fixture.remote.downloads.toSet().length,8);
+    expect(fixture.remote.downloads,isNot(contains('Assets/large.pdf')));
+    expect(fixture.remote.uploads,isEmpty);
+    expect(fixture.remote.deletes,isEmpty);
+    for(var i=0;i<8;i++){expect((await fixture.repo.read('Notes/${i.toString().padLeft(2,'0')}.md'))?.text,'# Note $i');}
+  });
+
   test('policy is opt-in, protects structured files and folder boundaries', () {
     const defaultPolicy = AttachmentPolicy();
     expect(defaultPolicy.shouldDownload('Assets/book.pdf'), isTrue);
@@ -437,6 +494,7 @@ class _Remote extends WebDavClient {
   final deletes = <String>[];
   final started = Completer<void>();
   Completer<void>? gate;
+  String? failPath;
 
   void put(String path, String value) {
     values[path] = Uint8List.fromList(utf8.encode(value));
@@ -465,6 +523,7 @@ class _Remote extends WebDavClient {
     downloads.add(path);
     if (!started.isCompleted) started.complete();
     await gate?.future;
+    if (path == failPath) throw StateError('Test download failure');
     return Uint8List.fromList(values[path]!);
   }
 
