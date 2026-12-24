@@ -1,0 +1,67 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:pavel_vault/src/app/sync_controller.dart';
+import 'package:pavel_vault/src/app/vault_controller.dart';
+import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
+import 'package:pavel_vault/src/core/vault/daily_note_service.dart';
+
+const path='Daily/24 December 2026.md';
+final date=DateTime(2026,12,24);
+const original='---\ncreated: 2026-12-24\nstep: 100\n---\n# Day\n\n### Что было сделано\n\n- Before - 1ч\n\n### Tomorrow\nkeep\n';
+class _RaceSync extends SyncController {
+  _RaceSync(this.vault):super(vault);
+  final VaultController vault;
+  String? race;
+  Future<void> trigger(String path)async{
+    if(race!=null){
+      final value=race!;race=null;await vault.saveLocal(path,value);
+    }
+  }
+  @override
+  Future<void> saveNote(String path,String source)async{await trigger(path);await super.saveNote(path,source);}
+  @override
+  Future<String> saveEditedNote(String path,String source,{required String expectedHash,required EncryptedObjectStore expectedStore})async{
+    await trigger(path);return super.saveEditedNote(path,source,expectedHash:expectedHash,expectedStore:expectedStore);
+  }
+  @override
+  Future<String> saveNewNoteIfAbsent(String path,String source,{required EncryptedObjectStore expectedStore})async{
+    await trigger(path);return super.saveNewNoteIfAbsent(path,source,expectedStore:expectedStore);
+  }
+}
+Future<(VaultController,_RaceSync,DailyNoteService)> fixture()async{
+  final dir=await Directory.systemTemp.createTemp('vellum-daily-cas-');
+  addTearDown(()=>dir.delete(recursive:true));
+  final vault=VaultController();
+  await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:dir));
+  final sync=_RaceSync(vault);sync.configure(null);addTearDown(sync.dispose);
+  return (vault,sync,DailyNoteService(vault,sync.saveNote));
+}
+void main(){
+  setUpAll(()=>initializeDateFormatting('ru'));
+  test('daily work append re-reads on race and preserves concurrent work and watch data',()async{
+    final (vault,sync,service)=await fixture();
+    await vault.saveLocal(path,original);
+    sync.race=original.replaceFirst('step: 100','step: 200').replaceFirst('- Before - 1ч','- Before - 1ч\n- Concurrent - 2ч');
+    await service.addWorkEntry(date:date,description:'My work',hours:3,projects:['Project']);
+    final saved=(await vault.read(path))!.text;
+    expect(saved,contains('step: 200'));
+    expect(saved,contains('- Before - 1ч'));
+    expect(saved,contains('- Concurrent - 2ч'));
+    expect(saved,contains('- My work - 3ч - #Project'));
+    expect(saved,contains('### Tomorrow\nkeep'));
+    expect(RegExp('My work').allMatches(saved).length,1);
+  });
+  test('daily creation cannot overwrite a note created on another device at save boundary',()async{
+    final (vault,sync,service)=await fixture();
+    sync.race=original;
+    await expectLater(service.create(date:date,steps:'777'),throwsA(anything));
+    expect((await vault.read(path))!.text,original);
+  });
+  test('invalid work entry leaves previous note unchanged',()async{
+    final (vault,_,service)=await fixture();
+    await vault.saveLocal(path,original);
+    await expectLater(service.addWorkEntry(date:date,description:'invalid',hours:-1,projects:[]),throwsA(anything));
+    expect((await vault.read(path))!.text,original);
+  });
+}
