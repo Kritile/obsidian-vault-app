@@ -677,7 +677,8 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
 
   void _openWikiLink(String target) {
     void feedback(String message)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));
-    try{_requireOriginalStore();}on StateError{
+    late final EncryptedObjectStore store;
+    try{store=_requireOriginalStore();}on StateError{
       feedback('Хранилище изменилось. Откройте заметку заново.');return;
     }
     final index=ref.read(vaultControllerProvider).index;
@@ -693,7 +694,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
     if(document==null||!AttachmentPolicy.safePath(path)||path.split('/').any((part)=>part.startsWith('.'))){
       feedback('Файл недоступен');return;
     }
-    Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AttachmentInspectorScreen(file:document)));
+    Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AttachmentInspectorScreen(file:document,expectedStore:store)));
   }
 
   void _openNote(ParsedNote note) {
