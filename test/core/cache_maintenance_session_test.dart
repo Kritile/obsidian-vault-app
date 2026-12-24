@@ -12,6 +12,9 @@ import 'package:pavel_vault/src/core/sync/webdav_profile.dart';
 class _Sync extends SyncController{
   _Sync(super.vault);
   bool failClose=false;
+  bool stopped=false;
+  @override
+  bool get lastFullSyncCancelled=>stopped;
   int configurations=0;
   @override
   Future<void> synchronize()async{}
@@ -43,6 +46,14 @@ class _Settings extends SettingsController{
   return(vault:vault,sync:sync,settings:settings,session:session);
 }
 void main(){
+
+  test('stopped preliminary sync cancels cache cleanup before removing anything',()async{
+    final f=fixture();f.sync.stopped=true;
+    await expectLater(f.session.clearCurrentOfflineCache(expectedProfileId:'profile-test',expectedStore:f.vault.store),throwsStateError);
+    expect(f.settings.clears,0);
+    expect(f.sync.activeProfile?.id,'profile-test');
+  });
+
   test('failed sync engine close restores the original profile before ending cleanup',()async{
     final f=fixture();f.sync.failClose=true;
     await expectLater(f.session.clearCurrentOfflineCache(expectedProfileId:'profile-test',expectedStore:f.vault.store),throwsStateError);

@@ -12,6 +12,32 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+
+  test('stopped full sync does not mark last successful sync or trigger derived reports',()async{
+    final vault=_TestVault()..ready=true;
+    final remote=_GatedWebDav();
+    final engine=SyncEngine(local:_EmptyVault(),store:_MemoryStore(),remote:remote);
+    final controller=SyncController(vault,engineFactory:(_,_)=>engine);
+    controller.configure(WebDavProfile(id:'test',name:'Test',baseUrl:Uri.parse('https://example.test/vault/'),
+      username:'user',password:'secret'));
+    var reports=0,lastSync=0;
+    controller.onVaultChanged=()async{reports++;};
+    controller.onSynchronized=(_)async{lastSync++;};
+    final operation=controller.synchronize();
+    await remote.firstStarted.future;
+    expect(controller.fullSyncActive,isTrue);
+    controller.stopFullSync();
+    expect(controller.fullSyncStopping,isTrue);
+    remote.firstGate.complete();
+    await operation;
+    expect(controller.busy,isFalse);
+    expect(controller.fullSyncActive,isFalse);
+    expect(controller.syncMessage,contains('Остановлено'));
+    expect(controller.lastFullSyncCancelled,isTrue);
+    expect(reports,0);expect(lastSync,0);
+    await controller.close();controller.dispose();
+  });
+
   test('profile close immediately blocks new writes until a workspace is configured', () async {
     final vault = _RecordingVault()..ready=true;
     final controller = SyncController(vault);

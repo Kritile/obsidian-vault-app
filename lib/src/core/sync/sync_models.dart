@@ -101,15 +101,22 @@ class SyncConflict {
   final bool localMissing, remoteMissing;
 }
 
+class SyncStopSignal {
+  bool requested=false;
+  void request()=>requested=true;
+}
+
 class SyncResult {
   const SyncResult({
     required this.downloaded,
     required this.uploaded,
     required this.conflicts,
     this.deferredAttachments = 0,
+    this.cancelled = false,
   });
   final int downloaded;
   final int deferredAttachments;
+  final bool cancelled;
   final int uploaded;
   final List<SyncConflict> conflicts;
 }
