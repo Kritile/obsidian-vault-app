@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -10,6 +11,7 @@ import '../../core/vault/portable_notes_backup.dart';
 import '../../core/sync/webdav_client.dart';
 import '../../core/sync/attachment_policy.dart';
 import '../../core/sync/webdav_profile.dart';
+import '../../core/sync/connection_template.dart';
 import '../../shared/page_scaffold.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -73,6 +75,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               busy: session.busy,
               onSelect: () => _switch(profile),
               onEdit: () => _editProfile(profile),
+              onCopy: () => _copyProfileTemplate(profile),
               onDelete: () => _deleteProfile(profile),
             ),
           ),
@@ -426,6 +429,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _refreshUsage();
   }
 
+  Future<void> _copyProfileTemplate(WebDavProfile selected) async {
+    final session = ref.read(sessionControllerProvider);
+    if (session.locked || session.busy) return;
+    final profile = session.webDavProfiles.where((item)=>item.id==selected.id).firstOrNull;
+    if (profile == null) return;
+    final sync = ref.read(syncControllerProvider);
+    try {
+      final mode = sync.activeProfile?.id == profile.id ? sync.currentAttachmentPolicy?.mode : null;
+      final template = ConnectionTemplate.fromProfile(profile,offlineMode:mode);
+      await Clipboard.setData(ClipboardData(text:template.encode()));
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+          content:Text('Адрес и логин скопированы. Пароль и PIN не включены.'),
+        ));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+          content:Text('Не удалось скопировать настройки подключения'),
+        ));
+      }
+    }
+  }
+
   Future<void> _editProfile([WebDavProfile? profile]) async {
     final result = await showDialog<_ProfileInput>(
       context: context,
@@ -635,6 +662,7 @@ class _ProfileCard extends StatelessWidget {
     required this.busy,
     required this.onSelect,
     required this.onEdit,
+    required this.onCopy,
     required this.onDelete,
   });
   final WebDavProfile profile;
@@ -642,6 +670,7 @@ class _ProfileCard extends StatelessWidget {
   final bool busy;
   final VoidCallback onSelect;
   final VoidCallback onEdit;
+  final VoidCallback onCopy;
   final VoidCallback onDelete;
   @override
   Widget build(BuildContext context) => Card(
@@ -673,9 +702,14 @@ class _ProfileCard extends StatelessWidget {
       isThreeLine: true,
       onTap: active || busy ? null : onSelect,
       trailing: PopupMenuButton<String>(
-        onSelected: (value) => value == 'edit' ? onEdit() : onDelete(),
+        onSelected: (value) {
+          if (value == 'edit') { onEdit(); }
+          else if (value == 'copy') { onCopy(); }
+          else if (value == 'delete') { onDelete(); }
+        },
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'edit', child: Text('Изменить')),
+          PopupMenuItem(value: 'copy', child: Text('Копировать настройки (без пароля)')),
           PopupMenuItem(value: 'delete', child: Text('Удалить')),
         ],
       ),
