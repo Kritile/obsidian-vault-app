@@ -709,8 +709,16 @@ class SyncEngine {
           : await readAttachmentPolicy();
 
       _progress('Получение списка файлов с WebDAV');
+      final List<WebDavEntry> tree;
+      try {
+        tree=await _remote.listTree(stopRequested:()=>stop?.requested==true);
+      } on WebDavListingCancelled {
+        if(stop?.requested!=true)rethrow;
+        await _saveState(state);
+        return const SyncResult(downloaded:0,uploaded:0,conflicts:[],cancelled:true);
+      }
       final remote = {
-        for (final file in await _remote.listTree())
+        for (final file in tree)
           if (!file.isDirectory && !_ignored(file.path)) file.path: file,
       };
       if(stop?.requested==true){

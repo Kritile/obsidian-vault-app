@@ -545,7 +545,7 @@ class _Remote extends WebDavClient {
   }
 
   @override
-  Future<List<WebDavEntry>> listTree() async => [
+  Future<List<WebDavEntry>> listTree({bool Function()? stopRequested}) async => [
     for (final path in values.keys) (await entry(path))!,
   ];
   @override

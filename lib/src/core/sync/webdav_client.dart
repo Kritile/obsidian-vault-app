@@ -153,6 +153,10 @@ class WebDavQuota {
   final int? usedBytes;
 }
 
+class WebDavListingCancelled implements Exception {
+  const WebDavListingCancelled();
+}
+
 class WebDavClient {
   WebDavClient(WebDavCredentials credentials)
     : _base = _validatedBase(credentials.baseUrl),
@@ -254,7 +258,7 @@ class WebDavClient {
   /// Releases the temporary HTTP client after a connection check.
   void close() => _dio.close(force: true);
 
-  Future<List<WebDavEntry>> listTree() async {
+  Future<List<WebDavEntry>> listTree({bool Function()? stopRequested}) async {
     AppLog.info(
       'WebDAV',
       'Начато рекурсивное чтение дерева через PROPFIND Depth: 1',
@@ -263,10 +267,14 @@ class WebDavClient {
     final pending = <String>[''];
     final visited = <String>{};
     while (pending.isNotEmpty) {
+      if(stopRequested?.call()==true)throw const WebDavListingCancelled();
       final batch = pending.take(6).toList(growable: false);
       pending.removeRange(0, batch.length);
       final directories = batch.where(visited.add).toList(growable: false);
       final batches = await Future.wait(directories.map(_listDirectory));
+      // A partial traversal is never a valid remote snapshot. Wait for this
+      // bounded batch, then stop before launching another set of requests.
+      if(stopRequested?.call()==true)throw const WebDavListingCancelled();
       for (var index = 0; index < directories.length; index++) {
         final directory = directories[index];
         for (final entry in batches[index]) {

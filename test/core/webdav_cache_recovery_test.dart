@@ -157,7 +157,7 @@ class _RecoveryWebDav extends WebDavClient {
   final Map<String, Uint8List> values;
 
   @override
-  Future<List<WebDavEntry>> listTree() async => values.entries
+  Future<List<WebDavEntry>> listTree({bool Function()? stopRequested}) async => values.entries
       .map(
         (entry) => WebDavEntry(
           path: entry.key,

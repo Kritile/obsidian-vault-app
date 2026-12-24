@@ -745,7 +745,7 @@ class _FakeWebDav extends WebDavClient {
 
 
   @override
-  Future<List<WebDavEntry>> listTree() async {
+  Future<List<WebDavEntry>> listTree({bool Function()? stopRequested}) async {
     if (!listStarted.isCompleted) listStarted.complete();
     await listGate?.future;
     return [...entries, for (final path in values.keys) (await entry(path))!];
