@@ -27,7 +27,11 @@ Future<void> showConflict(WidgetTester tester, SyncConflict conflict) async {
     syncControllerProvider.overrideWith((ref)=>sync),
     sessionControllerProvider.overrideWith((ref)=>session),
   ],child:const MaterialApp(home:SyncScreen())));
-  await tester.scrollUntilVisible(find.text('Сравнить'),150);
+  await tester.scrollUntilVisible(find.text('Сравнить').hitTestable(),150);
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text('Сравнить'));
+  await tester.pumpAndSettle();
+  expect(find.text('Сравнить').hitTestable(), findsOneWidget);
   await tester.tap(find.text('Сравнить'));
   await tester.pumpAndSettle();
 }
