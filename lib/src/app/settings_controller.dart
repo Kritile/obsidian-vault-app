@@ -63,7 +63,7 @@ class SettingsController extends ChangeNotifier {
 
   Future<void> _appearanceWrite(Future<void> Function() task){
     final operation=_appearanceTail.then((_)=>task());
-    _appearanceTail=operation.then<void>((_){},onError:(Object _,StackTrace __){});
+    _appearanceTail=operation.then<void>((_){},onError:(Object _,StackTrace _){});
     return operation;
   }
   Future<void> setAppTheme(AppThemePreference value)=>_appearanceWrite(()async{
