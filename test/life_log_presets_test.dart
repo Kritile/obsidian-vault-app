@@ -11,6 +11,8 @@ import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/crypto/credential_store.dart';
 import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/features/life_hub/life_log_screen.dart';
+import 'package:pavel_vault/src/core/vault/life_hub.dart';
+import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/features/life_hub/life_log_presets.dart';
 class _PresetStore extends EncryptedObjectStore{
@@ -110,6 +112,47 @@ void main(){
    await tester.tap(find.byTooltip('Развернуть фильтры'));await tester.pumpAndSettle();
    final editable=find.descendant(of:find.byType(SearchBar),matching:find.byType(EditableText));
    expect(tester.widget<EditableText>(editable).controller.text,'Уход');
+   expect(tester.takeException(),isNull);
+ });
+
+ testWidgets('object history applies an exact local path and resets without editing data',(tester)async{
+   tester.view.devicePixelRatio=1;tester.view.physicalSize=const Size(600,1100);
+   addTearDown(tester.view.resetDevicePixelRatio);addTearDown(tester.view.resetPhysicalSize);
+   const a='Areas/Паукообразные/Животные/A.md';
+   const b='Areas/Паукообразные/Животные/AA.md';
+   final now=DateTime.now().subtract(const Duration(minutes:10));
+   VaultDocument doc(String path,String source)=>VaultDocument(
+     path:path,modifiedAt:now,bytes:Uint8List.fromList(utf8.encode(source)));
+   var journal='# Care\n\n| Дата | Особь | Событие | Результат | Комментарий |\n| --- | --- | --- | --- | --- |\n';
+   journal=appendCareJournal(journal,path:a,id:'LP-01',action:'Наблюдение',at:now);
+   journal=appendCareJournal(journal,path:b,id:'LP-02',action:'Наблюдение',at:now);
+   final vault=VaultController()..ready=true..store=_PresetStore();
+   vault.index.rebuild([
+     doc(a,'---\ntype: specimen\nid: LP-01\nspecies: Lasiodora\n---\n# First'),
+     doc(b,'---\ntype: specimen\nid: LP-02\nspecies: Lasiodora\n---\n# Second'),
+     doc(careJournalPath,journal),
+   ]);
+   final credentials=CredentialStore(),sync=SyncController(vault);
+   final settings=SettingsController(credentials,vault);
+   final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+     settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+   await tester.pumpWidget(ProviderScope(overrides:[
+     vaultControllerProvider.overrideWith((ref)=>vault),
+     syncControllerProvider.overrideWith((ref)=>sync),
+     sessionControllerProvider.overrideWith((ref)=>session),
+   ],child:const MaterialApp(home:LifeLogScreen())));
+   await tester.pumpAndSettle();
+   final event=find.text('Наблюдение · LP-01');
+   await tester.ensureVisible(event);await tester.tap(event);await tester.pumpAndSettle();
+   final history=find.text('История объекта');
+   await tester.tap(history);await tester.pumpAndSettle();
+   expect(find.text('Объект: A'),findsOneWidget);
+   expect(find.text('Наблюдение · LP-02'),findsNothing);
+   expect(find.text('Наблюдение · LP-01'),findsOneWidget);
+   final reset=find.byTooltip('Сбросить фильтры');
+   await tester.ensureVisible(reset);await tester.tap(reset);await tester.pumpAndSettle();
+   expect(find.text('Объект: A'),findsNothing);
+   expect(find.text('Наблюдение · LP-02'),findsOneWidget);
    expect(tester.takeException(),isNull);
  });
 }
