@@ -243,11 +243,14 @@ class LifeEvent {
     required this.date,
     this.hasTime = false,
     this.detail = '',
+    this.recordPath,
   });
   final String type, title, path, detail;
+  final String? recordPath;
   final DateTime date;
   final bool hasTime;
-  String get sourcePath => path;
+  /// Actual Markdown record, as distinct from the object it describes.
+  String get sourcePath => recordPath ?? path;
 }
 
 DateTime? _date(Object? x) {
@@ -272,6 +275,7 @@ LifeEvent? _event(
   String path,
   Object? when, [
   String detail = '',
+  String? recordPath,
 ]) {
   final d = _date(when);
   return d == null
@@ -283,6 +287,7 @@ LifeEvent? _event(
           date: d,
           hasTime: _hasTime(when),
           detail: detail,
+          recordPath: recordPath,
         );
 }
 
@@ -399,6 +404,7 @@ List<LifeEvent> readCareJournal(String source) {
       path,
       _unescape(c[0]),
       details,
+      careJournalPath,
     );
     if (event != null) result.add(event);
   }
@@ -554,6 +560,7 @@ List<LifeEvent> lifeHistory(
               target,
               a['at'],
               old.isEmpty ? '' : '$old → $target',
+              p,
             ),
           );
         } catch (_) {}
@@ -585,6 +592,7 @@ List<LifeEvent> lifeHistory(
           target,
           when,
           progress == null ? lifeText(f['comment']) : readingProgressDetail(progress),
+          p,
         ),
       );
       continue;
