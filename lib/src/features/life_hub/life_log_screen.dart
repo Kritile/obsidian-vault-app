@@ -113,6 +113,8 @@ class LifeLogScreen extends ConsumerStatefulWidget {
 class _LifeLogState extends ConsumerState<LifeLogScreen> {
   String period = 'Последние', kind = '', query = '', mode = 'events';
   int limit = 30;
+  bool compact = false;
+  bool _settingsLoaded = false, _preferenceSaving = false;
   DateTimeRange? range;
   List<String> exclusions = [];
   static const settingsKey = '__vellum_life_log_settings_v1__';
@@ -126,6 +128,9 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
     // A profile may have different excluded paths, limits and private queries.
     exclusions = [];
     limit = 30;
+    compact = false;
+    _settingsLoaded=false;
+    _preferenceSaving=false;
     query = '';
     kind = '';
     mode = 'events';
@@ -156,9 +161,12 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
       setState(() {
         exclusions = nextExclusions;
         if ([20, 30, 50, 100].contains(n)) limit = n as int;
+        compact=j['compact']==true;
       });
     } catch (_) {
       // Settings are local preferences; malformed metadata does not block the log.
+    } finally {
+      if(_currentStore(store,generation))setState(()=>_settingsLoaded=true);
     }
   }
 
@@ -178,7 +186,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
       );
       if (draft == null || !current()) return;
       await store.write(settingsKey, Uint8List.fromList(
-        utf8.encode(jsonEncode({'exclude': draft.exclusions, 'limit': draft.limit})),
+        utf8.encode(jsonEncode({'exclude': draft.exclusions, 'limit': draft.limit,'compact':compact})),
       ));
       if (!current()) return;
       setState(() {
@@ -189,6 +197,27 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
       if (mounted && current()) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Не удалось сохранить настройки: $error')));
       }
+    }
+  }
+
+  Future<void> _toggleDensity() async {
+    final store = _settingsStore;
+    if(store==null||!_settingsLoaded||_preferenceSaving)return;
+    final session=ref.read(sessionControllerProvider),profile=session.activeProfileId;
+    final generation=_settingsGeneration;
+    bool current()=>_currentStore(store,generation)&&!session.locked&&!session.busy&&session.activeProfileId==profile;
+    if(!current())return;
+    final next=!compact;
+    setState(()=>_preferenceSaving=true);
+    try{
+      await store.write(settingsKey,Uint8List.fromList(utf8.encode(jsonEncode({
+        'exclude':exclusions,'limit':limit,'compact':next,
+      }))));
+      if(current())setState(()=>compact=next);
+    }catch(error){
+      if(mounted&&current())ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось сохранить вид: $error')));
+    }finally{
+      if(_currentStore(store,generation))setState(()=>_preferenceSaving=false);
     }
   }
 
@@ -267,6 +296,11 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
         title: const Text('Лог жизни'),
         actions: [
           IconButton(
+            tooltip: compact?'Развёрнутый журнал':'Компактный журнал',
+            icon: Icon(compact?Icons.view_agenda_outlined:Icons.view_list_outlined),
+            onPressed: _settingsLoaded&&!_preferenceSaving?_toggleDensity:null,
+          ),
+          IconButton(
             tooltip: 'Экспорт CSV',
             icon: const Icon(Icons.download_outlined),
             onPressed: filtered.isEmpty || _settingsStore == null ? null : () => _export(filtered, shown.length),
@@ -274,7 +308,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
           IconButton(
             tooltip: 'Исключения и настройки',
             icon: const Icon(Icons.tune),
-            onPressed: _settingsStore == null ? null : _settings,
+            onPressed: !_settingsLoaded||_preferenceSaving ? null : _settings,
           ),
         ],
       ),
@@ -290,7 +324,9 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
               child: Column(
                 children: [
-                  Container(
+                  if(compact)
+                    Align(alignment:Alignment.centerLeft,child:Text('${all.where((e)=>lifeDay(e.date)==lifeDay(now)&&e.type!=\'edit\').length} событий сегодня · всего ${all.length}',style:Theme.of(context).textTheme.labelLarge))
+                  else Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -462,11 +498,16 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                                 child: child,
                               ),
                               child: Card(
+                                elevation: compact?0:null,
+                                margin: compact?const EdgeInsets.symmetric(vertical:1):null,
                                 child: ExpansionTile(
+                                  dense:compact,
+                                  visualDensity:compact?VisualDensity.compact:null,
+                                  tilePadding:compact?const EdgeInsets.symmetric(horizontal:8):null,
                                   leading: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
-                                      Icon(_icon(e.type), color: accent),
+                                      Icon(_icon(e.type), color: accent,size:compact?16:24),
                                       Text(
                                         time,
                                         style: Theme.of(
@@ -477,10 +518,8 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                                   ),
                                   title: Text(
                                     e.title,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium,
-                                    maxLines: 2,
+                                    style: compact?Theme.of(context).textTheme.bodyMedium:Theme.of(context).textTheme.titleMedium,
+                                    maxLines: compact?1:2,
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                   subtitle: Text(
