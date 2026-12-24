@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/sync/webdav_client.dart';
+import '../../core/sync/connection_template.dart';
 import '../../core/sync/attachment_policy.dart';
 
 class ConnectScreen extends ConsumerStatefulWidget {
@@ -22,6 +24,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   String? _probeResult;
   bool _probeSucceeded = false;
   bool _probing = false;
+  bool _importingTemplate = false;
   bool _passwordVisible = false;
   bool _connectAttempted = false;
   var _offlineMode = AttachmentOfflineMode.full;
@@ -49,8 +52,40 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
     return error == null ? uri : null;
   }
 
+  Future<void> _importTemplate() async {
+    final session = ref.read(sessionControllerProvider);
+    if (_probing || _importingTemplate || session.busy || session.locked) return;
+    setState(() => _importingTemplate = true);
+    try {
+      final raw = await (widget.readTemplate?.call() ??
+          Clipboard.getData(Clipboard.kTextPlain).then((value) => value?.text));
+      if (!mounted || session.locked || session.busy) return;
+      if (raw == null || raw.trim().isEmpty) throw const FormatException('Буфер обмена пуст');
+      final template = ConnectionTemplate.decode(raw);
+      setState(() {
+        _url.text = template.baseUrl.toString();
+        _username.text = template.username;
+        // Password belongs to the old endpoint; never reuse it implicitly.
+        _password.clear();
+        _passwordVisible = false;
+        if (template.offlineMode != null) _offlineMode = template.offlineMode!;
+        _probeResult = null;
+        _probeSucceeded = false;
+        _connectAttempted = false;
+        _validationError = null;
+        _securityWarning = WebDavPathCodec.securityWarning(template.baseUrl);
+      });
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _validationError = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _validationError = 'Не удалось прочитать шаблон подключения');
+    } finally {
+      if (mounted) setState(() => _importingTemplate = false);
+    }
+  }
+
   Future<void> _probe() async {
-    if (_probing || ref.read(sessionControllerProvider).busy) return;
+    if (_probing || _importingTemplate || ref.read(sessionControllerProvider).busy) return;
     final uri = _validate(requiresPin: false);
     if (uri == null) return;
     setState(() {
@@ -86,7 +121,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
 
   Future<void> _connect() async {
     final controller = ref.read(sessionControllerProvider);
-    if (_probing || controller.busy) return;
+    if (_probing || _importingTemplate || controller.busy) return;
     final uri = _validate(requiresPin: !controller.hasConfiguredPin);
     if (uri == null) return;
     setState(() {
@@ -104,7 +139,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
 
   Future<void> _startLocal() async {
     final controller = ref.read(sessionControllerProvider);
-    if (_probing || controller.busy) return;
+    if (_probing || _importingTemplate || controller.busy) return;
     if (!controller.hasConfiguredPin && !RegExp(r'^\d{4,}$').hasMatch(_pin.text)) {
       setState(() => _validationError = 'PIN должен содержать не менее 4 цифр');
       return;
@@ -124,7 +159,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = ref.watch(sessionControllerProvider);
-    final busy = controller.busy || _probing;
+    final busy = controller.busy || _probing || _importingTemplate;
     final narrow = MediaQuery.sizeOf(context).width < 380;
     final error = _validationError ?? (_connectAttempted ? controller.error : null);
     return Scaffold(
@@ -153,6 +188,9 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 24),
+                      OutlinedButton.icon(onPressed: busy ? null : _importTemplate,
+                        icon: const Icon(Icons.content_paste), label: const Text('Вставить настройки (без пароля)')),
+                      const SizedBox(height: 8),
                       TextField(
                         enabled: !busy,
                         controller: _url,
