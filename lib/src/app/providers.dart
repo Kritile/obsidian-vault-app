@@ -91,6 +91,6 @@ final projectServiceProvider = Provider<ProjectService>((ref) {
 final nativeEntityServiceProvider = Provider<NativeEntityService>((ref) {
   return NativeEntityService(
     ref.read(vaultControllerProvider),
-    ref.read(syncControllerProvider).saveNote,
+    ref.read(syncControllerProvider),
   );
 });

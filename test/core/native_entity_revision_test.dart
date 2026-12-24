@@ -36,7 +36,7 @@ void main(){
     final vault=VaultController();
     await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:dir));
     final sync=_ConcurrentSync(vault);sync.configure(null);addTearDown(sync.dispose);
-    final service=NativeEntityService(vault,sync.saveNote);
+    final service=NativeEntityService(vault,sync);
     final actual=await service.create(NativeEntityKind.book,{'title':'Parallel','author':'Author'});
     expect(actual,'Areas/Книги/Parallel-2.md');
     expect((await vault.read('Areas/Книги/Parallel.md'))!.text,'# Existing record');
