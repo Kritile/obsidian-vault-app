@@ -29,7 +29,7 @@ void main(){
       doc(c,'---\ntype: specimen\nid: RB-01\nspecies: Ranong\n---\n# Third'),
       doc(careJournalPath,journal),
     ]);
-    await tester.binding.setSurfaceSize(const Size(380,900));
+    await tester.binding.setSurfaceSize(const Size(240,900));
     addTearDown(()=>tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(ProviderScope(overrides:[
       vaultControllerProvider.overrideWith((ref)=>vault),
