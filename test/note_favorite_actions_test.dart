@@ -1,0 +1,63 @@
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pavel_vault/src/app/providers.dart';
+import 'package:pavel_vault/src/app/report_controller.dart';
+import 'package:pavel_vault/src/app/session_controller.dart';
+import 'package:pavel_vault/src/app/settings_controller.dart';
+import 'package:pavel_vault/src/app/sync_controller.dart';
+import 'package:pavel_vault/src/app/vault_controller.dart';
+import 'package:pavel_vault/src/core/crypto/credential_store.dart';
+import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
+import 'package:pavel_vault/src/core/vault/vault_models.dart';
+import 'package:pavel_vault/src/core/vault/workspace_navigation.dart';
+import 'package:pavel_vault/src/features/vault/note_screen.dart';
+
+class _LocalStore extends EncryptedObjectStore{
+  final values=<String,Uint8List>{};
+  @override Future<Uint8List?> read(String key)async=>values[key];
+  @override Future<void> write(String key,Uint8List bytes)async{values[key]=Uint8List.fromList(bytes);}
+  @override Future<void> remove(String key)async{values.remove(key);}
+}
+void main(){
+ test('wiki links preserve full folder path and reject broken syntax',(){
+   expect(workspaceWikiLink('A/Note.md'),'[[A/Note]]');
+   expect(workspaceWikiLink('A/Table.base'),'[[A/Table.base]]');
+   expect(workspaceWikiLink('A/Note#heading.md'),isNull);
+   expect(workspaceWikiLink('../outside.md'),isNull);
+ });
+ testWidgets('note favorites use existing local pins and reject profile switch',(tester)async{
+   final old=_LocalStore(),replacement=_LocalStore();
+   final vault=VaultController()..ready=true..store=old;
+   final note=vault.parser.parse(VaultDocument(path:'Folder/Note.md',
+     bytes:vault.parser.encode('# Note'),modifiedAt:DateTime.utc(2026,12,24)));
+   final credentials=CredentialStore(),sync=SyncController(vault);
+   final settings=SettingsController(credentials,vault);
+   final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+     settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+   final previous='Folder/Another.md';
+   old.values[workspacePinsKey]=WorkspacePins([previous]).encode();
+   await tester.pumpWidget(ProviderScope(overrides:[
+     vaultControllerProvider.overrideWith((ref)=>vault),
+     syncControllerProvider.overrideWith((ref)=>sync),
+     sessionControllerProvider.overrideWith((ref)=>session),
+   ],child:MaterialApp(home:NoteScreen(note:note))));
+   await tester.pumpAndSettle();
+   Future<void> open()async{
+      await tester.tap(find.byTooltip('Действия заметки'));await tester.pumpAndSettle();
+      await tester.tap(find.text('Избранное'));await tester.pumpAndSettle();
+   }
+   await open();
+   await tester.tap(find.text('Добавить в избранное'));await tester.pumpAndSettle();
+   expect(WorkspacePins.decode(old.values[workspacePinsKey]).paths,
+     ['Folder/Note.md',previous]);
+   await open();
+   vault.store=replacement;session.activeProfileId='new-profile';
+   await tester.tap(find.text('Убрать из избранного'));await tester.pumpAndSettle();
+   expect(WorkspacePins.decode(old.values[workspacePinsKey]).paths,
+     ['Folder/Note.md',previous]);
+   expect(replacement.values[workspacePinsKey],isNull);
+   expect(tester.takeException(),isNull);
+ });
+}
