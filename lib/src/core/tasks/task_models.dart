@@ -95,7 +95,11 @@ class EmbeddedTask {
 DateTime? taskDate(Object? value) {
   final raw = value?.toString().trim();
   if (raw == null || raw.isEmpty) return null;
-  return DateTime.tryParse(raw.length >= 10 ? raw.substring(0, 10) : raw);
+  final match=RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(raw);
+  if(match==null||(raw.length>10&&DateTime.tryParse(raw)==null))return null;
+  final year=int.parse(match[1]!),month=int.parse(match[2]!),day=int.parse(match[3]!);
+  final parsed=DateTime(year,month,day);
+  return parsed.year==year&&parsed.month==month&&parsed.day==day?parsed:null;
 }
 
 DateTime taskDay(DateTime value) =>
@@ -164,6 +168,12 @@ class TaskRecurrence {
       );
     }
     if (days.isEmpty) return day.add(Duration(days: 7 * interval));
+    // Once an occurrence falls on a selected weekday, visit the other
+    // selected weekdays in that active week before skipping interval weeks.
+    if (interval>1&&days.contains(day.weekday)) {
+      final remaining=days.where((weekday)=>weekday>day.weekday).toList()..sort();
+      if(remaining.isNotEmpty)return DateTime(day.year,day.month,day.day+remaining.first-day.weekday);
+    }
     if (interval == 1) {
       for (var offset = 1; offset <= 7; offset++) {
         final candidate = day.add(Duration(days: offset));
