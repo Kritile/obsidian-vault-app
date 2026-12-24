@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
+import '../../core/vault/life_history_cache.dart';
 import '../../core/vault/care_batch_service.dart';
 import 'care_batch_dialog.dart';
 import 'plant_batch_dialog.dart';
@@ -58,6 +59,7 @@ Future<void> openLifeNote(
 }
 
 String _id(ParsedNote n) => lifeText(n.frontmatter['id']);
+String _journalTargetLabel(ParsedNote note)=>_id(note).trim().isEmpty?lifeTitle(note):'${_id(note)} · ${lifeTitle(note)}';
 String _photo(ParsedNote note) =>
     ['photo', 'Фото', 'image', 'cover', 'poster', 'image_link']
         .map((k) => lifeText(note.frontmatter[k]))
@@ -270,13 +272,14 @@ class LifeSectionScreen extends ConsumerStatefulWidget {
 class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
   String query = '', filter = '', sort = 'Название';
   bool compact = false, showJournal = false;
-  String journalAction = '';
+  String journalAction = '', journalSpecies='',journalTarget='';
   DateTimeRange? journalRange;
+  final _history=LifeHistoryCache();
   @override
   Widget build(BuildContext context) {
     final idx = ref.watch(vaultControllerProvider).index,
         s = widget.section,
-        events = lifeHistory(idx.notes),
+        events = _history.read(idx,const []),
         motion = ref.watch(settingsControllerProvider).motionPreference;
     final all = idx.notes.where(s.includes).toList();
     final reading = s.key == 'books' ? latestReadingProgress(idx.notes, DateTime.now()) : const <String,ReadingProgressRecord>{};
@@ -289,9 +292,22 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
         .toList();
     final eventKinds =
         journal.map((e) => e.title.split(' · ').first).toSet().toList()..sort();
+    if(journalAction.isNotEmpty&&!eventKinds.contains(journalAction))journalAction='';
+    final byPath=<String,List<LifeEvent>>{};
+    for(final event in journal){byPath.putIfAbsent(event.path,()=>[]).add(event);}
+    final speciesByPath={for(final n in all)n.document.path:
+      lifeText(n.frontmatter['species']).trim().isEmpty?'Не указано':lifeText(n.frontmatter['species']).trim()};
+    final speciesOptions=speciesByPath.values.toSet().toList()..sort();
+    if(!speciesOptions.contains(journalSpecies))journalSpecies='';
+    final targetOptions=all.where((n)=>journalSpecies.isEmpty||speciesByPath[n.document.path]==journalSpecies).toList()
+      ..sort((a,b)=>_journalTargetLabel(a).compareTo(_journalTargetLabel(b)));
+    if(!targetOptions.any((n)=>n.document.path==journalTarget))journalTarget='';
+    final filterWidth=(MediaQuery.sizeOf(context).width-24).clamp(0,260).toDouble();
     final journalFiltered = journal.where((e) {
       final d = DateTime(e.date.year, e.date.month, e.date.day);
-      return (journalAction.isEmpty ||
+      return (journalSpecies.isEmpty||speciesByPath[e.path]==journalSpecies)&&
+          (journalTarget.isEmpty||e.path==journalTarget)&&
+          (journalAction.isEmpty ||
               e.title.split(' · ').first == journalAction) &&
           (journalRange == null ||
               (!d.isBefore(journalRange!.start) &&
@@ -302,13 +318,14 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
             e.path,
           ].join(' ').toLowerCase().contains(query.toLowerCase().trim());
     }).toList();
-    final groups = all.map((n) => _recentGroup(s, n, events)).toSet().toList()
-      ..sort();
+    final groupByPath={for(final n in all)n.document.path:_recentGroup(s,n,byPath[n.document.path]??const [])};
+    final groups = groupByPath.values.toSet().toList()..sort();
+    if(filter.isNotEmpty&&!groups.contains(filter))filter='';
     final needle = query.trim().toLowerCase();
     final shown = all
         .where(
           (n) =>
-              (filter.isEmpty || _recentGroup(s, n, events) == filter) &&
+              (filter.isEmpty || groupByPath[n.document.path] == filter) &&
               [
                 lifeTitle(n),
                 ...s.fields.map((k) => lifeText(lifeField(n, k))),
@@ -373,6 +390,20 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       if (showJournal) ...[
+                        if(s.key=='arachnids')
+                          SizedBox(width:filterWidth,child:DropdownButton<String>(
+                            isExpanded:true,value:journalSpecies,
+                            items:[const DropdownMenuItem(value:'',child:Text('Все виды')),
+                              for(final species in speciesOptions)DropdownMenuItem(value:species,
+                                child:Text(species,maxLines:1,overflow:TextOverflow.ellipsis))],
+                            onChanged:(value)=>setState(()=>journalSpecies=value??''))),
+                        if(s.key=='arachnids'||s.key=='plants')
+                          SizedBox(width:filterWidth,child:DropdownButton<String>(
+                            isExpanded:true,value:journalTarget,
+                            items:[DropdownMenuItem(value:'',child:Text(s.key=='arachnids'?'Все особи':'Все растения')),
+                              for(final note in targetOptions)DropdownMenuItem(value:note.document.path,
+                                child:Text(_journalTargetLabel(note),maxLines:1,overflow:TextOverflow.ellipsis))],
+                            onChanged:(value)=>setState(()=>journalTarget=value??''))),
                         DropdownButton<String>(
                           value: eventKinds.contains(journalAction)
                               ? journalAction
@@ -487,9 +518,7 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                       itemBuilder: (context, i) {
                         final n = shown[i];
                         final progress = reading[n.document.path];
-                        final last = journal
-                            .where((e) => e.path == n.document.path)
-                            .firstOrNull;
+                        final last = byPath[n.document.path]?.firstOrNull;
                         String photo = _photo(n);
                         if (photo.isEmpty && s.key == 'arachnids') {
                           final species = idx.resolveLink(
