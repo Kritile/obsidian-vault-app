@@ -123,4 +123,17 @@ void main() {
     await expectLater(settings.clearCurrentVaultCache(),throwsA(isA<StateError>()));
     expect((await vault.read('Note.md'))?.text,'# Keep me');
   });
+
+  test('saving in a deliberately local workspace is not shown as a network error', () async {
+    final root=await Directory.systemTemp.createTemp('vellum-local-save-');
+    addTearDown(()=>root.delete(recursive:true));
+    final vault=TestVault(root);
+    await vault.initializeLocal(imageCacheLimitBytes:1024);
+    final sync=SyncController(vault);
+    addTearDown(sync.dispose);
+    sync.configure(null);
+    await sync.saveNote('Test.md','# Local save');
+    expect((await vault.read('Test.md'))?.text,'# Local save');
+    expect(sync.operationNoticeIsError,isFalse);
+  });
 }
