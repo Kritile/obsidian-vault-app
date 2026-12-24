@@ -24,6 +24,31 @@ class _Sync extends SyncController {
   }
 }
 void main(){
+
+  testWidgets('failed metadata save retains track name and artist for explicit retry',(tester)async{
+    final vault=_Vault()..ready=true..store=EncryptedObjectStore();
+    final actualSync=_Sync(vault)..fail=true;
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),syncControllerProvider.overrideWith((ref)=>actualSync),
+    ],child:MaterialApp(home:Consumer(builder:(context,ref,_)=>Scaffold(
+      body:FilledButton(onPressed:()=>showAddMusic(context,ref),child:const Text('Трек')),
+    )))));
+    await tester.tap(find.text('Трек'));await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first,'Track');
+    await tester.enterText(find.byType(TextFormField).last,'Artist');
+    await tester.tap(find.text('Добавить'));await tester.pumpAndSettle();
+    expect(actualSync.writes,isEmpty);
+    expect(find.text('Track'),findsOneWidget);
+    expect(find.text('Artist'),findsOneWidget);
+    expect(find.textContaining('Test failure'),findsOneWidget);
+    actualSync.fail=false;
+    await tester.tap(find.text('Добавить'));await tester.pumpAndSettle();
+    expect(actualSync.writes.length,1);
+    expect(actualSync.writes.values.single,contains('Artist'));
+    expect(find.text('Новый трек · К загрузке'),findsNothing);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('music add form cannot write metadata into a replaced profile and retains draft',(tester)async{
     final vault=_Vault()..ready=true..store=EncryptedObjectStore();
     final sync=_Sync(vault);
