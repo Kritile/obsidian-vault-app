@@ -13,7 +13,7 @@ void main() {
   final period=ReportPeriod(start:DateTime(2026,7),end:DateTime(2026,7,31),type:'monthly');
   VaultDocument doc(String body)=>VaultDocument(
     path:'Daily/21 July 2026.md',modifiedAt:day,
-    bytes:parser.encode('---\ncreated: 2026-07-21\n---\n'+body));
+    bytes:parser.encode('---\ncreated: 2026-07-21\n---\n$body'));
   test('work entries in the final section are retained',(){
     final index=VaultIndex(parser,WorkEntryCodec())..rebuild([
       doc('## Что было сделано\n- Реальная работа - 2ч - #Project')]);
