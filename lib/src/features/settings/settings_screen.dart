@@ -182,11 +182,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 'Сетевые изображения при необходимости загрузятся повторно.',
                 settings.clearImageCache,
               ),
-              onClearInactive: () => _clear(
-                'Очистить кеш неактивных хранилищ?',
-                'Несинхронизированные данные неактивных профилей будут удалены.',
-                settings.clearInactiveVaultCaches,
-              ),
+              onClearInactive: _clearInactive,
               onClearCurrent: session.localWorkspaceActive ? null : _clearCurrent,
             ),
           ),
@@ -489,7 +485,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       builder: (context) => AlertDialog(
         title: Text('Удалить ${profile.name}?'),
         content: const Text(
-          'Можно сохранить зашифрованный кеш для последующего повторного подключения.',
+          'Можно сохранить зашифрованный кеш для повторного подключения. Удаление с кешем разрешено только для подтверждённых сервером файлов без черновиков и очереди.',
         ),
         actions: [
           TextButton(
@@ -554,11 +550,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  Future<void> _clearInactive() async {
+    final session = ref.read(sessionControllerProvider);
+    final vault = ref.read(vaultControllerProvider);
+    if (!vault.ready || session.locked || session.busy) return;
+    final profileId = session.activeProfileId;
+    final store = vault.store;
+    await _clear('Очистить кеш неактивных хранилищ?',
+      'Удаляются только файлы, подтверждённые сервером. При черновиках, неизвестных версиях или незавершённых операциях очистка отменяется.',
+      ()=>session.clearInactiveOfflineCaches(expectedProfileId:profileId,expectedStore:store));
+  }
+
   Future<void> _clear(
     String title,
     String message,
     Future<void> Function() action,
   ) async {
+    final session = ref.read(sessionControllerProvider);
+    final vault = ref.read(vaultControllerProvider);
+    if(!vault.ready || session.locked || session.busy)return;
+    final store=vault.store,profileId=session.activeProfileId;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -577,7 +588,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
     if (confirmed != true) return;
-    if (!mounted) return;
+    if (!mounted || session.locked || session.busy || session.activeProfileId != profileId || !identical(vault.store,store)) return;
     try {
       await action();
       _refreshUsage();
