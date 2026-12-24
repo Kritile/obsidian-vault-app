@@ -56,18 +56,19 @@ class LifeLogPreset {
 enum PresetChoice {apply,save,delete}
 
 Future<(PresetChoice,LifeLogPreset?)?> showLifeLogPresetPicker(
-  BuildContext context,List<LifeLogPreset> presets, {required Map<String,String> kindLabels})=>
+  BuildContext context,List<LifeLogPreset> presets, {required Map<String,String> kindLabels, bool canSave = true})=>
   showModalBottomSheet<(PresetChoice,LifeLogPreset?)>(
     context:context,showDragHandle:true,isScrollControlled:true,useSafeArea:true,
     builder:(context)=>FractionallySizedBox(heightFactor:.72,child:SafeArea(top:false,child:Column(children:[
       Padding(padding:const EdgeInsets.fromLTRB(16,0,16,8),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Text('Сохранённые фильтры',style:Theme.of(context).textTheme.titleLarge),
         const Text('Тип, период и лимит сохраняются локально. Текст поиска не сохраняется.'),
+        if (!canSave) const Text('Снимите фильтр объекта, чтобы сохранить набор.'),
       ])),
       ListTile(leading:const Icon(Icons.bookmark_add_outlined),
         title:const Text('Сохранить текущий фильтр'),
-        enabled:presets.length<12,
-        onTap:presets.length>=12?null:()=>Navigator.pop(context,(PresetChoice.save,null))),
+        enabled:canSave&&presets.length<12,
+        onTap:!canSave||presets.length>=12?null:()=>Navigator.pop(context,(PresetChoice.save,null))),
       const Divider(height:1),
       Expanded(child:presets.isEmpty?const Center(child:Text('Пока нет сохранённых фильтров')):ListView.builder(
         itemCount:presets.length,itemBuilder:(context,index){
