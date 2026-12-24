@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../core/cache/storage_models.dart';
 import '../core/crypto/credential_store.dart';
@@ -27,6 +28,9 @@ class SettingsController extends ChangeNotifier {
   bool initialized = false;
   bool taskNotificationsEnabled = true;
   int taskReminderHour = 9;
+  static const _privacyChannel=MethodChannel('dev.pavelvault/privacy');
+  bool? screenPrivacy;
+  bool screenPrivacyBusy=false;
 
   Future<void> initialize() async {
     imageCacheLimitBytes = await _credentials.readImageCacheLimit();
@@ -37,9 +41,26 @@ class SettingsController extends ChangeNotifier {
     taskNotificationsEnabled =
         await _credentials.readTaskNotificationsEnabled();
     taskReminderHour = await _credentials.readTaskReminderHour();
+    if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
+      try{screenPrivacy=await _privacyChannel.invokeMethod<bool>('getSecureWindow');}
+      on PlatformException{screenPrivacy=null;}
+      on MissingPluginException{screenPrivacy=null;}
+    }
     await _tasks?.configureNotifications(taskNotificationsEnabled);
     initialized = true;
     notifyListeners();
+  }
+
+  Future<void> setScreenPrivacy(bool value)async{
+    if(screenPrivacy==null||screenPrivacyBusy)return;
+    screenPrivacyBusy=true;notifyListeners();
+    try{
+      final actual=await _privacyChannel.invokeMethod<bool>('setSecureWindow',{'enabled':value});
+      if(actual!=value)throw StateError('Android не подтвердил изменение защиты');
+      screenPrivacy=actual;
+    }finally{
+      screenPrivacyBusy=false;notifyListeners();
+    }
   }
 
   Future<void> setAttachmentFolder(String value) async {

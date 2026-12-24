@@ -121,6 +121,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ),
+          if(settings.screenPrivacy!=null)Card(child:SwitchListTile(
+            title:const Text('Защита снимков экрана'),
+            subtitle:const Text('Android блокирует снимки, трансляцию на незащищённые экраны и предпросмотр недавних приложений. Отключите для диагностики.'),
+            value:settings.screenPrivacy!,
+            onChanged:settings.screenPrivacyBusy?null:(value)async{
+              try{await settings.setScreenPrivacy(value);}
+              catch(_){if(mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Не удалось изменить защиту экрана')));}
+            },
+          )),
           const SizedBox(height: 22),
           _Header(icon: Icons.notifications_outlined, title: 'Задачи'),
           const SizedBox(height: 8),
