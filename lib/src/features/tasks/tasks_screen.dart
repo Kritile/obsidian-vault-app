@@ -49,6 +49,12 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       ],
       child: Column(
         children: [
+          if(controller.notificationError!=null)Padding(padding:const EdgeInsets.fromLTRB(10,0,10,6),
+            child:Card(child:Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(controller.notificationError!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+              TextButton.icon(onPressed:controller.notificationsUpdating?null:controller.retryNotifications,
+                icon:const Icon(Icons.refresh),label:const Text('Повторить напоминания')),
+            ])))),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
             child: SingleChildScrollView(
