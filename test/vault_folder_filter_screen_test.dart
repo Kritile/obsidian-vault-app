@@ -35,7 +35,7 @@ void main() {
     expect(find.text('Outside.pdf'), findsNothing);
     await tester.enterText(find.byType(SearchBar), 'Care.pdf');
     await tester.pumpAndSettle();
-    expect(find.text('Care.pdf'), findsOneWidget);
+    expect(find.descendant(of:find.byType(Card),matching:find.text('Care.pdf')), findsOneWidget);
     expect(find.text('Dog'), findsNothing);
     await tester.enterText(find.byType(SearchBar), '');
     await tester.pumpAndSettle();

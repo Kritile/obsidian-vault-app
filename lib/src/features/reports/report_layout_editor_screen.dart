@@ -28,13 +28,13 @@ class _ReportLayoutEditorScreenState
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PopScope(canPop:!_saving,child:Scaffold(
     appBar: AppBar(
       title: const Text('Редактор отчёта'),
       actions: [
         IconButton(
           tooltip: 'Вернуть стандартную раскладку',
-          onPressed: () => setState(
+          onPressed: _saving?null:() => setState(
             () => _blocks = [...ReportLayoutConfig.defaults().blocks],
           ),
           icon: const Icon(Icons.restart_alt),
@@ -56,14 +56,16 @@ class _ReportLayoutEditorScreenState
       // default Hero avoids retaining this route's RepaintBoundary while the
       // save operation rebuilds the app with WebDAV progress updates.
       heroTag: null,
-      onPressed: _add,
+      onPressed: _saving?null:_add,
       icon: const Icon(Icons.add_chart),
       label: const Text('Добавить блок'),
     ),
     body: ReorderableListView.builder(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 100),
       itemCount: _blocks.length,
+      buildDefaultDragHandles:false,
       onReorderItem: (oldIndex, newIndex) {
+        if(_saving)return;
         setState(() {
           final item = _blocks.removeAt(oldIndex);
           _blocks.insert(newIndex, item.copyWith());
@@ -91,6 +93,7 @@ class _ReportLayoutEditorScreenState
             child: ListTile(
               leading: ReorderableDragStartListener(
                 index: index,
+                enabled:!_saving,
                 child: const Padding(
                   padding: EdgeInsets.all(8),
                   child: Icon(Icons.drag_indicator),
@@ -102,14 +105,16 @@ class _ReportLayoutEditorScreenState
                     ? '${_sourceLabel(block.source)} · ${_visualLabel(block.visualization)}'
                     : 'Стандартный блок',
               ),
-              onTap: block.isCustom ? () => _edit(index) : null,
+              onTap: !_saving&&block.isCustom ? () => _edit(index) : null,
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (block.isCustom)
                     PopupMenuButton<String>(
                       tooltip: 'Действия с блоком',
+                      enabled:!_saving,
                       onSelected: (value) {
+                        if(_saving)return;
                         if (value == 'edit') _edit(index);
                         if (value == 'copy') _duplicate(index);
                         if (value == 'delete') {
@@ -127,7 +132,7 @@ class _ReportLayoutEditorScreenState
                     ),
                   Switch(
                     value: block.visible,
-                    onChanged: (value) => setState(
+                    onChanged: _saving?null:(value) => setState(
                       () => _blocks[index] = block.copyWith(visible: value),
                     ),
                   ),
@@ -138,25 +143,31 @@ class _ReportLayoutEditorScreenState
         );
       },
     ),
-  );
+  ));
 
   Future<void> _add() async {
+    if(_saving)return;
     final value = await Navigator.of(context).push<ReportBlockDefinition>(
       MaterialPageRoute(builder: (_) => const _CustomBlockEditor()),
     );
-    if (value != null && mounted) setState(() => _blocks.add(value));
+    if (value != null && mounted&&!_saving) setState(() => _blocks.add(value));
   }
 
   Future<void> _edit(int index) async {
+    if(_saving||index<0||index>=_blocks.length)return;
+    final original=_blocks[index].id;
     final value = await Navigator.of(context).push<ReportBlockDefinition>(
       MaterialPageRoute(
         builder: (_) => _CustomBlockEditor(initial: _blocks[index]),
       ),
     );
-    if (value != null && mounted) setState(() => _blocks[index] = value);
+    if (value != null && mounted&&!_saving&&index<_blocks.length&&_blocks[index].id==original){
+      setState(() => _blocks[index] = value);
+    }
   }
 
   void _duplicate(int index) {
+    if(_saving||index<0||index>=_blocks.length)return;
     final item = _blocks[index];
     setState(
       () => _blocks.insert(
