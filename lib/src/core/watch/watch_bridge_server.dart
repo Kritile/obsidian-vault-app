@@ -59,7 +59,15 @@ class WatchBridgeServer {
   bool _busy = false;
   bool _closed = false;
   Future<void>? _current;
-  WatchBridgeDiagnostics get diagnostics => const WatchBridgeDiagnostics();
+  int _requests = 0;
+  int? _lastStatus;
+  DateTime? _lastResponseAt;
+  int _lastAcknowledged = 0, _lastErrors = 0;
+  // Counts only, no request body, identifiers, notes or tokens.
+  WatchBridgeDiagnostics get diagnostics => WatchBridgeDiagnostics(
+    requests: _requests, lastStatus: _lastStatus, lastResponseAt: _lastResponseAt,
+    lastAcknowledged: _lastAcknowledged, lastErrors: _lastErrors,
+  );
   int get port => _server.port;
   Uri get uri => Uri.parse('http://127.0.0.1:$port/v1/watch/sync');
 
@@ -106,6 +114,12 @@ class WatchBridgeServer {
       ..set(HttpHeaders.cacheControlHeader, 'no-store')
       ..set('X-Content-Type-Options', 'nosniff');
     response.write(jsonEncode(value));
+    _lastStatus = status;
+    _lastResponseAt = DateTime.now().toUtc();
+    final acknowledged = value['acknowledged'];
+    final errors = value['errors'];
+    _lastAcknowledged = acknowledged is List ? acknowledged.length : 0;
+    _lastErrors = errors is List ? errors.length : 0;
     await response.close();
   }
 
@@ -115,6 +129,7 @@ class WatchBridgeServer {
   bool get _available => !_closed && _backend.available;
 
   Future<void> _handle(HttpRequest request) async {
+    _requests++;
     if (!_available) return _error(request, 503, 'Bridge unavailable');
     if (request.connectionInfo?.remoteAddress.isLoopback != true ||
         request.headers.value(HttpHeaders.hostHeader) != '127.0.0.1:$port') {

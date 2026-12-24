@@ -28,6 +28,7 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
   bool _showToken = false;
   Timer? _timer;
   String? _pairedDevice;
+  WatchBridgeDiagnostics _diagnostics = const WatchBridgeDiagnostics();
 
   Future<void> _start() async {
     if (_busy || _server != null || !Platform.isAndroid) return;
@@ -64,6 +65,7 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
         _server = server;
         _token = token;
         _pairedDevice = paired;
+        _diagnostics = server!.diagnostics;
       });
       _timer = Timer.periodic(
         const Duration(seconds: 3),
@@ -79,7 +81,10 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
         });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() {
+        _busy = false;
+        if (_server == null) _enabled = false;
+      });
     }
   }
 
@@ -92,8 +97,14 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
     }
     try {
       final paired = await backend.pairing.device();
-      if (mounted && identical(backend, _backend) && paired != _pairedDevice) {
-        setState(() => _pairedDevice = paired);
+      final snapshot = _server?.diagnostics;
+      if (mounted && identical(backend, _backend) && snapshot != null &&
+          (paired != _pairedDevice || snapshot.requests != _diagnostics.requests ||
+           snapshot.lastResponseAt != _diagnostics.lastResponseAt)) {
+        setState(() {
+          _pairedDevice = paired;
+          _diagnostics = snapshot;
+        });
       }
     } catch (_) {
       if (mounted) await _stop();
@@ -101,6 +112,7 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
   }
 
   Future<void> _stop() async {
+    if (!_enabled && _server == null && _backend == null) return;
     _enabled = false;
     _timer?.cancel();
     _timer = null;
@@ -109,6 +121,7 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
     _backend = null;
     _token = null;
     _pairedDevice = null;
+    _diagnostics = const WatchBridgeDiagnostics();
     _showToken = false;
     if (mounted) setState(() => _busy = true);
     try {
@@ -144,11 +157,12 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
     );
     if (confirmed != true ||
         !mounted ||
+        ref.read(sessionControllerProvider).locked ||
         !identical(vault.store, pairing.store)) {
       return;
     }
     await _stop();
-    if (!mounted || !identical(vault.store, pairing.store)) return;
+    if (!mounted || ref.read(sessionControllerProvider).locked || !identical(vault.store, pairing.store)) return;
     try {
       await pairing.reset();
       if (mounted) {
@@ -173,6 +187,9 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
   Widget build(BuildContext context) {
     ref.listen(sessionControllerProvider, (_, next) {
       if (_enabled && next.locked) unawaited(_stop());
+    });
+    ref.listen(vaultControllerProvider, (_, next) {
+      if (_enabled && _backend != null && !_backend!.available) unawaited(_stop());
     });
     final uri = _server?.uri.origin;
     final token = _token;
@@ -257,6 +274,8 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
             ),
           ),
           if (uri != null && token != null) ...[
+            const SizedBox(height: 12),
+            WatchDiagnosticsCard(data: _diagnostics),
             const SizedBox(height: 12),
             Card(
               child: Padding(
@@ -355,6 +374,43 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class WatchDiagnosticsCard extends StatelessWidget {
+  const WatchDiagnosticsCard({required this.data, super.key});
+  final WatchBridgeDiagnostics data;
+
+  @override
+  Widget build(BuildContext context) {
+    final at = data.lastResponseAt;
+    final status = data.lastStatus;
+    final hint = switch (status) {
+      401 => 'Проверьте ключ подключения в Zepp.',
+      403 => 'Проверьте привязку часов и локальный адрес.',
+      503 => 'Мост или хранилище недоступны.',
+      200 => 'Ответ сформирован локально. Отправка в WebDAV выполняется отдельно.',
+      null => 'Если часы не подключаются, сначала проверьте настройки Zepp.',
+      _ => 'Проверьте состояние моста и повторите синхронизацию.',
+    };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Диагностика связи', style: Theme.of(context).textTheme.titleMedium),
+            Text(data.requests == 0 ? 'Запросов пока нет' : 'Запросов: ${data.requests}'),
+            if (at != null && status != null)
+              Text('Последний ответ: HTTP $status · ${TimeOfDay.fromDateTime(at.toLocal()).format(context)}'),
+            if (status == 200)
+              Text('Подтверждено: ${data.lastAcknowledged} · Ошибок: ${data.lastErrors}'),
+            const SizedBox(height: 6),
+            Text(hint),
+          ],
+        ),
       ),
     );
   }
