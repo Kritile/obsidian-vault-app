@@ -526,7 +526,14 @@ class SyncEngine {
         for (var index = 1; index < parts.length; index++) {
           await _remote.createDirectory(parts.take(index).join('/'));
         }
-        await _remote.move(from, to, expectedEtag: remoteEntry.etag);
+        // Some providers ignore conditional MOVE. Directory preparation may
+        // take multiple round trips: recheck both resources afterwards.
+        final latestSource=await _remote.entry(from);
+        if(latestSource==null||await _hash(await _remote.download(from))!=localHash||
+            await _remote.entry(to)!=null){
+          throw WebDavPreconditionFailed(from);
+        }
+        await _remote.move(from,to,expectedEtag:latestSource.etag);
         final actual = await _remote.entry(to);
         if (actual == null ||
             await _hash(await _remote.download(to)) != localHash ||
@@ -1307,11 +1314,24 @@ class SyncEngine {
     } else if (expectedHash != null) {
       throw WebDavPreconditionFailed(path);
     }
-    final parts = path.split('/');
-    for (var index = 1; index < parts.length; index++) {
-      await _remote.createDirectory(parts.take(index).join('/'));
+    // An existing object already has its parent folders. Avoid redundant
+    // MKCOL requests and their race window on ordinary edits.
+    if(existing==null){
+      final parts=path.split('/');
+      for(var index=1;index<parts.length;index++){
+        await _remote.createDirectory(parts.take(index).join('/'));
+      }
+      if(parts.length>1){
+        // A second device might create the new path while MKCOL is in flight.
+        // Do not rely solely on If-None-Match: some servers ignore it.
+        final appeared=await _remote.entry(path);
+        if(appeared!=null){
+          if(await _hash(await _remote.download(path))==targetHash)return appeared;
+          throw WebDavPreconditionFailed(path);
+        }
+      }
     }
-    await _remote.upload(path, document.bytes, expectedEtag: existing?.etag);
+    await _remote.upload(path,document.bytes,expectedEtag:existing?.etag);
     final verified = await _remote.entry(path);
     if (verified == null ||
         await _hash(await _remote.download(path)) != targetHash) {
