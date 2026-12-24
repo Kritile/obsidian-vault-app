@@ -116,7 +116,8 @@ class _LifeLogSettingsDialogState extends State<_LifeLogSettingsDialog> {
 }
 
 class LifeLogScreen extends ConsumerStatefulWidget {
-  const LifeLogScreen({super.key});
+  const LifeLogScreen({super.key, this.onOpenQuickActions});
+  final VoidCallback? onOpenQuickActions;
   @override
   ConsumerState<LifeLogScreen> createState() => _LifeLogState();
 }
@@ -127,6 +128,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
   bool compact = false;
   bool _settingsLoaded = false, _preferenceSaving = false;
   DateTimeRange? range;
+  int _searchRevision = 0;
   List<String> exclusions = [];
   static const settingsKey = '__vellum_life_log_settings_v1__';
   final _history=LifeHistoryCache();
@@ -320,14 +322,15 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'vellum-life-log-capture',
         onPressed: () => showLifeCapture(context, ref),
         icon: const Icon(Icons.add),
         label: const Text('Запись'),
       ),
       body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
               child: Column(
                 children: [
@@ -369,7 +372,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                   ),
                   const SizedBox(height: 8),
                   SearchBar(
-                    key: ValueKey(_settingsStore),
+                    key: ValueKey((_settingsStore, _searchRevision)),
                     leading: const Icon(Icons.search),
                     hintText: 'Поиск событий',
                     onChanged: (x) => setState(() => query = x),
@@ -458,14 +461,46 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                       ),
                     ],
                   ),
+                  Row(
+                    children: [
+                      Expanded(child: Text(
+                        'Показано ${shown.length} из ${filtered.length}',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      )),
+                      if (widget.onOpenQuickActions != null)
+                        IconButton(
+                          tooltip: 'Быстрые действия',
+                          icon: const Icon(Icons.bolt_outlined),
+                          onPressed: widget.onOpenQuickActions,
+                        ),
+                      if (period != 'Последние' || kind.isNotEmpty ||
+                          query.isNotEmpty || mode != 'events')
+                        IconButton(
+                          tooltip: 'Сбросить фильтры',
+                          icon: const Icon(Icons.filter_alt_off_outlined),
+                          onPressed: () => setState(() {
+                            period = 'Последние';
+                            range = null;
+                            kind = '';
+                            query = '';
+                            mode = 'events';
+                            _searchRevision++;
+                          }),
+                        ),
+                    ],
+                  ),
                 ],
               ),
-            ),
-            Expanded(
-              child: shown.isEmpty
-                  ? const Center(child: Text('Нет событий в этом периоде'))
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 90),
+            )),
+            if (shown.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(child: Text('Нет событий в этом периоде')),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 90),
+                sliver: SliverList.builder(
                       itemCount: shown.length,
                       itemBuilder: (context, i) {
                         final e = shown[i],
@@ -589,7 +624,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                         );
                       },
                     ),
-            ),
+              ),
           ],
         ),
       ),
