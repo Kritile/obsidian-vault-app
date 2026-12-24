@@ -3,6 +3,23 @@ import 'package:pavel_vault/src/core/vault/report_layout.dart';
 
 void main() {
 
+  test('actual edits stamp changed blocks and record removals without touching unchanged blocks',(){
+    final old=DateTime.utc(2026,12,23),now=DateTime.utc(2026,12,24);
+    final first=ReportBlockDefinition(id:'a',title:'A',kind:'custom',updatedAt:old);
+    final second=ReportBlockDefinition(id:'b',title:'B',kind:'custom',updatedAt:old);
+    final third=ReportBlockDefinition(id:'c',title:'C',kind:'custom',updatedAt:old);
+    final before=ReportLayoutConfig(blocks:[first,second,third],orderUpdatedAt:old);
+    final desired=ReportLayoutConfig(blocks:[third,first.copyWith(title:'Changed')]);
+    final edited=before.withEdits(desired,now:now);
+    expect(edited.blocks.first.updatedAt,old);
+    expect(edited.blocks.last.updatedAt,now);
+    expect(edited.deleted['b'],now);
+    expect(edited.orderUpdatedAt,now);
+    expect(ReportLayoutConfig.merge(edited,before).encode(),ReportLayoutConfig.merge(before,edited).encode());
+    expect(edited.withEdits(edited,now:now.add(const Duration(days:1))).encode(),edited.encode());
+  });
+
+
   test('serializing unchanged default report layout never invents edit timestamps',()async{
     final source=ReportLayoutConfig.defaults();
     final first=source.encode();
