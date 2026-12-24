@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/crypto/encrypted_object_store.dart';
+import '../../core/sync/attachment_policy.dart';
 import '../../core/vault/vault_models.dart';
 
 class AttachmentInspectorScreen extends ConsumerStatefulWidget {
@@ -21,6 +22,8 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
   static const _imageLimit=8*1024*1024;
   static const _displayLimit=20000;
   EncryptedObjectStore? _store;
+  String? _profile;
+  late bool _remote;
   int? _size;
   bool _loadingMetadata=false,_reading=false,_truncated=false,_available=true;
   String? _text,_error;
@@ -28,12 +31,12 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
 
   String get _extension=>widget.file.path.split('/').last.split('.').last.toLowerCase();
   int? get _limit=>_textTypes.contains(_extension)?_textLimit:_imageTypes.contains(_extension)?_imageLimit:null;
-  bool get _previewAllowed=>_available&&!widget.file.remoteOnly&&_size!=null&&_limit!=null&&_size!<=_limit!;
+  bool get _previewAllowed=>_available&&!_remote&&_size!=null&&_limit!=null&&_size!<=_limit!;
 
   bool _current(){
     if(!mounted)return false;
     final vault=ref.read(vaultControllerProvider);
-    return vault.ready&&_store!=null&&identical(vault.store,_store);
+    return vault.ready&&_store!=null&&identical(vault.store,_store)&&ref.read(syncControllerProvider).activeProfile?.id==_profile;
   }
 
   @override
@@ -41,6 +44,8 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
     super.initState();
     final vault=ref.read(vaultControllerProvider);
     _store=vault.ready?vault.store:null;
+    _profile=ref.read(syncControllerProvider).activeProfile?.id;
+    _remote=widget.file.remoteOnly;
     if(!widget.file.metadataOnly&&!widget.file.remoteOnly){
       _size=widget.file.bytes.length;
     }else if(_store!=null){
@@ -52,13 +57,12 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
   Future<void> _loadMetadata()async{
     try{
       final vault=ref.read(vaultControllerProvider);
-      final catalogue=await vault.cache.listMetadata();
+      final file=await vault.fileMetadata(widget.file.path);
       if(!_current())return;
-      VaultFileMetadata? file;
-      for(final entry in catalogue){if(entry.path==widget.file.path){file=entry;break;}}
       setState((){
         _size=file?.size;
         _available=file!=null&&!file.remoteOnly;
+        if(file!=null)_remote=file.remoteOnly;
         if(file==null){_error='Локальный файл больше не найден';}
         else if(file.remoteOnly){_error='Файл больше не находится в локальном кеше';}
       });
@@ -66,6 +70,23 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
       if(_current())setState(()=>_error='Не удалось прочитать сведения о файле');
     }finally{
       if(_current())setState(()=>_loadingMetadata=false);
+    }
+  }
+
+  Future<void> _download()async{
+    if(!_current()||!_remote||_reading||_loadingMetadata||!AttachmentPolicy.isAttachment(widget.file.path))return;
+    final sync=ref.read(syncControllerProvider);
+    if(sync.busy||sync.activeProfile==null)return;
+    setState((){_reading=true;_error=null;});
+    try{
+      final file=await sync.downloadAttachment(widget.file.path,expectedStore:_store);
+      if(!_current())return;
+      if(file.remoteOnly||file.metadataOnly||file.path!=widget.file.path)throw StateError('Файл недоступен');
+      setState((){_remote=false;_available=true;_size=file.bytes.length;});
+    }catch(_){
+      if(_current())setState(()=>_error='Не удалось загрузить файл. Проверьте раздел синхронизации.');
+    }finally{
+      if(_current())setState(()=>_reading=false);
     }
   }
 
@@ -113,6 +134,7 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
   @override
   Widget build(BuildContext context){
     ref.watch(vaultControllerProvider);
+    final sync=ref.watch(syncControllerProvider);
     if(!_current()){
       _image=null;_text=null;
       return Scaffold(appBar:AppBar(title:const Text('Сведения о файле')),
@@ -126,7 +148,7 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
         const SizedBox(height:8),
         Text(widget.file.path),
         const SizedBox(height:16),
-        Text(widget.file.remoteOnly?'В облаке':'Локальная копия',style:Theme.of(context).textTheme.titleMedium),
+        Text(_remote?'В облаке':'Локальная копия',style:Theme.of(context).textTheme.titleMedium),
         Text('Размер: ${_formatSize(_size)}'),
         Text('Изменён: ${widget.file.modifiedAt.toLocal().toIso8601String().replaceFirst('T',' ').split('.').first}'),
         const SizedBox(height:16),
@@ -135,7 +157,9 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
         if(limit==null)const Text('Встроенный просмотр этого формата не поддерживается.'),
         if(limit!=null&&_size==null&&!_loadingMetadata)const Text('Размер неизвестен, предпросмотр недоступен.'),
         if(limit!=null&&_size!=null&&_size!>limit)Text('Лимит предпросмотра: ${_formatSize(limit)}.'),
-        if(limit!=null&&!widget.file.remoteOnly)FilledButton(
+        if(_remote)FilledButton(onPressed:sync.activeProfile!=null&&!sync.busy&&!_reading&&!_loadingMetadata&&AttachmentPolicy.isAttachment(widget.file.path)?_download:null,
+          child:const Text('Загрузить из WebDAV')),
+        if(limit!=null&&!_remote)FilledButton(
           onPressed:_previewAllowed&&!_loadingMetadata&&!_reading?_preview:null,child:const Text('Предпросмотр')),
         if(_text!=null)...[
           if(_truncated)const Text('Первые 20 000 символов'),
