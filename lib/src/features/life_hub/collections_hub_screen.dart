@@ -140,6 +140,7 @@ class _CollectionsHubState extends ConsumerState<CollectionsHubScreen>{
     final motion = ref.watch(settingsControllerProvider).motionPreference;
     final events = _hubHistory.read(idx,const []);
     final lastByPath=<String,DateTime>{};
+    final bookActions=<String,LifeEvent>{};
     DateTime? lastMusic;
     final now=DateTime.now();
     for(final event in events){
@@ -147,6 +148,10 @@ class _CollectionsHubState extends ConsumerState<CollectionsHubScreen>{
       final previous=lastByPath[event.path];
       if(previous==null||event.date.isAfter(previous))lastByPath[event.path]=event.date;
       if(event.type=='music'&&(lastMusic==null||event.date.isAfter(lastMusic)))lastMusic=event.date;
+      if(event.type=='collection'&&const ['Начал читать','Прочитал','Отложил'].any((action)=>event.title.startsWith(action+' · '))){
+        final old=bookActions[event.path];
+        if(old==null||event.date.isAfter(old.date))bookActions[event.path]=event;
+      }
     }
     final tiles=<({LifeSection? section,String name,int count,DateTime? last})>[];
     for(final section in lifeSections){
@@ -159,6 +164,10 @@ class _CollectionsHubState extends ConsumerState<CollectionsHubScreen>{
       tiles.add((section:section,name:section.title,count:notes.length,last:last));
     }
     tiles.add((section:null,name:'Музыка',count:loadMusicLibrary(idx.documents,idx.notes).length,last:lastMusic));
+    final bookSection=lifeSections.firstWhere((section)=>section.key=='books');
+    final books=idx.notes.where(bookSection.includes).toList();
+    final excluded=<String>{for(final book in books)if(_bookFinishedOrPaused(book,bookActions[book.document.path]))book.document.path};
+    final reading=recentUnfinishedBooks(books,latestReadingProgress(idx.notes,now),excludedPaths:excluded);
     final needle=_query.trim().toLowerCase().replaceAll('ё','е');
     final shown=tiles.where((tile)=>(!_onlyPopulated||tile.count>0)&&
       tile.name.toLowerCase().replaceAll('ё','е').contains(needle)).toList();
@@ -223,6 +232,11 @@ class _CollectionsHubState extends ConsumerState<CollectionsHubScreen>{
                 ),
               ),
             ),
+            if(reading.isNotEmpty&&needle.isEmpty)
+              SliverToBoxAdapter(child:Padding(
+                padding:const EdgeInsets.fromLTRB(12,0,12,12),
+                child:_ReadingShelf(items:reading,onOpen:(note,progress)=>showBookProgress(context,ref,note,progress)),
+              )),
             SliverToBoxAdapter(child:Padding(
               padding:const EdgeInsets.fromLTRB(12,0,12,8),
               child:Column(children:[
@@ -333,6 +347,53 @@ class _CollectionsHubState extends ConsumerState<CollectionsHubScreen>{
         ),
       ),
     );
+  }
+}
+
+bool _bookFinishedOrPaused(ParsedNote note,LifeEvent? action){
+  if(action!=null){
+    return action.title.startsWith('Прочитал · ')||action.title.startsWith('Отложил · ');
+  }
+  final status=lifeText(note.frontmatter['status']).trim().toLowerCase();
+  return const {'read','paused','finished','прочитано','прочитал','отложено','отложил'}.contains(status);
+}
+
+class _ReadingShelf extends StatelessWidget{
+  const _ReadingShelf({required this.items,required this.onOpen});
+  final List<({ParsedNote note,ReadingProgressRecord progress})> items;
+  final void Function(ParsedNote,ReadingProgressRecord) onOpen;
+  @override Widget build(BuildContext context){
+    final theme=Theme.of(context),colors=theme.colorScheme;
+    return Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(
+      crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Row(children:[
+          Icon(Icons.menu_book_outlined,color:colors.primary),const SizedBox(width:8),
+          Expanded(child:Text('Продолжить чтение',style:theme.textTheme.titleMedium)),
+        ]),
+        for(final item in items) ...[
+          const SizedBox(height:8),
+          Material(color:colors.surfaceContainerHigh,borderRadius:BorderRadius.circular(12),
+            clipBehavior:Clip.antiAlias,child:InkWell(
+              onTap:()=>onOpen(item.note,item.progress),
+              child:Padding(padding:const EdgeInsets.all(10),child:Row(children:[
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                  Text(lifeTitle(item.note),maxLines:2,overflow:TextOverflow.ellipsis,
+                    style:theme.textTheme.titleSmall),
+                  Text(readingProgressDetail(item.progress),maxLines:1,
+                    overflow:TextOverflow.ellipsis,style:theme.textTheme.bodySmall),
+                  Text(lifeDay(item.progress.occurredAt),style:theme.textTheme.labelSmall),
+                  if(item.progress.fraction!=null)...[
+                    const SizedBox(height:4),
+                    LinearProgressIndicator(value:item.progress.fraction),
+                  ],
+                ])),
+                const SizedBox(width:6),
+                const Icon(Icons.edit_note_outlined),
+              ])),
+            )),
+        ],
+      ],
+    )));
   }
 }
 
