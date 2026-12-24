@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
+import '../quick_capture/capture_model.dart';
 import '../../core/vault/life_hub.dart';
 import '../../core/crypto/encrypted_object_store.dart';
 import 'life_log_export_dialog.dart';
@@ -540,6 +541,14 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
 }
 
 Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
+  final vault = ref.read(vaultControllerProvider);
+  final session = ref.read(sessionControllerProvider);
+  final sync = ref.read(syncControllerProvider);
+  if (!vault.ready || session.locked || session.busy) return;
+  final store = vault.store;
+  final profileId = session.activeProfileId;
+  bool current() => context.mounted && vault.ready && identical(vault.store, store) &&
+      !session.locked && !session.busy && session.activeProfileId == profileId;
   final type = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
@@ -572,7 +581,7 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
       ),
     ),
   );
-  if (type == null || !context.mounted) return;
+  if (type == null || !context.mounted || !current()) return;
   if (type == 'music') {
     await showAddMusic(context, ref);
     return;
@@ -623,7 +632,7 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
         ),
       ),
     );
-    if (s == null || !context.mounted) return;
+    if (s == null || !context.mounted || !current()) return;
     final notes = ref
         .read(vaultControllerProvider)
         .index
@@ -646,112 +655,97 @@ Future<void> showLifeCapture(BuildContext context, WidgetRef ref) async {
         ),
       ),
     );
-    if (n != null && context.mounted) {
+    if (n != null && context.mounted && current()) {
       await showCollectionAction(context, ref, s, n);
     }
     return;
   }
-  final title = TextEditingController(), body = TextEditingController();
-  final form = GlobalKey<FormState>();
-  var at = DateTime.now();
-  final ok = await showDialog<bool>(
+  if (type != 'event' && type != 'note') return;
+  if (!context.mounted || !current()) return;
+  await showDialog<bool>(
     context: context,
-    builder: (c) => StatefulBuilder(
-      builder: (c, set) => AlertDialog(
-        title: Text(type == 'event' ? 'Событие дня' : 'Быстрая заметка'),
-        content: SizedBox(
-          width: 430,
-          child: SingleChildScrollView(
-            child: Form(
-              key: form,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: title,
-                    decoration: const InputDecoration(labelText: 'Название'),
-                    validator: (t) => t == null || t.trim().isEmpty
-                        ? 'Введите название'
-                        : null,
-                  ),
-                  const SizedBox(height: 8),
-                  if (type == 'event')
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.calendar_today),
-                      label: Text(lifeLocalTime(at)),
-                      onPressed: () async {
-                        final d = await showDatePicker(
-                          context: c,
-                          firstDate: DateTime(2000),
-                          lastDate: DateTime.now(),
-                          initialDate: at,
-                        );
-                        if (d != null) {
-                          set(
-                            () => at = DateTime(
-                              d.year,
-                              d.month,
-                              d.day,
-                              at.hour,
-                              at.minute,
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  TextField(
-                    controller: body,
-                    maxLines: 5,
-                    decoration: const InputDecoration(labelText: 'Подробности'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (form.currentState!.validate()) Navigator.pop(c, true);
-            },
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
-    ),
+    builder: (_) => _LifeCaptureEditor(event: type == 'event',
+      save: (title, body, at) async {
+        if (!current()) throw StateError('Хранилище было переключено. Запись отменена.');
+        final now = DateTime.now();
+        final normalized = normalizeCaptureTitle(title);
+        if (normalized.isEmpty) throw StateError('Введите название');
+        final String path, source;
+        if (type == 'event') {
+          final cleaned = normalized.replaceAll(RegExp(r'[<>:"/\\|?*#^\[\]]'), ' ').trim();
+          final bounded = String.fromCharCodes(cleaned.runes.take(60)).trim();
+          final name = bounded.isEmpty ? 'Событие' : bounded;
+          path = '$lifeEventsFolder/$name-${lifeNewId(now)}.md';
+          source = lifeMarkdown({
+            'type':'life-event','title':normalized,'occurred_at':lifeLocalTime(at),
+            'created':now.toUtc().toIso8601String(),'comment':body,
+          },normalized,body);
+        } else {
+          final draft = QuickNoteDraft(title:normalized,body:body,created:now);
+          path=draft.path;source=draft.markdown;
+        }
+        await sync.saveNewNoteIfAbsent(path,source,expectedStore:store);
+      }),
   );
-  if (ok == true) {
-    final now = DateTime.now(),
-        folder = type == 'event' ? lifeEventsFolder : 'Входящие',
-        safe = title.text.trim().replaceAll(RegExp(r'[<>:"/\\|?*#^\[\]]'), ' ');
-    final path = '$folder/$safe-${lifeNewId(now)}.md';
-    await ref
-        .read(syncControllerProvider)
-        .saveNote(
-          path,
-          lifeMarkdown(
-            type == 'event'
-                ? {
-                    'type': 'life-event',
-                    'title': title.text.trim(),
-                    'occurred_at': lifeLocalTime(at),
-                    'created': now.toUtc().toIso8601String(),
-                    'comment': body.text,
-                  }
-                : {
-                    'type': 'note',
-                    'title': title.text.trim(),
-                    'created': now.toIso8601String(),
-                  },
-            title.text.trim(),
-            body.text,
-          ),
-        );
+}
+
+class _LifeCaptureEditor extends StatefulWidget {
+  const _LifeCaptureEditor({required this.event,required this.save});
+  final bool event;
+  final Future<void> Function(String title,String body,DateTime at) save;
+  @override
+  State<_LifeCaptureEditor> createState()=>_LifeCaptureEditorState();
+}
+class _LifeCaptureEditorState extends State<_LifeCaptureEditor> {
+  final _form=GlobalKey<FormState>();
+  final _title=TextEditingController(),_body=TextEditingController();
+  DateTime _at=DateTime.now();
+  bool _saving=false;
+  String? _error;
+  @override
+  void dispose(){
+    _title.dispose();_body.dispose();super.dispose();
   }
-  title.dispose();
-  body.dispose();
+
+  Future<void> _pickDate()async{
+    final day=await showDatePicker(context:context,firstDate:DateTime(2000),lastDate:DateTime.now(),initialDate:_at);
+    if(mounted&&day!=null){
+      setState(()=>_at=DateTime(day.year,day.month,day.day,_at.hour,_at.minute));
+    }
+  }
+
+  Future<void> _save()async{
+    if(_saving||!_form.currentState!.validate())return;
+    setState((){_saving=true;_error=null;});
+    try{
+      await widget.save(_title.text,_body.text,_at);
+      if(mounted)Navigator.pop(context,true);
+    }catch(error){
+      if(mounted)setState(()=>_error='Не удалось сохранить: $error');
+    }finally{
+      if(mounted)setState(()=>_saving=false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context)=>AlertDialog(
+    title:Text(widget.event?'Событие дня':'Быстрая заметка'),
+    content:SizedBox(width:430,child:SingleChildScrollView(child:Form(key:_form,child:Column(
+      mainAxisSize:MainAxisSize.min,children:[
+        TextFormField(controller:_title,enabled:!_saving,decoration:const InputDecoration(labelText:'Название'),
+          validator:(t)=>t==null||t.trim().isEmpty?'Введите название':null),
+        const SizedBox(height:8),
+        if(widget.event)OutlinedButton.icon(onPressed:_saving?null:_pickDate,icon:const Icon(Icons.calendar_today),label:Text(lifeLocalTime(_at))),
+        TextField(controller:_body,enabled:!_saving,maxLines:5,decoration:const InputDecoration(labelText:'Подробности')),
+        if(_error!=null)...[
+          const SizedBox(height:8),
+          Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+        ],
+      ],
+    )))),
+    actions:[
+      TextButton(onPressed:_saving?null:()=>Navigator.pop(context,false),child:const Text('Отмена')),
+      FilledButton(onPressed:_saving?null:_save,child:Text(_saving?'Сохранение…':'Сохранить')),
+    ],
+  );
 }
