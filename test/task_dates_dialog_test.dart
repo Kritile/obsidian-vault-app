@@ -29,6 +29,10 @@ void main(){
       vaultControllerProvider.overrideWith((ref)=>vault),taskControllerProvider.overrideWith((ref)=>controller),
     ],child:const MaterialApp(home:Scaffold(body:TasksScreen()))));
     await tester.pumpAndSettle();
+    final list=find.descendant(of:find.byType(ListView).first,matching:find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.text('Все'),180,scrollable:list);
+    await tester.tap(find.text('Все'));await tester.pumpAndSettle();
+    expect(find.text('Example'),findsOneWidget);
     await tester.tap(find.byTooltip('Действия задачи'));await tester.pumpAndSettle();
     await tester.tap(find.text('План и срок'));await tester.pumpAndSettle();
     final scheduled=find.widgetWithText(TextFormField,'Плановая дата');

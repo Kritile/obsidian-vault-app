@@ -57,6 +57,14 @@ Future<({VaultController vault,_BoundarySync sync,TaskController controller})> _
 }
 
 void main() {
+  test('Today and Week include deadlines even when the planned date is earlier',()async{
+    final f=await _boundaryFixture();
+    await f.vault.saveLocal('Tasks/Deadline.md',_task(id:'deadline',title:'Deadline',scheduled:'2026-12-20',due:'2026-12-24'));
+    final now=DateTime(2026,12,24);
+    expect(f.controller.select(TaskView.today,now:now).single.id,'deadline');
+    expect(f.controller.select(TaskView.week,now:now).single.id,'deadline');
+  });
+
   test('stale due-date form never overwrites a newer remote deadline',()async{
     final f=await _boundaryFixture();
     const path='Tasks/Date.md';
