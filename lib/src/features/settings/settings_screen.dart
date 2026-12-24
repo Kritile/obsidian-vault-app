@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../app/providers.dart';
 import '../../core/cache/storage_models.dart';
+import '../../core/vault/portable_notes_backup.dart';
 import '../../core/sync/webdav_client.dart';
 import '../../core/sync/attachment_policy.dart';
 import '../../core/sync/webdav_profile.dart';
@@ -18,6 +21,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   var _usageRevision = 0;
+  var _exporting = false;
   late Future<StorageUsage> _usageFuture;
 
   @override
@@ -32,6 +36,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final session = ref.watch(sessionControllerProvider);
     final settings = ref.watch(settingsControllerProvider);
+    final vault = ref.watch(vaultControllerProvider);
+    final sync = ref.watch(syncControllerProvider);
     final narrow = MediaQuery.sizeOf(context).width < 480;
     return PageScaffold(
       title: 'Настройки',
@@ -136,6 +142,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 22),
           _Header(icon: Icons.storage_outlined, title: 'Управление памятью'),
           const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: _exporting
+                  ? const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.archive_outlined),
+              title: const Text('Экспорт локальных заметок'),
+              subtitle: const Text('Markdown и Bases в переносимый ZIP, без сети'),
+              onTap: !vault.ready || session.locked || session.busy || sync.busy || _exporting
+                  ? null : _exportPortableNotes,
+            ),
+          ),
           _OfflinePolicyCard(),
           FutureBuilder<StorageUsage>(
             key: ValueKey(_usageRevision),
@@ -260,6 +277,71 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _exportPortableNotes() async {
+    final vault = ref.read(vaultControllerProvider);
+    final session = ref.read(sessionControllerProvider);
+    final sync = ref.read(syncControllerProvider);
+    if (!vault.ready || session.locked || session.busy || sync.busy || _exporting) return;
+    final store = vault.store;
+    final profileId = session.activeProfileId;
+    bool available() => mounted && vault.ready && identical(vault.store, store) &&
+        !session.locked && !session.busy && session.activeProfileId == profileId;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Экспорт локальных заметок'),
+        content: const Text(
+          'ZIP без шифрования: сохранённые локальные Markdown и Bases. '
+          'Файлы из облака по запросу, вложения, настройки приложения, '
+          'скрытые папки и папки с учётными данными не включаются. '
+          'Несохранённый текст редактора также не входит в копию. '
+          'Храните ZIP в защищённом месте. Это не полная копия хранилища.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Выбрать файл ZIP'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !available() || sync.busy) return;
+    setState(() => _exporting = true);
+    try {
+      final result = await compute(
+        buildPortableNotesBackup,
+        PortableNotesBackupInput(
+          documents: [...vault.documents],
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+      if (!available() || sync.busy || !mounted) return;
+      final destination = await FilePicker.platform.saveFile(
+        dialogTitle: 'Сохранить локальные заметки в ZIP',
+        fileName: 'vellum-notes-${DateFormat('yyyyMMdd-HHmmss').format(DateTime.now())}.zip',
+        type: FileType.custom,
+        allowedExtensions: const ['zip'],
+        bytes: result.bytes,
+      );
+      if (destination == null || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('ZIP сохранён: ${result.included} заметок/баз; исключено ${result.excluded} объектов.'),
+      ));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Экспорт не завершён: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
   }
 
   Future<void> _switch(WebDavProfile profile) async {
