@@ -31,10 +31,12 @@ void main(){
     await tester.pumpAndSettle();
     final dark=find.widgetWithText(ChoiceChip,'Тёмная');
     await tester.scrollUntilVisible(dark,180,scrollable:find.byType(Scrollable).first);
+    await tester.ensureVisible(dark);await tester.pumpAndSettle();
     await tester.tap(dark);await tester.pumpAndSettle();
     expect(settings.appTheme,AppThemePreference.dark);
     final emerald=find.widgetWithText(ChoiceChip,'Изумруд');
     await tester.scrollUntilVisible(emerald,100,scrollable:find.byType(Scrollable).first);
+    await tester.ensureVisible(emerald);await tester.pumpAndSettle();
     await tester.tap(emerald);await tester.pumpAndSettle();
     expect(settings.appAccent,AppAccentPreference.emerald);
     expect(tester.widget<ChoiceChip>(emerald).selected,isTrue);
