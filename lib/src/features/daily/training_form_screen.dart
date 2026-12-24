@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/vault/training_definition.dart';
 import '../../shared/duration_input_field.dart';
 
@@ -18,6 +19,8 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
   final _analysis = TextEditingController();
   var _sportKey = 'bike';
   var _mood = 'good';
+  bool _saving=false;
+  EncryptedObjectStore? _store;
   late TimeOfDay _time = TimeOfDay.now();
 
   TrainingDefinition get _sport => trainingDefinition(_sportKey);
@@ -25,6 +28,8 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
   @override
   void initState() {
     super.initState();
+    final vault=ref.read(vaultControllerProvider);
+    _store=vault.ready?vault.store:null;
     for (final definition in trainingDefinitions) {
       for (final metric in definition.metrics) {
         _metrics.putIfAbsent(metric.key, TextEditingController.new);
@@ -42,13 +47,13 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PopScope(canPop:!_saving,child:Scaffold(
     appBar: AppBar(
       title: Text(
         'Тренировка · ${widget.date.day.toString().padLeft(2, '0')}.${widget.date.month.toString().padLeft(2, '0')}.${widget.date.year}',
       ),
     ),
-    body: Form(
+    body: AbsorbPointer(absorbing:_saving,child:Form(
       key: _form,
       child: ListView(
         padding: const EdgeInsets.all(14),
@@ -185,8 +190,8 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
-            onPressed: _save,
-            icon: const Icon(Icons.save_outlined),
+            onPressed: _saving?null:_save,
+            icon: _saving?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.save_outlined),
             label: const Padding(
               padding: EdgeInsets.symmetric(vertical: 13),
               child: Text('Сохранить тренировку'),
@@ -194,8 +199,8 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
           ),
         ],
       ),
-    ),
-  );
+    )),
+  ));
 
   Future<void> _selectTime() async {
     final value = await showTimePicker(context: context, initialTime: _time);
@@ -207,26 +212,24 @@ class _TrainingFormScreenState extends ConsumerState<TrainingFormScreen> {
       : double.tryParse(value.trim().replaceAll(',', '.'));
 
   Future<void> _save() async {
-    if (!_form.currentState!.validate()) return;
-    final date = DateTime(
-      widget.date.year,
-      widget.date.month,
-      widget.date.day,
-      _time.hour,
-      _time.minute,
-    );
-    await ref
-        .read(trainingServiceProvider)
-        .create(
-          date: date,
-          sportKey: _sportKey,
-          metrics: {
-            for (final metric in _sport.metrics)
-              metric.key: _number(_metrics[metric.key]!.text),
-          },
-          mood: _mood,
-          analysis: _analysis.text,
-        );
-    if (mounted) Navigator.pop(context);
+    if (_saving || !_form.currentState!.validate()) return;
+    final date = DateTime(widget.date.year,widget.date.month,widget.date.day,_time.hour,_time.minute);
+    final vault=ref.read(vaultControllerProvider),session=ref.read(sessionControllerProvider);
+    setState(()=>_saving=true);
+    try {
+      if(_store==null||!vault.ready||!identical(vault.store,_store)||session.locked||session.busy){
+        throw StateError('Хранилище было переключено. Откройте форму заново.');
+      }
+      await ref.read(trainingServiceProvider).create(date:date,sportKey:_sportKey,
+        metrics:{for(final metric in _sport.metrics)metric.key:_number(_metrics[metric.key]!.text)},
+        mood:_mood,analysis:_analysis.text,expectedStore:_store);
+      if(!mounted)return;
+      setState(()=>_saving=false);
+      Navigator.pop(context);
+    }catch(error){
+      if(!mounted)return;
+      setState(()=>_saving=false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось сохранить тренировку: $error')));
+    }
   }
 }

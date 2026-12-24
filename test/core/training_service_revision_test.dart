@@ -24,7 +24,7 @@ Future<(VaultController,_ConcurrentSync,TrainingService)> fixture()async{
   final vault=VaultController();
   await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:dir));
   final sync=_ConcurrentSync(vault);sync.configure(null);addTearDown(sync.dispose);
-  return(vault,sync,TrainingService(vault,sync.saveNote));
+  return(vault,sync,TrainingService(vault,sync));
 }
 final at=DateTime(2026,12,24,12,30);
 const path='Areas/Health/Traning/2026-12-24/bike.md';
