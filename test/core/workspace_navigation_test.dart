@@ -24,6 +24,19 @@ VaultIndex fixture() => VaultIndex(parser, WorkEntryCodec())..rebuild([
 ]);
 
 void main() {
+  test('palette searches full long note text while still ignoring fenced code',(){
+    final content='# Long\n${List.filled(81000,'a').join()}\nИскомый фрагмент ёжик\n```js\nprivateCodeNeedle\n```\n';
+    final index=VaultIndex(parser,WorkEntryCodec())..rebuild([
+      doc('Notes/Long.md',content),
+      doc('Notes/Other.md','# Other\n unrelated'),
+    ]);
+    final nav=WorkspaceNavigation(index.notes,index.documents);
+    expect(nav.search('ежик фрагмент').single.note.document.path,'Notes/Long.md');
+    expect(nav.search('ежик').single.context,contains('ежик'));
+    expect(nav.search('privateCodeNeedle'),isEmpty);
+    expect(nav.search('ежик').single.note.document.path,'Notes/Long.md');
+  });
+
   test('explicit note paths are not ambiguous when a duplicate title exists', () {
     final index = fixture();
     expect(index.resolveLink('Areas/Botany/Роза', fromPath: 'Notes/Another.md')?.document.path,

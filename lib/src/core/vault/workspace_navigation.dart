@@ -160,12 +160,9 @@ class _SearchEntry {
     : title = _fold(note.title),
       aliases = note.aliases.map(_fold).join(' '),
       path = _fold(note.document.path),
-      tags = note.tags.map((e) => _fold(e).replaceFirst('#', '')).toSet(),
-      body = _fold(markdownWithoutFenceContent(note.body.length > 80000
-          ? note.body.substring(0, 80000)
-          : note.body));
+      tags = note.tags.map((e) => _fold(e).replaceFirst('#', '')).toSet();
   final ParsedNote note;
-  final String title, aliases, path, body;
+  final String title, aliases, path;
   final Set<String> tags;
 }
 
@@ -196,9 +193,30 @@ class WorkspaceNavigation {
   final List<VaultDocument> _documents;
   final VaultLinkCatalog _catalog;
   late final List<_SearchEntry> _search = _notes.map(_SearchEntry.new).toList(growable: false);
+  late final Map<String,ParsedNote> _notesByPath={for(final note in _notes)note.document.path:note};
+  final _bodyCache=<String,String>{};
+  var _cachedChars=0;
+  static const _cacheLimit=2*1024*1024;
 
-  ParsedNote? noteAt(String path) =>
-      _notes.where((note) => note.document.path == path).firstOrNull;
+  ParsedNote? noteAt(String path)=>_notesByPath[path];
+
+  String _normalizedBody(_SearchEntry entry){
+    final path=entry.note.document.path;
+    final cached=_bodyCache.remove(path);
+    if(cached!=null){
+      _bodyCache[path]=cached;
+      return cached;
+    }
+    // Normalize only on a body match and never truncate the searchable text.
+    final text=_fold(markdownWithoutFenceContent(entry.note.body));
+    if(text.length<=256*1024){
+      while(_bodyCache.isNotEmpty&&_cachedChars+text.length>_cacheLimit){
+        _cachedChars-=_bodyCache.remove(_bodyCache.keys.first)!.length;
+      }
+      _bodyCache[path]=text;_cachedChars+=text.length;
+    }
+    return text;
+  }
 
   List<WorkspaceHit> search(String query, {int limit = 50}) {
     final terms = _fold(query.trim()).split(RegExp(r'\s+'))
@@ -209,6 +227,7 @@ class WorkspaceNavigation {
       var score = 0;
       var accepted = true;
       String context = '';
+      String? normalizedBody;
       for (final term in terms) {
         if (term.startsWith('#')) {
           final tag = term.substring(1);
@@ -236,7 +255,8 @@ class WorkspaceNavigation {
         } else if (entry.path.contains(term)) {
           score += 35;
         } else {
-          final at = entry.body.indexOf(term);
+          final body=normalizedBody??=_normalizedBody(entry);
+          final at = body.indexOf(term);
           if (at < 0) {
             accepted = false;
             break;
@@ -244,9 +264,9 @@ class WorkspaceNavigation {
           score += 10;
           if (context.isEmpty) {
             // Search context is bounded and shown only on this device.
-            final start = (at - 28).clamp(0, entry.body.length);
-            final end = (at + term.length + 66).clamp(0, entry.body.length);
-            context = entry.body.substring(start, end)
+            final start = (at - 28).clamp(0, body.length);
+            final end = (at + term.length + 66).clamp(0, body.length);
+            context = body.substring(start, end)
                 .replaceAll(RegExp(r'\s+'), ' ').trim();
           }
         }

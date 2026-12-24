@@ -149,8 +149,13 @@ class VaultIndex {
 
   ParsedNote? byPath(String path) => _notesByPath[path];
 
+  VaultLinkLookup resolveTarget(String target,{required String fromPath})=>
+      _linkCatalog.resolve(target,fromPath:fromPath);
+
+  VaultDocument? documentAt(String path)=>documents.where((document)=>document.path==path).firstOrNull;
+
   ParsedNote? resolveLink(String target, {required String fromPath}) {
-    final resolved = _linkCatalog.resolve(target, fromPath: fromPath);
+    final resolved = resolveTarget(target, fromPath: fromPath);
     return resolved.path == null ? null : byPath(resolved.path!);
   }
 
