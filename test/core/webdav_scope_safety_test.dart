@@ -23,6 +23,7 @@ void main() {
       'http://cloud.example.com/users/pavel/vault/Note.md',
       'https://cloud.example.com:8443/users/pavel/vault/Note.md',
       '/users/pavel/vault/Area%2FNote.md',
+      '/users/pavel/vault/Area%5CNote.md',
     ]) {
       expect(() => WebDavPathCodec.relativePath(base, href),
           throwsA(isA<FormatException>()), reason: href);
@@ -34,7 +35,7 @@ void main() {
         'https://cloud.example.com/users/pavel/vault/Areas/Note.md');
     expect(WebDavPathCodec.childUrl(base, 'Areas/'),
         'https://cloud.example.com/users/pavel/vault/Areas/');
-    for (final path in ['../Note.md', 'Area/../../Note.md', '/Note.md', 'Area//Note.md']) {
+    for (final path in ['../Note.md', 'Area/../../Note.md', '/Note.md', 'Area//Note.md', r'Area\Note.md']) {
       expect(() => WebDavPathCodec.childUrl(base, path),
           throwsA(isA<FormatException>()), reason: path);
     }
@@ -93,7 +94,7 @@ void main() {
   });
 
   test('empty or non-WebDAV 207 bodies cannot masquerade as an empty vault', () async {
-    for (final body in ['', '<html/>']) {
+    for (final body in ['', '<html/>', '<d:multistatus xmlns:d="DAV:"/>']) {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       server.listen((request) async {
