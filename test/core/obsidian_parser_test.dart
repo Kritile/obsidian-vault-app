@@ -86,25 +86,10 @@ doNotChange();
     expect(updated, isNot(contains('- old')));
   });
 
-
   test('replacing last Markdown section does not append a duplicate heading', () {
     const source = '# Day\n\n### Work\n\nold content\n';
     final updated = parser.replaceSection(source, 'Work', 'new content');
-    expect(RegExp(r'^### Work are routed through the vault image cache', () {
-    final markdown = convertObsidianMarkdown(
-      'Фото ![[Assets/Фикус крупный.jpg|Фикус]] и [[Projects/Test]].',
-    );
-
-    expect(
-      markdown,
-      contains(
-        '![Фикус](vault-image:Assets%2F%D0%A4%D0%B8%D0%BA%D1%83%D1%81%20%D0%BA%D1%80%D1%83%D0%BF%D0%BD%D1%8B%D0%B9.jpg)',
-      ),
-    );
-    expect(markdown, contains('[Test](vault:Projects%2FTest)'));
-  });
-}
-, multiLine: true).allMatches(updated).length, 1);
+    expect(RegExp(r'^### Work$', multiLine: true).allMatches(updated).length, 1);
     expect(updated, isNot(contains('old content')));
     expect(updated, contains('new content'));
   });
@@ -128,6 +113,7 @@ doNotChange();
     expect(updated, isNot(contains('not a real section')));
     expect(updated, contains('### Tomorrow\nuntouched'));
   });
+
 
   test('embedded Obsidian images are routed through the vault image cache', () {
     final markdown = convertObsidianMarkdown(
