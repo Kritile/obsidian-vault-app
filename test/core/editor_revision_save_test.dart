@@ -6,6 +6,19 @@ import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 void main() {
+  test('exclusive note creation refuses a path that appeared since planning', () async {
+    final root=await Directory.systemTemp.createTemp('vellum-create-cas-');
+    addTearDown(()=>root.delete(recursive:true));
+    final vault=VaultController();
+    await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:root));
+    final sync=SyncController(vault);sync.configure(null);addTearDown(sync.dispose);
+    final hash=await sync.saveNewNoteIfAbsent('New.md','first',expectedStore:vault.store);
+    expect(hash,(await vault.read('New.md'))?.contentHash);
+    await expectLater(sync.saveNewNoteIfAbsent('New.md','different',expectedStore:vault.store),
+      throwsA(isA<NoteRevisionChanged>()));
+    expect((await vault.read('New.md'))?.text,'first');
+  });
+
   test('optimistic editor save refuses newer local revision without overwriting it', () async {
     final root=await Directory.systemTemp.createTemp('vellum-editor-cas-');
     addTearDown(()=>root.delete(recursive:true));

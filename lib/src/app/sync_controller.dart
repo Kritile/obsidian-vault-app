@@ -269,6 +269,10 @@ class SyncController extends ChangeNotifier {
     required EncryptedObjectStore expectedStore,
   }) async => (await _saveNote(path, source, expectedHash: expectedHash, expectedStore: expectedStore))!;
 
+  Future<String> saveNewNoteIfAbsent(String path, String source, {
+    required EncryptedObjectStore expectedStore,
+  }) async => (await _saveNote(path, source, expectedStore: expectedStore))!;
+
   Future<String?> _saveNote(String path, String source, {
     String? expectedHash,
     EncryptedObjectStore? expectedStore,
@@ -281,7 +285,7 @@ class SyncController extends ChangeNotifier {
       final previous = await _vault.read(path);
       String? savedHash;
       if (expectedStore != null) {
-        savedHash = await _vault.saveLocalIfUnchanged(path, source, expectedHash: expectedHash!, expectedStore: expectedStore);
+        savedHash = await _vault.saveLocalIfUnchanged(path, source, expectedHash: expectedHash, expectedStore: expectedStore);
       } else {
         await _vault.saveLocal(path, source);
       }
