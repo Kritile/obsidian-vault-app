@@ -26,10 +26,26 @@ class _RevisionSync extends SyncController {
   _RevisionSync(super.vault);
   int unguarded = 0;
   int guarded = 0;
+  int moves = 0;
+  int deletes = 0;
+  int unguardedDeletes = 0;
+  int unguardedMoves = 0;
   String? hash;
   EncryptedObjectStore? store;
   @override
   Future<void> saveNote(String path, String source) async { unguarded++; }
+  @override
+  Future<void> moveNote(String from,String to) async { unguardedMoves++; }
+  @override
+  Future<void> deleteNote(String path) async { unguardedDeletes++; }
+  @override
+  Future<void> moveEditedNote(String from,String to,{
+    required String expectedHash,required EncryptedObjectStore expectedStore,
+  }) async { moves++;hash=expectedHash;store=expectedStore;throw const NoteRevisionChanged(); }
+  @override
+  Future<void> deleteEditedNote(String path,{
+    required String expectedHash,required EncryptedObjectStore expectedStore,
+  }) async { deletes++;hash=expectedHash;store=expectedStore;throw const NoteRevisionChanged(); }
   @override
   Future<String> saveEditedNote(String path, String source, {
     required String expectedHash, required EncryptedObjectStore expectedStore,
@@ -42,6 +58,58 @@ class _RevisionSync extends SyncController {
 }
 
 void main() {
+  testWidgets('dirty note disables destructive actions until saved', (tester) async {
+    final vault = VaultController()..ready=true..store=_DraftStore();
+    final note=vault.parser.parse(VaultDocument(path:'Note.md',bytes:vault.parser.encode('# Original'),
+      modifiedAt:DateTime(2026),contentHash:'original-hash'));
+    final sync=_RevisionSync(vault);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),syncControllerProvider.overrideWith((ref)=>sync),
+    ],child:MaterialApp(home:NoteScreen(note:note))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.edit_outlined));await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'# Dirty draft');
+    await tester.pump();
+    expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton,Icons.delete_outline)).onPressed,isNull);
+    expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton,Icons.drive_file_move_outline)).onPressed,isNull);
+    await tester.pumpWidget(const SizedBox());await tester.pump();
+  });
+
+  testWidgets('confirmed rename uses original note revision and route-owned text field', (tester) async {
+    final vault=VaultController()..ready=true..store=_DraftStore();
+    final note=vault.parser.parse(VaultDocument(path:'Note.md',bytes:vault.parser.encode('# Original'),
+      modifiedAt:DateTime(2026),contentHash:'original-hash'));
+    final sync=_RevisionSync(vault);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),syncControllerProvider.overrideWith((ref)=>sync),
+    ],child:MaterialApp(home:NoteScreen(note:note))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.drive_file_move_outline));await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'Moved.md');
+    await tester.tap(find.text('Переместить'));await tester.pumpAndSettle();
+    expect(sync.unguardedMoves,0);
+    expect(sync.moves,1);
+    expect(sync.hash,'original-hash');
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('confirmed delete refuses a newer note revision', (tester) async {
+    final vault=VaultController()..ready=true..store=_DraftStore();
+    final note=vault.parser.parse(VaultDocument(path:'Note.md',bytes:vault.parser.encode('# Original'),
+      modifiedAt:DateTime(2026),contentHash:'original-hash'));
+    final sync=_RevisionSync(vault);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),syncControllerProvider.overrideWith((ref)=>sync),
+    ],child:MaterialApp(home:NoteScreen(note:note))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.delete_outline));await tester.pumpAndSettle();
+    await tester.tap(find.text('Удалить'));await tester.pumpAndSettle();
+    expect(sync.unguardedDeletes,0);
+    expect(sync.deletes,1);
+    expect(sync.hash,'original-hash');
+    expect(find.textContaining('Заметка изменилась'),findsOneWidget);
+  });
+
   testWidgets('stale editor submit uses captured revision and leaves draft editable', (tester) async {
     final vault = VaultController()..ready = true;
     final store = _DraftStore();

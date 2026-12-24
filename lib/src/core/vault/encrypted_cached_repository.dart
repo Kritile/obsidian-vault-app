@@ -223,6 +223,15 @@ class EncryptedCachedRepository
     }
   }
 
+  Future<void> createExclusive(VaultDocument document) =>
+      _serializeWrite(document.path, () async {
+        if (!_isVaultObject(document.path)) throw ArgumentError('Internal store key');
+        if (_manifest.containsKey(document.path) || await _store.read(document.path) != null) {
+          throw VaultPathOccupied(document.path);
+        }
+        await _writeNow(document);
+      });
+
   @override
   Future<bool> hydrateIfMissing(VaultDocument document) =>
       _serializeWrite(document.path, () async {

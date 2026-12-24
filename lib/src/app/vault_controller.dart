@@ -9,6 +9,7 @@ import '../core/crypto/encrypted_object_store.dart';
 import '../core/markdown/obsidian_parser.dart';
 import '../core/markdown/work_entry_codec.dart';
 import '../core/sync/webdav_profile.dart';
+import '../core/sync/attachment_policy.dart';
 import '../core/sync/webdav_client.dart';
 import '../core/sync/storage_capacity_service.dart';
 import '../core/sync/sync_models.dart';
@@ -151,9 +152,31 @@ class VaultController extends ChangeNotifier {
     if (identical(cache, repository)) await refreshIndex();
   }
 
+  Future<void> createAttachment(String path, Uint8List bytes, {
+    required EncryptedObjectStore expectedStore,
+  }) async {
+    if (!identical(store, expectedStore)) throw StateError('Хранилище было переключено');
+    if (!AttachmentPolicy.safePath(path)) throw StateError('Некорректный путь вложения');
+    final repository = cache;
+    await repository.createExclusive(VaultDocument(path: path, bytes: bytes, modifiedAt: DateTime.now().toUtc()));
+    if (identical(cache, repository)) await refreshIndex();
+  }
+
   Future<void> deleteLocal(String path) async {
     final repository = cache;
     await repository.delete(path);
+    if (identical(cache, repository)) await refreshIndex();
+  }
+
+  Future<void> deleteLocalIfUnchanged(String path, {
+    required String expectedHash,
+    required EncryptedObjectStore expectedStore,
+  }) async {
+    if (!identical(store, expectedStore)) throw StateError('Хранилище было переключено');
+    final repository = cache;
+    if (expectedHash.isEmpty || !await repository.deleteIfUnchanged(path, expectedHash)) {
+      throw const NoteRevisionChanged();
+    }
     if (identical(cache, repository)) await refreshIndex();
   }
 
