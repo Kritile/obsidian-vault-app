@@ -13,6 +13,7 @@ import '../crypto/encrypted_object_store.dart';
 import '../vault/vault_models.dart';
 import '../vault/vault_repository.dart';
 import 'sync_models.dart';
+import 'sync_run_summary.dart';
 import 'attachment_policy.dart';
 import 'storage_capacity_service.dart';
 import 'webdav_client.dart';
@@ -55,6 +56,10 @@ class SyncEngine {
   bool _closed = false;
   Completer<void>? _idleCompleter;
   Future<void>? _closeFuture;
+
+  Future<List<SyncRunSummary>> readRunHistory() async=>const [];
+  Future<List<SyncRunSummary>> recordRunSummary(SyncRunSummary summary) async=>const [];
+  Future<void> clearRunHistory() async {}
 
   Future<SyncResult> synchronize({SyncStopSignal? stop}) {
     if (_closed) return Future.error(_closedError());

@@ -14,6 +14,21 @@ import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
 
+  test('safe run history survives reopening a profile and never crosses to another profile',()async{
+    final store=_MemoryStore();
+    final first=SyncEngine(local:_EmptyVault(),store:store,remote:_GatedWebDav());
+    final second=SyncEngine(local:_EmptyVault(),store:_MemoryStore(),remote:_GatedWebDav());
+    final entry=SyncRunSummary(startedAt:DateTime.utc(2026),elapsed:Duration.zero,outcome:SyncRunOutcome.stopped);
+    await first.recordRunSummary(entry);
+    await first.close();
+    final reopened=SyncEngine(local:_EmptyVault(),store:store,remote:_GatedWebDav());
+    expect((await reopened.readRunHistory()).single.outcome,SyncRunOutcome.stopped);
+    expect(await second.readRunHistory(),isEmpty);
+    await reopened.clearRunHistory();
+    expect(await reopened.readRunHistory(),isEmpty);
+    await reopened.close();await second.close();
+  });
+
   test('stopped full sync does not mark last successful sync or trigger derived reports',()async{
     final vault=_TestVault()..ready=true;
     final remote=_GatedWebDav();
