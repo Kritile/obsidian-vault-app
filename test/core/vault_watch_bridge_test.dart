@@ -6,6 +6,7 @@ import 'package:pavel_vault/src/app/task_controller.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/tasks/task_models.dart';
+import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/tasks/task_notification_service.dart';
 import 'package:pavel_vault/src/core/watch/vault_watch_bridge.dart';
 import 'package:pavel_vault/src/core/watch/watch_protocol.dart';
@@ -19,7 +20,57 @@ class _Notifications implements TaskNotificationScheduler {
   void dispose() {}
 }
 
+class _RaceSync extends SyncController {
+  _RaceSync(this.vault) : super(vault);
+  final VaultController vault;
+  bool race = true;
+  Future<void> _manualEdit(String path) async {
+    if (!race) return;
+    race = false;
+    final original = (await vault.read(path))!.text;
+    final edited = vault.parser.updateFrontmatter(original,['step'],999);
+    await vault.saveLocal(path,'$edited\nConcurrent manual paragraph');
+  }
+  @override
+  Future<void> saveNote(String path,String source) async {
+    await _manualEdit(path);
+    await super.saveNote(path,source);
+  }
+  @override
+  Future<String> saveEditedNote(String path,String source,{
+    required String expectedHash,required EncryptedObjectStore expectedStore,
+  }) async {
+    await _manualEdit(path);
+    return super.saveEditedNote(path,source,expectedHash:expectedHash,expectedStore:expectedStore);
+  }
+}
+
 void main() {
+  test('watch health import refuses a concurrent manual edit at save boundary', () async {
+    final directory=await Directory.systemTemp.createTemp('vellum-watch-cas-');
+    final vault=VaultController();
+    await vault.initializeStoreForTesting(EncryptedObjectStore(rootDirectory:directory));
+    final sync=_RaceSync(vault);
+    final tasks=TaskController(vault,sync,_Notifications());
+    final bridge=VaultWatchBridge(vault:vault,sync:sync,tasks:tasks,sessionAvailable:()=>true);
+    addTearDown(() async { await sync.close();tasks.dispose();sync.dispose();vault.dispose();await directory.delete(recursive:true); });
+    const path='Daily/23 December 2026.md';
+    await vault.saveLocal(path,'---\ncreated: 2026-12-23\nstep:\nsleep:\ntags: [daily]\n---\n# Original');
+    final health=WatchHealthSample.parse({
+      'id':'race1','date':'2026-12-23','observedAt':'2026-12-23T18:00:00Z',
+      'steps':6000,'sleepMinutes':450,
+    });
+    await expectLater(bridge.applyHealth('watch-test',health),throwsA(isA<NoteRevisionChanged>()));
+    var daily=vault.parser.parse((await vault.read(path))!);
+    expect(daily.frontmatter['step'],999);
+    expect(daily.body,contains('Concurrent manual paragraph'));
+    await bridge.applyHealth('watch-test',health);
+    daily=vault.parser.parse((await vault.read(path))!);
+    expect(daily.frontmatter['step'],999);
+    expect(daily.frontmatter['sleep'],7.5);
+    expect(daily.body,contains('Concurrent manual paragraph'));
+  });
+
   test(
     'watch bridge uses the existing daily, preserves manual fields and deduplicates workout/event notes',
     () async {
