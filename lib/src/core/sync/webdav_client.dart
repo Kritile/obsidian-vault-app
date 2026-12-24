@@ -68,20 +68,56 @@ class WebDavPathCodec {
 
   static String relativePath(Uri base, String href) {
     final uri = Uri.parse(_sanitizePercent(href.trim()).replaceAll(' ', '%20'));
-    final baseSegments = base.pathSegments
-        .where((part) => part.isNotEmpty)
-        .length;
-    // Uri.pathSegments are already percent-decoded. Decoding them a second time
-    // breaks valid Obsidian names such as "Кетопрофен 2.5%.md".
-    return uri.pathSegments
-        .skip(baseSegments)
-        .where((part) => part.isNotEmpty)
-        .join('/');
+    if (uri.hasQuery || uri.hasFragment || uri.userInfo.isNotEmpty ||
+        !uri.path.startsWith('/') ||
+        (uri.hasAuthority || uri.hasScheme) &&
+            (uri.scheme != base.scheme || uri.host != base.host ||
+                uri.port != base.port)) {
+      throw const FormatException('Ответ WebDAV содержит ссылку вне хранилища');
+    }
+    // pathSegments are decoded once by Uri. Reject decoded separators and
+    // verify the actual base prefix, never merely its number of segments.
+    final prefix = _pathSegments(base);
+    final target = _pathSegments(uri);
+    if (target.length < prefix.length) {
+      throw const FormatException('Ответ WebDAV содержит ссылку вне хранилища');
+    }
+    for (var index = 0; index < prefix.length; index++) {
+      if (target[index] != prefix[index]) {
+        throw const FormatException('Ответ WebDAV содержит ссылку вне хранилища');
+      }
+    }
+    return target.skip(prefix.length).join('/');
+  }
+
+  static List<String> _pathSegments(Uri uri) {
+    final segments = [...uri.pathSegments];
+    if (segments.isNotEmpty && segments.last.isEmpty) segments.removeLast();
+    _validateSegments(segments);
+    return segments;
+  }
+
+  static void _validateSegments(List<String> segments) {
+    for (final segment in segments) {
+      if (segment.isEmpty || segment == '.' || segment == '..' ||
+          segment.contains('/') || segment.codeUnits.contains(92) ||
+          segment.codeUnits.any((unit) => unit < 32 || unit == 127)) {
+        throw const FormatException('Недопустимый сегмент пути WebDAV');
+      }
+    }
   }
 
   static String childUrl(Uri base, String path) {
-    final encoded = path.split('/').map(Uri.encodeComponent).join('/');
-    return base.resolve(encoded).toString();
+    if (path.isEmpty) return base.toString();
+    final segments = path.split('/');
+    final directory = segments.last.isEmpty;
+    if (directory) segments.removeLast();
+    if (segments.isEmpty) {
+      throw const FormatException('Недопустимый путь WebDAV');
+    }
+    _validateSegments(segments);
+    final encoded = segments.map(Uri.encodeComponent).join('/');
+    return base.resolve(directory ? '$encoded/' : encoded).toString();
   }
 
   static String _sanitizePercent(String value) =>
@@ -285,27 +321,55 @@ class WebDavClient {
   }
 
   List<WebDavEntry> _parseEntries(String source) {
-    if (source.trim().isEmpty) return const [];
+    if (source.trim().isEmpty) {
+      throw const FormatException('Пустой ответ WebDAV 207; синхронизация остановлена');
+    }
     final xml = XmlDocument.parse(source);
+    final root = xml.rootElement;
+    if (root.name.local != 'multistatus' || root.name.namespaceUri != 'DAV:') {
+      throw const FormatException('Некорректный ответ WebDAV 207');
+    }
     final entries = <WebDavEntry>[];
-    for (final item in xml.findAllElements('response', namespace: 'DAV:')) {
+    final responses = root.findElements('response', namespace: 'DAV:').toList();
+    if (responses.isEmpty) {
+      throw const FormatException('Ответ WebDAV 207 не содержит ресурсов');
+    }
+    for (final item in responses) {
       final href = item.getElement('href', namespace: 'DAV:')?.innerText;
-      if (href == null) continue;
+      if (href == null || href.trim().isEmpty) {
+        throw const FormatException('Ответ WebDAV не содержит путь ресурса');
+      }
       final path = WebDavPathCodec.relativePath(_base, href);
-      if (path.isEmpty) continue;
-      final property = item
-          .findAllElements('prop', namespace: 'DAV:')
+      final directStatus = item.getElement('status', namespace: 'DAV:')?.innerText;
+      if (directStatus != null && !_successfulDavStatus(directStatus)) {
+        throw const FormatException('WebDAV вернул неполный список ресурсов; синхронизация остановлена');
+      }
+      // A multistatus may put unsupported optional properties in a 404
+      // propstat and the resource type/content length in a successful one.
+      final properties = <XmlElement>[];
+      for (final propstat in item.findElements('propstat', namespace: 'DAV:')) {
+        final status = propstat.getElement('status', namespace: 'DAV:')?.innerText;
+        if (status == null) {
+          throw const FormatException('Отсутствует статус свойств WebDAV');
+        }
+        if (!_successfulDavStatus(status)) continue;
+        final prop = propstat.getElement('prop', namespace: 'DAV:');
+        if (prop != null) properties.add(prop);
+      }
+      XmlElement? property(String name) => properties
+          .map((prop) => prop.getElement(name, namespace: 'DAV:'))
+          .whereType<XmlElement>()
           .firstOrNull;
-      if (property == null) continue;
-      final isDirectory = property
+      final resourceType = property('resourcetype');
+      if (resourceType == null) {
+        throw const FormatException('WebDAV не подтвердил тип ресурса; синхронизация остановлена');
+      }
+      if (path.isEmpty) continue;
+      final isDirectory = resourceType
           .findAllElements('collection', namespace: 'DAV:')
           .isNotEmpty;
-      final rawModified =
-          property.getElement('getlastmodified', namespace: 'DAV:')?.innerText;
-      final modified = _parseModified(rawModified);
-      final size = int.tryParse(
-        property.getElement('getcontentlength', namespace: 'DAV:')?.innerText ?? '',
-      );
+      final modified = _parseModified(property('getlastmodified')?.innerText);
+      final size = int.tryParse(property('getcontentlength')?.innerText ?? '');
       entries.add(
         WebDavEntry(
           path: path,
@@ -313,12 +377,15 @@ class WebDavClient {
           modifiedAt: modified,
           size: size ?? 0,
           sizeKnown: size != null,
-          etag: _nonempty(property.getElement('getetag', namespace: 'DAV:')?.innerText),
+          etag: _nonempty(property('getetag')?.innerText),
         ),
       );
     }
     return entries;
   }
+
+  static bool _successfulDavStatus(String source) =>
+      RegExp(r'^HTTP/[^\s]+\s+2\d\d(?:\s|$)').hasMatch(source.trim());
 
   static DateTime _parseModified(String? value) {
     final iso = DateTime.tryParse(value ?? '');
