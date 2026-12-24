@@ -255,11 +255,11 @@ Future<bool> openCollectionQr(
         child: NoteScreen(note: result.note!),
       );
     case QrLookupStatus.missing:
-      _message(context, 'Карточка недоступна офлайн или перемещена');
+      _message(context, target.specimenId == null ? 'Карточка недоступна офлайн или перемещена' : 'Карточка с этим ID недоступна в хранилище');
     case QrLookupStatus.ambiguous:
       _message(
         context,
-        'Имя карточки не уникально. Создайте QR с полным путём.',
+        target.specimenId == null ? 'Имя карточки не уникально. Создайте QR с полным путём.' : 'ID карточки не уникален. Проверьте идентификаторы особей.',
       );
     case QrLookupStatus.unsupported:
       _message(context, 'Метка не относится к карточкам растений или пауков');

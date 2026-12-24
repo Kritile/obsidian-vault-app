@@ -211,8 +211,29 @@ String lifeNewId(DateTime now, {String prefix = ''}) =>
 String lifeUri(String vault, String path) =>
     'obsidian://open?vault=${Uri.encodeComponent(vault)}&file=${Uri.encodeComponent(path.replaceFirst(RegExp(r'\.md$', caseSensitive: false), ''))}';
 
-String lifeLabelUri(String vault, ParsedNote note, {bool stableId = false}) =>
-    lifeUri(vault, note.document.path);
+bool validCollectionLabelId(String value) =>
+    RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$').hasMatch(value);
+
+({String collection, String id})? collectionLabelIdentity(ParsedNote note) {
+  final id = lifeText(note.frontmatter['id']);
+  if (!note.document.isMarkdown || !validCollectionLabelId(id)) return null;
+  for (final section in lifeSections) {
+    if ((section.key == 'arachnids' || section.key == 'plants') && section.includes(note)) {
+      return (collection: section.key, id: id);
+    }
+  }
+  return null;
+}
+
+/// Standard Obsidian path URI by default. Optional ID metadata is only
+/// interpreted by Vellum; we keep the ordinary file path in either mode.
+String lifeLabelUri(String vault, ParsedNote note, {bool stableId = false}) {
+  final path = lifeUri(vault, note.document.path);
+  if (!stableId) return path;
+  final identity = collectionLabelIdentity(note);
+  if (identity == null) return path;
+  return '$path&vellum_id=${Uri.encodeComponent(identity.id)}&vellum_section=${identity.collection}';
+}
 
 class LifeEvent {
   const LifeEvent({
