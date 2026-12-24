@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import '../../app/providers.dart';
 import '../../app/report_controller.dart';
 import '../../core/vault/report_layout.dart';
+import '../../core/tasks/task_models.dart';
 import '../../core/vault/vault_models.dart';
 import '../daily/create_daily_note_screen.dart';
 import '../daily/daily_note_calendar.dart';
@@ -45,14 +46,12 @@ class DashboardScreen extends ConsumerWidget {
           ),
         )
         .toList(growable: false);
-    final start = DateTime(
-      now.year,
-      now.month,
-      now.day,
-    ).subtract(const Duration(days: 6));
+    final today = DateTime(now.year,now.month,now.day);
+    final start = today.subtract(const Duration(days: 6));
+    bool inWeek(ParsedNote note)=>note.date != null && !note.date!.isBefore(start) && !note.date!.isAfter(today);
     final activeProjects = index.projects
         .where(
-          (note) => [
+          (note) => note.frontmatter['archived'] != true && [
             'active',
             'on-hold',
             'paused',
@@ -74,7 +73,8 @@ class DashboardScreen extends ConsumerWidget {
           title: task.title,
           project: task.frontmatter['project']?.toString() ?? 'Без проекта',
           note: task,
-          due: DateTime.tryParse(task.frontmatter['due']?.toString() ?? ''),
+          due: taskDate(task.frontmatter['due']),
+          scheduled: taskDate(task.frontmatter['scheduled']),
           priority: task.frontmatter['priority']?.toString() ?? '',
         ),
       for (final note in index.projectNotes)
@@ -85,12 +85,9 @@ class DashboardScreen extends ConsumerWidget {
             note: note,
           ),
     ]..sort(_compareFocusTasks);
-    final recentTrainings = index.trainings
-        .where((note) => note.date != null && !note.date!.isBefore(start))
-        .toList(growable: false);
-    final recentDailies = index.dailies
-        .where((note) => note.date != null && !note.date!.isBefore(start))
-        .length;
+    final recentTrainings = index.trainings.where(inWeek).toList()
+      ..sort((a,b)=>b.date!.compareTo(a.date!));
+    final recentDailies = index.dailies.where(inWeek).length;
     final inbox = index.documents
         .where((file) => file.path.startsWith('Входящие/'))
         .toList(growable: false);
@@ -126,6 +123,7 @@ class DashboardScreen extends ConsumerWidget {
           sum + (_number(_map(note.frontmatter['assessment'])['load']) ?? 0),
     );
     final projectNames = index.projects
+        .where((note)=>note.frontmatter['archived']!=true)
         .map(_projectName)
         .toList(growable: false);
 
@@ -264,12 +262,11 @@ class DashboardScreen extends ConsumerWidget {
                                 (task) => _DashboardRow(
                                   title: task.title,
                                   subtitle: task.project,
-                                  meta: task.due == null
-                                      ? 'Без срока'
-                                      : DateFormat(
-                                          'd MMM',
-                                          'ru',
-                                        ).format(task.due!),
+                                  meta: task.due != null
+                                      ? DateFormat('d MMM','ru').format(task.due!)
+                                      : task.scheduled != null
+                                        ? 'План: ${DateFormat('d MMM','ru').format(task.scheduled!)}'
+                                        : 'Без срока',
                                   overdue: task.overdue,
                                   onTap: () => _openNote(context, task.note),
                                 ),
@@ -311,7 +308,7 @@ class DashboardScreen extends ConsumerWidget {
                         subtitle: '${recentTrainings.length} тренировок',
                         onTap: recentTrainings.isEmpty
                             ? null
-                            : () => _openNote(context, recentTrainings.last),
+                            : () => _openNote(context, recentTrainings.first),
                       ),
                       _AccessRow(
                         icon: Icons.inbox_outlined,
@@ -459,10 +456,11 @@ class DashboardScreen extends ConsumerWidget {
 
   static int _compareFocusTasks(_FocusTask a, _FocusTask b) {
     if (a.overdue != b.overdue) return a.overdue ? -1 : 1;
-    if (a.due == null && b.due != null) return 1;
-    if (a.due != null && b.due == null) return -1;
-    if (a.due != null && b.due != null) {
-      final result = a.due!.compareTo(b.due!);
+    final aDate=a.nextDate,bDate=b.nextDate;
+    if (aDate == null && bDate != null) return 1;
+    if (aDate != null && bDate == null) return -1;
+    if (aDate != null && bDate != null) {
+      final result = aDate.compareTo(bDate);
       if (result != 0) return result;
     }
     const priority = {'high': 0, 'medium': 1, 'low': 2};
@@ -475,8 +473,10 @@ class DashboardScreen extends ConsumerWidget {
   static Map<String, Object?> _map(Object? value) =>
       value is Map ? Map<String, Object?>.from(value) : const {};
 
-  static double? _number(Object? value) =>
-      double.tryParse(value?.toString().replaceAll(',', '.') ?? '');
+  static double? _number(Object? value) {
+    final number=double.tryParse(value?.toString().replaceAll(',', '.') ?? '');
+    return number!=null&&number.isFinite&&number>=0?number:null;
+  }
 
   static String _greeting(int hour) => hour < 6
       ? 'Спокойной ночи'
@@ -552,13 +552,15 @@ class _FocusTask {
     required this.project,
     required this.note,
     this.due,
+    this.scheduled,
     this.priority = '',
   });
   final String title;
   final String project;
   final ParsedNote note;
-  final DateTime? due;
+  final DateTime? due,scheduled;
   final String priority;
+  DateTime? get nextDate=>due==null?scheduled:scheduled==null?due:due!.isBefore(scheduled!)?due:scheduled;
 
   bool get overdue {
     final now = DateTime.now();
