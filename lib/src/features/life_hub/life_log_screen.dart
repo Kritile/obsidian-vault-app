@@ -8,6 +8,7 @@ import '../../core/vault/life_hub.dart';
 import '../../core/vault/life_history_cache.dart';
 import '../../core/crypto/encrypted_object_store.dart';
 import 'life_log_export_dialog.dart';
+import 'life_log_week_strip.dart';
 import '../../shared/app_motion.dart';
 import '../daily/create_daily_note_screen.dart';
 import '../daily/training_form_screen.dart';
@@ -282,10 +283,9 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
         now = DateTime.now();
     final all=_history.read(idx,exclusions);
     final needle=query.trim().toLowerCase().replaceAll('ё','е');
-    final filtered = all
+    final matching = all
         .where(
           (e) =>
-              _period(e, now) &&
               (mode == 'all' ||
                   (mode == 'edits' && e.type == 'edit') ||
                   (mode == 'events' && e.type != 'edit')) &&
@@ -299,7 +299,10 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
               ].join(' ').toLowerCase().replaceAll('ё','е').contains(needle),
         )
         .toList();
+    final filtered = matching.where((e) => _period(e, now)).toList();
     final shown = filtered.take(limit).toList();
+    final selectedDay = period == 'Сегодня' ? now :
+        period == 'Период' && range?.start == range?.end ? range?.start : null;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Лог жизни'),
@@ -370,6 +373,19 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                       ],
                     ),
                   ),
+                  if (!compact) ...[
+                    const SizedBox(height: 8),
+                    LifeLogWeekStrip(
+                      now: now,
+                      events: matching,
+                      selectedDay: selectedDay,
+                      motion: motion,
+                      onSelect: (date) => setState(() {
+                        period = 'Период';
+                        range = DateTimeRange(start: date, end: date);
+                      }),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   SearchBar(
                     key: ValueKey((_settingsStore, _searchRevision)),
