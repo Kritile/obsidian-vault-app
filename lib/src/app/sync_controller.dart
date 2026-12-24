@@ -42,6 +42,13 @@ class SyncController extends ChangeNotifier {
 
   int _pendingOperations = 0;
   bool get busy => _pendingOperations > 0;
+  final _fullSyncStops=<SyncStopSignal>[];
+  bool get fullSyncActive=>_fullSyncStops.isNotEmpty;
+  bool get fullSyncStopping=>_fullSyncStops.any((signal)=>signal.requested);
+  void stopFullSync(){
+    for(final signal in _fullSyncStops){signal.request();}
+    notifyListeners();
+  }
   String? error;
   String? syncMessage;
   List<SyncConflict> conflicts = const [];
@@ -158,10 +165,21 @@ class SyncController extends ChangeNotifier {
   Future<void> synchronize() async {
     final engine = _engine;
     if (engine == null) return;
+    final stop=SyncStopSignal();
+    _fullSyncStops.add(stop);
     try {
       await _run('Синхронизация', () async {
-        final result = await engine.synchronize();
+        final result = await engine.synchronize(stop:stop);
         if (_disposed || !identical(_engine, engine)) return;
+        if(result.cancelled){
+          final combined={for(final item in conflicts)item.path:item,
+            for(final item in result.conflicts)item.path:item};
+          conflicts=combined.values.toList(growable:false);
+          syncMessage='Остановлено · Загружено: ${result.downloaded} · отправлено: ${result.uploaded}';
+          await _vault.refreshIndex();
+          // Do not mark a partial sync as completed or start derived reports.
+          return;
+        }
         final unresolved = <SyncConflict>[];
         for (final conflict in result.conflicts) {
           if (conflict.path != ReportLayoutConfig.path) {
@@ -204,7 +222,8 @@ class SyncController extends ChangeNotifier {
         await onSynchronized?.call(now);
       });
     } finally {
-      progress = null;
+      _fullSyncStops.remove(stop);
+      if(_fullSyncStops.isEmpty)progress = null;
       notifyListeners();
     }
   }
@@ -630,6 +649,7 @@ class SyncController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for(final signal in _fullSyncStops){signal.request();}
     _noticeTimer?.cancel();
     _retryTimer?.cancel();
     onVaultChanged = null;

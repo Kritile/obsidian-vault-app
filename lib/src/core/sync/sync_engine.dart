@@ -58,7 +58,7 @@ class SyncEngine {
 
   Future<SyncResult> synchronize({SyncStopSignal? stop}) {
     if (_closed) return Future.error(_closedError());
-    final operation = _QueuedOperation<SyncResult>(_synchronize);
+    final operation = _QueuedOperation<SyncResult>(()=>_synchronize(stop));
     _enqueue(operation);
     return operation.future;
   }
@@ -643,7 +643,8 @@ class SyncEngine {
 
   void _emitQueue() => onQueueChanged?.call(_orderedOutbox());
 
-  Future<SyncResult> _synchronize() async {
+  Future<SyncResult> _synchronize(SyncStopSignal? stop) async {
+    if(stop?.requested==true)return const SyncResult(downloaded:0,uploaded:0,conflicts:[],cancelled:true);
     final batch = _local is BatchableVaultRepository
         ? _local as BatchableVaultRepository
         : null;
@@ -689,6 +690,10 @@ class SyncEngine {
         for (final file in await _remote.listTree())
           if (!file.isDirectory && !_ignored(file.path)) file.path: file,
       };
+      if(stop?.requested==true){
+        await _saveState(state);
+        return const SyncResult(downloaded:0,uploaded:0,conflicts:[],cancelled:true);
+      }
       await _preflight(local, remote, state, policy: policy);
       final paths = {
         ...state.keys,
@@ -709,6 +714,7 @@ class SyncEngine {
       var uploaded = 0;
       var processed = 0;
       var checkpoint = 0;
+      var cancelled = false;
       // Only prefetch small, previously unknown Markdown/Obsidian data files.
       // Continue applying, hashing and persisting each item in path order;
       // uploads, deletes, existing revisions and large/unknown sizes are not
@@ -719,6 +725,7 @@ class SyncEngine {
       var prefetched = <String, Uint8List>{};
 
       for (final path in paths) {
+        if(stop?.requested==true){cancelled=true;break;}
         if (pathIndex % windowSize == 0) {
           final candidates = paths.skip(pathIndex).take(windowSize).where((candidate) {
             final entry = remote[candidate];
@@ -735,6 +742,7 @@ class SyncEngine {
             for (var index=0;index<candidates.length;index++) candidates[index]:payloads[index],
           };
         }
+        if(stop?.requested==true){cancelled=true;break;}
         pathIndex++;
         if (checkpoint >= 32) {
           await _saveState(state);
@@ -937,21 +945,22 @@ class SyncEngine {
         }
       }
       _progress(
-        'Сохранение состояния синхронизации',
-        completed: paths.length,
+        cancelled?'Сохранение выполненных операций':'Сохранение состояния синхронизации',
+        completed: cancelled?processed:paths.length,
         total: paths.length,
       );
       await _saveState(state);
       stopwatch.stop();
       AppLog.info(
         'Sync',
-        'Синхронизация завершена за ${stopwatch.elapsedMilliseconds} мс: скачано $downloaded, отложено $deferred, отправлено $uploaded, конфликтов ${conflicts.length}',
+        '${cancelled?'Синхронизация остановлена':'Синхронизация завершена'} за ${stopwatch.elapsedMilliseconds} мс: скачано $downloaded, отложено $deferred, отправлено $uploaded, конфликтов ${conflicts.length}',
       );
       return SyncResult(
         downloaded: downloaded,
         deferredAttachments: deferred,
         uploaded: uploaded,
         conflicts: conflicts,
+        cancelled: cancelled,
       );
     } catch (error, stackTrace) {
       stopwatch.stop();

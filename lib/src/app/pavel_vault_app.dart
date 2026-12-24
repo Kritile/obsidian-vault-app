@@ -43,7 +43,9 @@ class PavelVaultApp extends ConsumerWidget {
           fit: StackFit.expand,
           children: [
             content,
-            if (progress != null) SyncProgressOverlay(progress: progress),
+            if (progress != null) SyncProgressOverlay(progress: progress,
+              onStop: sync.fullSyncActive ? sync.stopFullSync : null,
+              stopping: sync.fullSyncStopping),
             if (notice != null)
               Positioned(
                 top: 10,
