@@ -4,7 +4,7 @@ import { LocalStorage } from '@zos/storage'
 import { setTimeout,clearTimeout } from '@zos/timer'
 import {
   createState,loadState,bindPairing,enqueueHealth,enqueueOperation,
-  normalizeHealth,buildRequest,applyReply,effectiveTasks
+  normalizeHealth,buildRequest,applyReply,effectiveTasks,pendingHistory
 } from '../shared/protocol.js'
 import { centerBounds,pageWindow,shortLabel } from '../shared/layout.js'
 import { captureDeviceHealth } from '../shared/device-health.js'
@@ -229,7 +229,9 @@ Page(BasePage({
       this.text('В очереди: '+countPending(s),230,43,24,COLORS.muted)
       if(s && s.lastSync) this.text(s.lastSync.slice(0,16).replace('T',' ')+' UTC',273,29,18,COLORS.muted)
       if(!this.busy){
-        this.button('Повторить',312,46,()=>this.sync(),COLORS.primary,280,22)
+        const row=centerBounds(312,46,300),half=Math.floor((row.w-8)/2)
+        this.rawButton('Повторить',{x:row.x,y:row.y,w:half,h:row.h},()=>this.sync(),COLORS.primary,20)
+        this.rawButton('Очередь',{x:row.x+half+8,y:row.y,w:half,h:row.h},()=>{this.queueBack='sync';this.go('outbox')},COLORS.card,20)
         const b=centerBounds(365,47,260)
         const w=Math.floor((b.w-10)/2)
         this.rawButton('Сброс',{x:b.x,y:b.y,w,h:b.h},()=>this.go('reset'),COLORS.danger,21)
@@ -282,9 +284,19 @@ Page(BasePage({
     }
     if(this.mode==='life'){
       this.header('Лог жизни',countPending(s)+' в очереди')
-      this.button('История',140,72,()=>this.go('history'),COLORS.card)
-      this.button('+ Событие',235,72,()=>this.go('quick'),COLORS.primary)
+      this.button('История',126,60,()=>this.go('history'),COLORS.card)
+      this.button('+ Событие',204,60,()=>this.go('quick'),COLORS.primary)
+      this.button('Очередь  '+countPending(s),282,60,()=>{this.queueBack='life';this.go('outbox')},COLORS.card,310,23)
       this.back()
+      return
+    }
+    if(this.mode==='outbox'){
+      const rows=pendingHistory(s)
+      this.header('Очередь',rows.length+' без подтверждения')
+      this.pagination(rows,(e,y)=>{
+        this.text(shortLabel(e.title,26),y,39,23,COLORS.text,340)
+        this.text(e.at.slice(0,16).replace('T',' ')+' UTC',y+39,27,18,COLORS.muted,310)
+      },this.queueBack||'life')
       return
     }
     if(this.mode==='history'){

@@ -253,3 +253,25 @@ export function normalizeToken(value){
   if(!/^[A-Za-z0-9._~-]{16,256}$/.test(token)) throw new Error('Неверный код привязки')
   return token
 }
+
+/** Read-only projection. ACKs are still the only way to remove queued items. */
+export function pendingHistory(s){
+  const rows=[]
+  for(const entry of s.operations){
+    const payload=entry.payload
+    if(entry.kind==='task.set_completed'){
+      const task=s.snapshot.tasks.find(t=>t.id===payload.taskId)
+      rows.push({title:(task?task.title:'Задача')+' · '+(payload.completed?'Выполнена':'Открыта'),at:entry.at})
+    }else if(entry.kind==='collection.action'){
+      const collection=s.snapshot.collections.find(c=>c.id===payload.collectionId)
+      const action=collection&&collection.actions.find(a=>a.id===payload.actionId)
+      rows.push({title:(collection?collection.title:'Коллекция')+' · '+(action?action.title:'Действие'),at:entry.at})
+    }else if(entry.kind==='event.add'){
+      rows.push({title:payload.title,at:entry.at})
+    }
+  }
+  for(const entry of s.health){
+    rows.push({title:'Здоровье '+entry.date,at:entry.observedAt})
+  }
+  return rows.sort((a,b)=>a.at===b.at?0:a.at>b.at?-1:1)
+}
