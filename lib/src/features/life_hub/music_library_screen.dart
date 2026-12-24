@@ -1,7 +1,13 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
+import '../../core/vault/music_download_queue.dart';
 
 class MusicLibraryScreen extends ConsumerStatefulWidget {
   const MusicLibraryScreen({super.key});
@@ -47,6 +53,13 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
       appBar: AppBar(
         title: const Text('Музыкальная библиотека'),
         actions: [
+          IconButton(
+            tooltip: 'Список к загрузке',
+            icon: const Icon(Icons.playlist_add_check),
+            onPressed: tracks.any((track) => !track.downloaded)
+                ? () => showMusicDownloadQueue(context, tracks)
+                : null,
+          ),
           IconButton(
             tooltip: 'Добавить трек',
             icon: const Icon(Icons.add),
@@ -277,6 +290,83 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
         ),
       ),
     );
+  }
+}
+
+
+enum _QueueExport { copy, csv }
+
+/// Export only a list of track metadata. This never downloads media or
+/// changes the library's synchronization status.
+Future<void> showMusicDownloadQueue(
+  BuildContext context,
+  Iterable<MusicTrack> tracks,
+) async {
+  final pending = tracks.where((track) => !track.downloaded).toList();
+  if (pending.isEmpty) return;
+  final text = musicDownloadQueueText(pending);
+  final action = await showDialog<_QueueExport>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('К загрузке · ${pending.length}'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Только метаданные треков, без аудиофайлов.'),
+              const SizedBox(height: 12),
+              SelectableText(text),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Закрыть'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _QueueExport.csv),
+          child: const Text('CSV'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _QueueExport.copy),
+          child: const Text('Скопировать список'),
+        ),
+      ],
+    ),
+  );
+  if (action == null || !context.mounted) return;
+  try {
+    if (action == _QueueExport.copy) {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Список скопирован')),
+        );
+      }
+    } else {
+      final destination = await FilePicker.platform.saveFile(
+        dialogTitle: 'Сохранить список музыки к загрузке',
+        fileName: 'vellum-music-queue.csv',
+        type: FileType.custom,
+        allowedExtensions: const ['csv'],
+        bytes: Uint8List.fromList(utf8.encode('\uFEFF${musicDownloadQueueCsv(pending)}')),
+      );
+      if (destination != null && context.mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('CSV сохранён')),
+        );
+      }
+    }
+  } catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Не удалось экспортировать список: $error')),
+      );
+    }
   }
 }
 
