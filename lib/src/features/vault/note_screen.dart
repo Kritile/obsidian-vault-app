@@ -364,13 +364,19 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       final latest=WorkspacePins.decode(await store.read(workspacePinsKey));
       if(!current())return;
       if(latest.paths.contains(path)!=selected){
-        await store.write(workspacePinsKey,latest.toggle(path).encode());
+        final next=latest.toggle(path);
+        if(next.paths.contains(path)!=selected)throw StateError('Этот путь нельзя закрепить');
+        await store.write(workspacePinsKey,next.encode());
       }
-      if(mounted&&current())ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-        content:Text(selected?'Добавлено в избранное':'Удалено из избранного')));
+      if(mounted&&current()) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content:Text(selected?'Добавлено в избранное':'Удалено из избранного')));
+      }
     }catch(error){
-      if(mounted&&current())ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-        content:Text('Не удалось изменить избранное: $error')));
+      if(mounted&&current()) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content:Text('Не удалось изменить избранное: $error')));
+      }
     }finally{
       if(mounted)setState(()=>_changingFavorite=false);
     }

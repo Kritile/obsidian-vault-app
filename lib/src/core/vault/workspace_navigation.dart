@@ -358,7 +358,9 @@ class WorkspacePins {
 String? workspaceWikiLink(String path) {
   if(path.isEmpty||path.startsWith('/')||path.contains('\\')||
       RegExp(r'[\[\]|#\x00-\x1f]').hasMatch(path)||
-      path.split('/').any((part)=>part.isEmpty||part=='.'||part=='..'))return null;
+      path.split('/').any((part)=>part.isEmpty||part=='.'||part=='..')) {
+    return null;
+  }
   final target=path.replaceFirst(RegExp(r'\.md$',caseSensitive:false),'');
   return target.isEmpty?null:'[[$target]]';
 }
