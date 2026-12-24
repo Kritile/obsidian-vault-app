@@ -494,7 +494,7 @@ class _CustomReportBlock extends StatelessWidget {
                     _TargetProgress(value: total, range: block.targetRange),
                   if (missingReportRows(rows,block) > 0)
                     Text(
-                      'Неполные данные: ${_missingCount(rows)} записей',
+                      'Неполные данные: ${missingReportRows(rows,block)} записей',
                       style: TextStyle(color: Theme.of(context).colorScheme.error),
                     ),
                 ],
