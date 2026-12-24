@@ -50,6 +50,8 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
       _folderStore=store;
       _folderProfile=profile;
       _folder='';
+      _query='';
+      _category='Все';
     }
     final searched = controller.index.search(_query);
     final notes = searched.where((note)=>_withinFolder(note.document.path)&&_matchesCategory(note)).toList()
@@ -101,6 +103,7 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
                 10,
               ),
               child: SearchBar(
+                key: ValueKey((_folderStore,_folderProfile)),
                 hintText: narrow ? 'Поиск' : 'Поиск по коллекциям',
                 leading: const Icon(Icons.search),
                 onChanged: (value) => setState(() => _query = value),
@@ -175,21 +178,21 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
   Future<void> _chooseFolder()async{
     final vault=ref.read(vaultControllerProvider),sync=ref.read(syncControllerProvider);
     final store=vault.ready?vault.store:null,profile=sync.activeProfile?.id;
-    final folders=<String>{};
-    for(final path in [
+    final folders=<String,int>{};
+    for(final path in {
       ...vault.index.notes.map((note)=>note.document.path),
       ...vault.index.searchFiles('').map((file)=>file.path),
-    ]){
+    }){
       if(path.startsWith('.pavel-vault/'))continue;
       var end=path.indexOf('/');
       while(end>0){
-        folders.add(path.substring(0,end));
+        folders.update(path.substring(0,end),(count)=>count+1,ifAbsent:()=>1);
         end=path.indexOf('/',end+1);
       }
     }
-    final ordered=folders.toList()..sort((a,b)=>a.toLowerCase().compareTo(b.toLowerCase()));
+    final ordered=folders.keys.toList()..sort((a,b)=>a.toLowerCase().compareTo(b.toLowerCase()));
     final selected=await showDialog<String>(context:context,
-      builder:(_)=>_VaultFolderPicker(folders:ordered,selected:_folder));
+      builder:(_)=>_VaultFolderPicker(folders:ordered,counts:folders,selected:_folder));
     if(!mounted||selected==null||!identical(vault.ready?vault.store:null,store)||sync.activeProfile?.id!=profile)return;
     setState(()=>_folder=selected);
   }
@@ -307,8 +310,9 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
 }
 
 class _VaultFolderPicker extends StatefulWidget {
-  const _VaultFolderPicker({required this.folders,required this.selected});
+  const _VaultFolderPicker({required this.folders,required this.counts,required this.selected});
   final List<String> folders;
+  final Map<String,int> counts;
   final String selected;
   @override
   State<_VaultFolderPicker> createState()=>_VaultFolderPickerState();
@@ -316,9 +320,24 @@ class _VaultFolderPicker extends StatefulWidget {
 
 class _VaultFolderPickerState extends State<_VaultFolderPicker>{
   var _query='';
+  late String _browsePath;
+  @override
+  void initState(){
+    super.initState();
+    _browsePath=widget.folders.contains(widget.selected)?widget.selected:'';
+  }
+  String _parent(String path){
+    final slash=path.lastIndexOf('/');
+    return slash<0?'':path.substring(0,slash);
+  }
   @override
   Widget build(BuildContext context){
-    final matches=widget.folders.where((folder)=>folder.toLowerCase().contains(_query.trim().toLowerCase())).toList();
+    final search=_query.trim().toLowerCase();
+    final searching=search.isNotEmpty;
+    final matches=widget.folders.where((folder)=>searching
+      ? folder.toLowerCase().contains(search)
+      : _parent(folder)==_browsePath).toList();
+    final selected=widget.selected;
     return Dialog(child:ConstrainedBox(
       constraints:const BoxConstraints(maxWidth:480,maxHeight:500),
       child:Padding(padding:const EdgeInsets.all(14),child:Column(mainAxisSize:MainAxisSize.min,children:[
@@ -327,16 +346,40 @@ class _VaultFolderPickerState extends State<_VaultFolderPicker>{
         TextField(key:const ValueKey('vault-folder-search'),decoration:const InputDecoration(hintText:'Найти папку',prefixIcon:Icon(Icons.search)),
           onChanged:(value)=>setState(()=>_query=value)),
         const SizedBox(height:8),
-        ListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Все папки'),selected:widget.selected.isEmpty,
-          onTap:()=>Navigator.of(context).pop('')),
+        ListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Все папки'),selected:selected.isEmpty,
+          leading:const Icon(Icons.folder_open_outlined),onTap:()=>Navigator.of(context).pop('')),
+        if(!searching && _browsePath.isNotEmpty)
+          Row(children:[
+            IconButton(tooltip:'На уровень выше',icon:const Icon(Icons.arrow_upward),
+              onPressed:()=>setState(()=>_browsePath=_parent(_browsePath))),
+            Expanded(child:Text(_browsePath,maxLines:2,overflow:TextOverflow.ellipsis,
+              style:Theme.of(context).textTheme.labelLarge)),
+          ]),
         Flexible(child:matches.isEmpty
-          ? const Center(child:Text('Нет подходящих папок'))
+          ? Center(child:Text(searching?'Нет подходящих папок':'Нет вложенных папок'))
           : ListView.builder(shrinkWrap:true,itemCount:matches.length,itemBuilder:(context,index){
               final folder=matches[index];
-              return ListTile(dense:true,contentPadding:EdgeInsets.zero,
-                title:Text(folder,maxLines:2,overflow:TextOverflow.ellipsis),
-                selected:widget.selected==folder,onTap:()=>Navigator.of(context).pop(folder));
+              final name=searching?folder:folder.split('/').last;
+              final hasChildren=widget.folders.any((item)=>_parent(item)==folder);
+              final count=widget.counts[folder]??0;
+              return ListTile(
+                dense:true,contentPadding:EdgeInsets.zero,
+                leading:const Icon(Icons.folder_outlined),
+                title:Text(name,maxLines:2,overflow:TextOverflow.ellipsis),
+                subtitle:Text('$count объектов'),
+                selected:selected==folder,
+                trailing:!searching&&hasChildren?const Icon(Icons.chevron_right):null,
+                onTap:()=>searching||!hasChildren
+                  ? Navigator.of(context).pop(folder)
+                  : setState(()=>_browsePath=folder),
+              );
             })),
+        if(!searching && _browsePath.isNotEmpty)
+          FilledButton.tonalIcon(
+            key:const ValueKey('vault-folder-select-current'),
+            icon:const Icon(Icons.check),
+            label:const Text('Выбрать текущую папку'),
+            onPressed:()=>Navigator.of(context).pop(_browsePath)),
         Align(alignment:Alignment.centerRight,child:TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Отмена'))),
       ])),
     ));

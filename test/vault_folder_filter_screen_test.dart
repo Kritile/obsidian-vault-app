@@ -7,6 +7,27 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/features/vault/vault_browser_screen.dart';
 
 void main() {
+  testWidgets('browse nested folders, see counts, select the current folder', (tester) async {
+    final vault = VaultController();
+    VaultDocument doc(String path) => VaultDocument(path:path,
+      bytes:vault.parser.encode('# File'),modifiedAt:DateTime(2026,12,24));
+    vault.index.rebuild([doc('Areas/Pets/Dog.md'),doc('Areas/Pets/Spiders/Spider.md'),
+      doc('Areas/Pets2/Sibling.md')]);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+    ],child:const MaterialApp(home:Scaffold(body:VaultBrowserScreen()))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Папка'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Areas'));await tester.pumpAndSettle();
+    expect(find.text('2 объектов'),findsOneWidget);
+    await tester.tap(find.text('Pets'));await tester.pumpAndSettle();
+    expect(find.text('Areas/Pets'),findsOneWidget);
+    expect(find.text('Spiders'),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('vault-folder-select-current')));
+    await tester.pumpAndSettle();
+    expect(find.text('Areas/Pets'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('folder filter includes descendants, excludes sibling prefix, combines with search and clears on 240px', (tester) async {
     final vault = VaultController();
     VaultDocument doc(String path, String content) => VaultDocument(
