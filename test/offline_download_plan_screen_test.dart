@@ -14,6 +14,7 @@ import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/sync/attachment_policy.dart';
 import 'package:pavel_vault/src/core/sync/webdav_profile.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
+import 'package:pavel_vault/src/core/vault/encrypted_cached_repository.dart';
 import 'package:pavel_vault/src/features/settings/settings_screen.dart';
 
 class _LocalPolicySync extends SyncController {
@@ -24,6 +25,13 @@ class _LocalPolicySync extends SyncController {
     const AttachmentPolicy(mode:AttachmentOfflineMode.onDemand);
   @override
   Future<void> setAttachmentPolicy(AttachmentPolicy policy) async { changes++; }
+}
+
+class _Catalogue extends EncryptedCachedRepository {
+  _Catalogue(super.store,this.items);
+  final List<VaultFileMetadata> items;
+  @override
+  Future<List<VaultFileMetadata>> listMetadata() async => items;
 }
 
 class _UsageSettings extends SettingsController {
@@ -43,6 +51,8 @@ void main() {
       await vault.cache.rememberRemoteOnly(const VaultFileMetadata(path:'Images/b.png',
           contentHash:null,size:null,remoteOnly:true));
       await vault.refreshIndex();
+      final metadata=await vault.cache.listMetadata();
+      vault.cache=_Catalogue(vault.store,metadata);
       return directory;
     });
     addTearDown(()=>root!.delete(recursive:true));
