@@ -582,15 +582,17 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       final hash = await _documentHash(document);
       if (!mounted) return;
       _requireOriginalStore();
-      var seen = 0;
-      final source = _note.document.text.replaceAllMapped(
-        RegExp(r'^(\s*-\s+\[)([ xX-])(\])', multiLine: true),
-        (match) {
-          if (seen++ != index) return match.group(0)!;
-          return '${match.group(1)}${checked ? 'x' : ' '}${match.group(3)}';
-        },
-      );
-
+      // The renderer supplies the exact marker offset in the visible Markdown
+      // body, never an ordinal over frontmatter or fenced examples.
+      final body = _note.body;
+      final raw = document.text;
+      if (index < 1 || index + 1 >= body.length || !raw.endsWith(body) ||
+          body[index - 1] != '[' || body[index + 1] != ']' ||
+          !const [' ', 'x', 'X'].contains(body[index])) {
+        throw StateError('Не удалось однозначно найти задачу. Измените её в текстовом режиме.');
+      }
+      final absolute = raw.length - body.length + index;
+      final source = raw.replaceRange(absolute, absolute + 1, checked ? 'x' : ' ');
       if (source == document.text) return;
       final savedHash = await sync.saveEditedNote(document.path, source,
           expectedHash: hash, expectedStore: store);
