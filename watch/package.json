@@ -1,6 +1,6 @@
 {
   "name": "vellum-watch",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "private": true,
   "description": "Vellum companion for Amazfit GTR 4 (Zepp OS 3.5)",
   "main": "app.js",
