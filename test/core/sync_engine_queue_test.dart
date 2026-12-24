@@ -14,6 +14,42 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('a new save during initial outbox read preserves other persisted pending operations', () async {
+    final local=_MemoryVault()..put('new.md','new content');
+    final store=_DelayedInitialOutboxStore();
+    await store.write('__sync_outbox_v1__',Uint8List.fromList(utf8.encode(jsonEncode([
+      SyncQueueEntry(path:'old.md',state:SyncQueueState.error,updatedAt:DateTime.utc(2026),
+        retryable:false,error:'awaiting review').toJson(),
+    ]))));
+    final remote=_FakeWebDav();
+    final engine=SyncEngine(local:local,store:store,remote:remote);
+    final restoration=engine.restorePending();
+    await store.started.future;
+    final saving=engine.synchronizeFile('new.md');
+    await Future<void>.delayed(Duration.zero);
+    store.gate.complete();
+    await restoration;
+    await saving;
+    expect(engine.queue.single.path,'old.md');
+    expect(engine.queue.single.error,'awaiting review');
+    final persisted=jsonDecode(utf8.decode((await store.read('__sync_outbox_v1__'))!)) as List;
+    expect(persisted.single['path'],'old.md');
+    expect(utf8.decode(remote.values['new.md']!),'new content');
+    await engine.close();
+  });
+
+  test('corrupt persisted outbox cannot remove a new in-memory save', () async {
+    final local=_MemoryVault()..put('new.md','new content');
+    final store=_MemoryStore();
+    await store.write('__sync_outbox_v1__',Uint8List.fromList(utf8.encode('not valid JSON')));
+    final remote=_FakeWebDav();
+    final engine=SyncEngine(local:local,store:store,remote:remote);
+    await engine.synchronizeFile('new.md');
+    expect(utf8.decode(remote.values['new.md']!),'new content');
+    expect(engine.queue,isEmpty);
+    await engine.close();
+  });
+
   test(
     'file sync waits for full sync and queued saves coalesce by path',
     () async {
@@ -425,6 +461,19 @@ class _MemoryStore extends EncryptedObjectStore {
   @override
   Future<void> remove(String key) async {
     _values.remove(key);
+  }
+}
+
+class _DelayedInitialOutboxStore extends _MemoryStore {
+  final started=Completer<void>();
+  final gate=Completer<void>();
+  @override
+  Future<Uint8List?> read(String key) async {
+    if (key=='__sync_outbox_v1__' && !gate.isCompleted) {
+      if (!started.isCompleted) started.complete();
+      await gate.future;
+    }
+    return super.read(key);
   }
 }
 
