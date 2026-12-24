@@ -351,14 +351,8 @@ class SyncController extends ChangeNotifier {
       await _vault.createAttachment(path, bytes, expectedStore: expectedStore);
       if (!identical(_vault.store, expectedStore)) throw StateError('Хранилище было переключено');
       await onVaultChanged?.call();
-      final engine = _engine;
-      if (engine == null) return;
-      try {
-        await engine.synchronizeFile(path);
-      } catch (exception, stackTrace) {
-        error = exception.toString();
-        AppLog.error('Attachment', 'Вложение осталось в outbox: $path', exception, stackTrace);
-      }
+      if (!identical(_vault.store, expectedStore)) throw StateError('Хранилище было переключено');
+      await _sendAttachment(path);
     } finally {
       _endOperation();
     }
@@ -367,23 +361,43 @@ class SyncController extends ChangeNotifier {
   Future<void> saveAttachment(String path, Uint8List bytes) async {
     _beginOperation();
     try {
+      final store = _vault.store;
       await _vault.saveBytes(path, bytes);
       await onVaultChanged?.call();
-      final engine = _engine;
-      if (engine == null) return;
-      try {
-        await engine.synchronizeFile(path);
-      } catch (exception, stackTrace) {
-        error = exception.toString();
-        AppLog.error(
-          'Attachment',
-          'Вложение осталось в outbox: $path',
-          exception,
-          stackTrace,
-        );
-      }
+      if (!identical(_vault.store, store)) throw StateError('Хранилище было переключено');
+      await _sendAttachment(path);
     } finally {
       _endOperation();
+    }
+  }
+
+  Future<void> _sendAttachment(String path) async {
+    final engine = _engine;
+    if (engine == null) {
+      _showNotice('Вложение сохранено локально');
+      return;
+    }
+    error = null;
+    _showNotice('Отправка вложения…', inProgress: true);
+    try {
+      final result = await engine.synchronizeFile(path);
+      if (_disposed || !identical(_engine, engine)) return;
+      conflicts = [
+        ...conflicts.where((item)=>item.path != path),
+        ...result.conflicts,
+      ];
+      if (result.conflicts.isNotEmpty) {
+        _showNotice('Вложение сохранено локально · обнаружен конфликт', isError: true);
+      } else {
+        _showNotice(result.uploaded == 0 ? 'Вложение уже актуально' : 'Вложение сохранено и отправлено');
+      }
+    } catch (exception, stackTrace) {
+      if (_disposed || !identical(_engine, engine)) return;
+      error = exception.toString();
+      AppLog.error('Attachment', 'Вложение осталось в outbox: $path', exception, stackTrace);
+      _showNotice('Вложение сохранено локально · ошибка WebDAV', isError: true);
+    } finally {
+      if (identical(_engine, engine)) progress = null;
     }
   }
 
