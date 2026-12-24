@@ -63,6 +63,16 @@ class SyncController extends ChangeNotifier {
     attachmentPolicyRevision++;
     if (profile == null || !_vault.ready) {
       _engine = null;
+      if (profile == null) {
+        queue = const [];
+        conflicts = const [];
+        progress = null;
+        error = null;
+        _noticeTimer?.cancel();
+        operationNotice = null;
+        operationNoticeIsError = false;
+        operationNoticeInProgress = false;
+      }
     } else {
       final engine = _engineFactory(profile, (value) {
         progress = value;
@@ -250,7 +260,11 @@ class SyncController extends ChangeNotifier {
       await onVaultChanged?.call();
       final engine = _engine;
       if (engine == null) {
-        _showNotice('Сохранено локально · WebDAV не настроен', isError: true);
+        if (activeProfile == null) {
+          _showNotice('Сохранено локально');
+        } else {
+          _showNotice('Сохранено локально · WebDAV недоступен', isError: true);
+        }
         return;
       }
       error = null;

@@ -114,8 +114,12 @@ class SettingsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> clearCurrentVaultCache() =>
-      _vault.clearCurrent(imageCacheLimitBytes: imageCacheLimitBytes);
+  Future<void> clearCurrentVaultCache() async {
+    if (_activeProfileId == localWorkspaceId) {
+      throw StateError('Локальные заметки не являются восстанавливаемым кешем WebDAV');
+    }
+    await _vault.clearCurrent(imageCacheLimitBytes: imageCacheLimitBytes);
+  }
 
   Future<void> verifyCurrentVaultCache() => _vault.verifyCacheIntegrity();
 }

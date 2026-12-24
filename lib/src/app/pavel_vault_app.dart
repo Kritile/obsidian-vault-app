@@ -79,7 +79,7 @@ class PavelVaultApp extends ConsumerWidget {
           ? const _LoadingScreen()
           : session.locked
           ? const AppLockScreen()
-          : session.webDav == null
+          : session.webDav == null && !session.localWorkspaceActive
           ? const ConnectScreen()
           : const AppShell(),
     );
