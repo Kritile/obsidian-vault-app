@@ -13,6 +13,24 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('single attachment policy actions reject a replaced vault store and do not write old profile', () async {
+    final store=_MemoryStore(),remote=_GatedWebDav();
+    final vault=_TestVault()..ready=true..store=store;
+    final engine=SyncEngine(local:_EmptyVault(),store:store,remote:remote);
+    final controller=SyncController(vault,engineFactory:(_,_)=>engine);
+    controller.configure(WebDavProfile(id:'test',name:'Test',baseUrl:Uri.parse('https://example.test/'),
+      username:'user',password:'secret'));
+    addTearDown(()async{await controller.close();controller.dispose();});
+    await controller.setAttachmentPinned('Assets/first.pdf',true);
+    expect((await engine.readAttachmentPolicy()).pinnedPaths,{'Assets/first.pdf'});
+    vault.store=_MemoryStore();
+    await expectLater(controller.setAttachmentPinned('Assets/second.pdf',true),throwsStateError);
+    await expectLater(controller.downloadAttachment('Assets/second.pdf'),throwsStateError);
+    expect((await engine.readAttachmentPolicy()).pinnedPaths,{'Assets/first.pdf'});
+    expect(remote.calls,0);
+  });
+
+
   test('batch pins never write to a replaced profile store',()async{
     final store=_MemoryStore(),remote=_GatedWebDav();
     final vault=_TestVault()..ready=true..store=store;
