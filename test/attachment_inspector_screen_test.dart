@@ -22,6 +22,24 @@ class _LocalVault extends VaultController {
 }
 
 void main(){
+  testWidgets('export requires explicit plaintext copy confirmation before reading the file',(tester)async{
+    final vault=_LocalVault()..ready=true..store=EncryptedObjectStore();
+    final file=VaultDocument(path:'Files/manual.pdf',bytes:Uint8List.fromList([1,2,3]),modifiedAt:DateTime(2026));
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+    ],child:MaterialApp(home:AttachmentInspectorScreen(file:file))));
+    await tester.pumpAndSettle();
+    expect(vault.reads,isEmpty);
+    await tester.tap(find.text('Сохранить копию'));await tester.pumpAndSettle();
+    expect(find.textContaining('незашифрованную копию'),findsOneWidget);
+    expect(vault.reads,isEmpty);
+    await tester.tap(find.text('Отмена'));await tester.pumpAndSettle();
+    expect(vault.reads,isEmpty);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('large text attachment shows size limit and cannot be read automatically',(tester)async{
     final vault=_LocalVault()..ready=true..store=EncryptedObjectStore();
     final file=VaultDocument(path:'Files/large.txt',bytes:Uint8List(128*1024+1),modifiedAt:DateTime(2026));
