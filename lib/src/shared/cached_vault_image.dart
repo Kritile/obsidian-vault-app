@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/providers.dart';
 import '../core/cache/image_cache_service.dart';
+import '../core/crypto/encrypted_object_store.dart';
 import 'app_motion.dart';
 
 class CachedVaultImage extends ConsumerStatefulWidget {
@@ -47,6 +48,7 @@ class _CachedVaultImageState extends ConsumerState<CachedVaultImage> {
   Widget build(BuildContext context) {
     final vault = ref.watch(vaultControllerProvider);
     final cache = vault.imageCache;
+    final store=vault.ready?vault.store:null;
     final deferred = _lastDeferred;
     // Keep a single Future per image/source/profile. If another screen
     // downloads a deferred image, the updated index can expose it here.
@@ -97,11 +99,11 @@ class _CachedVaultImageState extends ConsumerState<CachedVaultImage> {
                           child: IconButton(
                             tooltip: 'Загрузить изображение из WebDAV',
                             onPressed:
-                                sync.activeProfile == null ||
+                                sync.activeProfile == null || store==null ||
                                     sync.busy ||
                                     _loadingAttachment
                                 ? null
-                                : () => _download(cloudPath),
+                                : () => _download(cloudPath,store),
                             icon: _loadingAttachment
                                 ? const SizedBox.square(
                                     dimension: 18,
@@ -118,11 +120,13 @@ class _CachedVaultImageState extends ConsumerState<CachedVaultImage> {
     );
   }
 
-  Future<void> _download(String path) async {
+  Future<void> _download(String path,EncryptedObjectStore expectedStore) async {
     setState(() => _loadingAttachment = true);
     try {
-      await ref.read(syncControllerProvider).downloadAttachment(path);
+      await ref.read(syncControllerProvider).downloadAttachment(path,expectedStore:expectedStore);
       if (!mounted) return;
+      final vault=ref.read(vaultControllerProvider);
+      if(!vault.ready||!identical(vault.store,expectedStore))return;
       setState(() => _future = null);
     } catch (error) {
       if (!mounted) return;
