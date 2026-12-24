@@ -49,6 +49,12 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       ],
       child: Column(
         children: [
+          if(controller.notificationError!=null)Padding(padding:const EdgeInsets.fromLTRB(10,0,10,6),
+            child:Card(child:Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(controller.notificationError!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+              TextButton.icon(onPressed:controller.notificationsUpdating?null:controller.retryNotifications,
+                icon:const Icon(Icons.refresh),label:const Text('Повторить напоминания')),
+            ])))),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
             child: SingleChildScrollView(
@@ -158,18 +164,17 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   }
 
   Widget _calendar(TaskController controller) {
-    final tasks = controller.tasks.where((task) {
-      final date = task.scheduled ?? task.due;
-      return date != null && taskDay(date) == taskDay(_calendarDay);
-    }).toList();
+    final day=taskDay(_calendarDay);
+    final tasks=controller.tasks.where((task)=>
+      (task.scheduled!=null&&taskDay(task.scheduled!)==day)||
+      (task.due!=null&&taskDay(task.due!)==day)).toList();
     return LayoutBuilder(
       builder: (context, constraints) {
-        final calendar = CalendarDatePicker(
-          initialDate: _calendarDay,
-          firstDate: DateTime(2000),
-          lastDate: DateTime(2100),
-          onDateChanged: (value) => setState(() => _calendarDay = value),
-        );
+        final calendar=constraints.maxWidth<330
+          ? _CompactTaskCalendar(selected:_calendarDay,onSelected:(value)=>setState(()=>_calendarDay=value),
+              taskDays:{for(final task in controller.tasks)...[task.scheduled,task.due].whereType<DateTime>().map(taskDay)})
+          : CalendarDatePicker(initialDate:_calendarDay,firstDate:DateTime(2000),lastDate:DateTime(2100,12,31),
+              onDateChanged:(value)=>setState(()=>_calendarDay=value));
         final list = ListView(
           padding: const EdgeInsets.all(10),
           children: [
@@ -403,6 +408,63 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   ).push(MaterialPageRoute(builder: (_) => NoteScreen(note: note)));
 }
 
+class _CompactTaskCalendar extends StatefulWidget {
+  const _CompactTaskCalendar({required this.selected,required this.onSelected,required this.taskDays});
+  final DateTime selected;
+  final ValueChanged<DateTime> onSelected;
+  final Set<DateTime> taskDays;
+  @override State<_CompactTaskCalendar> createState()=>_CompactTaskCalendarState();
+}
+class _CompactTaskCalendarState extends State<_CompactTaskCalendar> {
+  late DateTime _month=DateTime(widget.selected.year,widget.selected.month);
+  @override
+  void didUpdateWidget(covariant _CompactTaskCalendar oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(taskDay(oldWidget.selected)!=taskDay(widget.selected))_month=DateTime(widget.selected.year,widget.selected.month);
+  }
+  void _shift(int value)=>setState(()=>_month=DateTime(_month.year,_month.month+value));
+  @override
+  Widget build(BuildContext context){
+    final days=DateTime(_month.year,_month.month+1,0).day;
+    final start=_month.weekday-1;
+    final selected=taskDay(widget.selected),colors=Theme.of(context).colorScheme;
+    return Padding(padding:const EdgeInsets.symmetric(horizontal:10),child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Row(children:[
+        IconButton(tooltip:'Предыдущий месяц',constraints:const BoxConstraints.tightFor(width:34,height:36),padding:EdgeInsets.zero,
+          onPressed:_month.year>2000||_month.month>1?()=>_shift(-1):null,icon:const Icon(Icons.chevron_left)),
+        Expanded(child:Text(DateFormat('MMMM yyyy','ru').format(_month),textAlign:TextAlign.center,maxLines:1,overflow:TextOverflow.ellipsis)),
+        IconButton(tooltip:'Следующий месяц',constraints:const BoxConstraints.tightFor(width:34,height:36),padding:EdgeInsets.zero,
+          onPressed:_month.year<2100||_month.month<12?()=>_shift(1):null,icon:const Icon(Icons.chevron_right)),
+      ]),
+      Row(children:[for(final label in ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])
+        Expanded(child:Text(label,textAlign:TextAlign.center,style:const TextStyle(fontSize:11)))]),
+      GridView.count(crossAxisCount:7,shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),
+        childAspectRatio:1.15,crossAxisSpacing:2,mainAxisSpacing:2,children:[
+          for(var i=0;i<start;i++)const SizedBox(),
+          for(var i=1;i<=days;i++)
+            Builder(builder:(context){
+              final day=DateTime(_month.year,_month.month,i);
+              final active=day==selected,hasTask=widget.taskDays.contains(day);
+              final foreground=active?colors.onPrimaryContainer:colors.onSurface;
+              return Semantics(label:DateFormat('d MMMM yyyy','ru').format(day),selected:active,button:true,
+                value:hasTask?'Есть задачи':null,
+                child:Material(color:active?colors.primaryContainer:Colors.transparent,
+                  borderRadius:BorderRadius.circular(7),
+                  child:InkWell(key:ValueKey('task-calendar-day:${DateFormat('yyyy-MM-dd').format(day)}'),
+                    borderRadius:BorderRadius.circular(7),onTap:()=>widget.onSelected(day),
+                    child:Stack(alignment:Alignment.center,children:[
+                      Text('$i',style:TextStyle(fontSize:12,color:foreground)),
+                      if(hasTask)Positioned(bottom:2,child:Container(width:4,height:4,decoration:BoxDecoration(
+                        color:active?colors.onPrimaryContainer:colors.primary,shape:BoxShape.circle))),
+                    ]),
+                  ),
+                ));
+            }),
+        ]),
+    ]));
+  }
+}
+
 /// Column identifiers are stable. Clearing a label is an error, not an
 /// implicit deletion of a column and the tasks assigned to it.
 class _KanbanColumnsDialog extends StatefulWidget {
@@ -458,7 +520,6 @@ class _TaskTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(taskControllerProvider);
     final blocked = controller.isBlocked(task);
-    final date = task.scheduled ?? task.due;
     return Card(
       child: ListTile(
         leading: Checkbox(
@@ -506,30 +567,101 @@ class _TaskTile extends ConsumerWidget {
         subtitle: Text(
           [
             task.project ?? 'Inbox',
-            if (date != null) DateFormat('d MMM', 'ru').format(date),
+            if(task.scheduled!=null)'План: ${DateFormat('d MMM','ru').format(task.scheduled!)}',
+            if(task.due!=null)'Срок: ${DateFormat('d MMM','ru').format(task.due!)}',
             if (blocked) 'заблокирована',
             if (task.recurrence != null) 'повторяется',
           ].join(' · '),
         ),
-        trailing: projects.isEmpty
-            ? const Icon(Icons.chevron_right)
-            : PopupMenuButton<String>(
-                tooltip: 'Назначить проект',
-                onSelected: (value) async {
-                  try { await controller.assignProject(task,value); }
-                  catch(error) { if(context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось назначить проект: $error'))); }
-                },
-                itemBuilder: (_) => [
-                  for (final project in projects)
-                    PopupMenuItem(value: project, child: Text(project)),
-                ],
-              ),
+        trailing: PopupMenuButton<String>(
+          tooltip:'Действия задачи',
+          onSelected:(value)async{
+            if(value=='dates'){
+              await showDialog<void>(context:context,barrierDismissible:false,builder:(_)=>_TaskDatesDialog(task:task,
+                onSave:(due,scheduled)=>controller.setSchedule(task,due:due,scheduled:scheduled)));
+              return;
+            }
+            if(value.startsWith('project:')){
+              try{await controller.assignProject(task,value.substring(8));}
+              catch(error){if(context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось назначить проект: $error')));}
+            }
+          },
+          itemBuilder:(_)=>[
+            const PopupMenuItem(value:'dates',child:Text('План и срок')),
+            if(projects.isNotEmpty)const PopupMenuDivider(),
+            for(final project in projects)PopupMenuItem(value:'project:$project',child:Text('Проект: $project')),
+          ],
+        ),
         onTap: () => Navigator.of(
           context,
         ).push(MaterialPageRoute(builder: (_) => NoteScreen(note: task.note))),
       ),
     );
   }
+}
+
+class _TaskDatesDialog extends StatefulWidget {
+  const _TaskDatesDialog({required this.task,required this.onSave});
+  final TaskDefinition task;
+  final Future<void> Function(DateTime? due,DateTime? scheduled) onSave;
+  @override State<_TaskDatesDialog> createState()=>_TaskDatesDialogState();
+}
+class _TaskDatesDialogState extends State<_TaskDatesDialog>{
+  final _form=GlobalKey<FormState>();
+  late final _scheduled=TextEditingController(text:_format(widget.task.scheduled));
+  late final _due=TextEditingController(text:_format(widget.task.due));
+  bool _saving=false;
+  String? _error;
+  static String _format(DateTime? value)=>value==null?'':DateFormat('yyyy-MM-dd').format(value);
+  @override
+  void dispose(){
+    _scheduled.dispose();_due.dispose();super.dispose();
+  }
+  DateTime? _parse(String text)=>DateTime.tryParse(text.trim());
+  String? _validate(String? value){
+    final text=(value??'').trim();
+    if(text.isEmpty)return null;
+    final date=_parse(text);
+    return date!=null&&RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text)&&_format(date)==text
+        ?null:'Введите корректную дату';
+  }
+  Future<void> _save()async{
+    if(_saving||!_form.currentState!.validate())return;
+    setState((){_saving=true;_error=null;});
+    try{
+      await widget.onSave(_parse(_due.text),_parse(_scheduled.text));
+      if(mounted)Navigator.pop(context);
+    }catch(error){
+      if(mounted)setState(()=>_error='Не удалось сохранить: $error');
+    }finally{
+      if(mounted)setState(()=>_saving=false);
+    }
+  }
+  @override
+  Widget build(BuildContext context)=>PopScope(canPop:!_saving,child:AlertDialog(
+    insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:16),scrollable:true,
+    title:const Text('План и срок'),
+    content:SizedBox(width:420,child:Form(key:_form,child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Text(widget.task.title,maxLines:2,overflow:TextOverflow.ellipsis),
+      const SizedBox(height:8),
+      const Text('ГГГГ-ММ-ДД. Пустое поле снимает дату. Напоминание не меняется.'),
+      const SizedBox(height:12),
+      TextFormField(controller:_scheduled,enabled:!_saving,validator:_validate,keyboardType:TextInputType.datetime,
+        decoration:InputDecoration(labelText:'Плановая дата',suffixIcon:_scheduled.text.isEmpty?null:IconButton(
+          tooltip:'Снять плановую дату',onPressed:_saving?null:()=>setState(_scheduled.clear),icon:const Icon(Icons.clear))),
+        onChanged:(_)=>setState((){})),
+      const SizedBox(height:10),
+      TextFormField(controller:_due,enabled:!_saving,validator:_validate,keyboardType:TextInputType.datetime,
+        decoration:InputDecoration(labelText:'Срок',suffixIcon:_due.text.isEmpty?null:IconButton(
+          tooltip:'Снять срок',onPressed:_saving?null:()=>setState(_due.clear),icon:const Icon(Icons.clear))),
+        onChanged:(_)=>setState((){})),
+      if(_error!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
+    ]))),
+    actions:[
+      TextButton(onPressed:_saving?null:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:_saving?null:_save,child:Text(_saving?'Сохранение…':'Сохранить')),
+    ],
+  ));
 }
 
 class _KanbanCard extends StatelessWidget {

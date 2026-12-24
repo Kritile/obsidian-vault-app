@@ -648,7 +648,7 @@ class _FileCard extends ConsumerWidget {
       child: InkWell(
         onTap: file.remoteOnly
             ? (selectable?()=>_act(context,ref,_OfflineFileAction.download,store):null)
-            : ()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>AttachmentInspectorScreen(file:file))),
+            : (store==null?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>AttachmentInspectorScreen(file:file,expectedStore:store)))),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(

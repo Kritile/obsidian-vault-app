@@ -10,6 +10,8 @@ class VaultIndex {
   final WorkEntryCodec _workCodec;
   final List<ParsedNote> notes = [];
   final List<VaultDocument> documents = [];
+  int _revision=0;
+  int get revision=>_revision;
   final Map<String, ParsedNote> _notesByPath = {};
   VaultLinkCatalog _linkCatalog = VaultLinkCatalog([], []);
   final _searchByPath=<String,_VaultSearchEntry>{};
@@ -41,6 +43,7 @@ class VaultIndex {
       ..clear()
       ..addEntries(notes.map((note) => MapEntry(note.document.path, note)));
     _linkCatalog = VaultLinkCatalog(notes, this.documents);
+    _revision++;
     _backlinks=null;
     _searchByPath.clear();
     for(final note in notes){
@@ -149,8 +152,13 @@ class VaultIndex {
 
   ParsedNote? byPath(String path) => _notesByPath[path];
 
+  VaultLinkLookup resolveTarget(String target,{required String fromPath})=>
+      _linkCatalog.resolve(target,fromPath:fromPath);
+
+  VaultDocument? documentAt(String path)=>documents.where((document)=>document.path==path).firstOrNull;
+
   ParsedNote? resolveLink(String target, {required String fromPath}) {
-    final resolved = _linkCatalog.resolve(target, fromPath: fromPath);
+    final resolved = resolveTarget(target, fromPath: fromPath);
     return resolved.path == null ? null : byPath(resolved.path!);
   }
 

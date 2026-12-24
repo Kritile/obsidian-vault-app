@@ -94,13 +94,16 @@ class SyncScreen extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 8),
-          if (controller.queue.isEmpty)
-            const Card(
-              child: ListTile(
-                leading: Icon(Icons.cloud_done_outlined),
-                title: Text('Необработанных изменений нет'),
-              ),
-            ),
+          if(controller.outboxQuarantineCount>0)Card(child:ListTile(
+            leading:const Icon(Icons.warning_amber_outlined),
+            title:Text('Повреждённые копии очереди: ${controller.outboxQuarantineCount}'),
+            subtitle:const Text('Исходные данные сохранены зашифрованно в этом профиле. Они не отправляются в WebDAV.'),
+          )),
+          if(controller.queue.isEmpty)
+            Card(child:ListTile(
+              leading:const Icon(Icons.cloud_done_outlined),
+              title:Text(controller.outboxQuarantineCount>0?'Нет распознанных необработанных изменений':'Необработанных изменений нет'),
+            )),
           for (final item in controller.queue)
             Card(
               child: ListTile(

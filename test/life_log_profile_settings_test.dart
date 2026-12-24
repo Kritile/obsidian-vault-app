@@ -15,7 +15,9 @@ import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/features/life_hub/life_log_screen.dart';
 
 class _LogStore extends EncryptedObjectStore {
-  _LogStore(this.limit,{this.gate,this.compact=false});
+  _LogStore(this.limit,{this.gate,this.compact=false,this.writeGate});
+  final Completer<void>? writeGate;
+  final writeStarted=Completer<void>();
   final int limit;
   final bool compact;
   final Completer<void>? gate;
@@ -28,7 +30,7 @@ class _LogStore extends EncryptedObjectStore {
     return Uint8List.fromList(utf8.encode(jsonEncode({'limit':limit,'exclude':[],'compact':compact})));
   }
   @override
-  Future<void> write(String key,Uint8List clearBytes) async {writes.add(utf8.decode(clearBytes));}
+  Future<void> write(String key,Uint8List clearBytes) async {if(!writeStarted.isCompleted)writeStarted.complete();await writeGate?.future;writes.add(utf8.decode(clearBytes));}
 }
 class _Vault extends VaultController {
   void changeStore(EncryptedObjectStore value) {
@@ -60,6 +62,25 @@ class _Harness {
 }
 
 void main() {
+  testWidgets('life log settings retain draft on failed save and block density during pending write',(tester)async{
+    final old=_LogStore(30,writeGate:Completer<void>()),h=_Harness(old);
+    await tester.pumpWidget(h.app());await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Исключения и настройки'));await tester.pumpAndSettle();
+    final field=find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText=='Исключения');
+    await tester.enterText(field,'Areas/Private');
+    await tester.tap(find.text('Сохранить'));await tester.pump();
+    expect(old.writeStarted.isCompleted,isTrue);
+    expect(tester.widget<IconButton>(find.byWidgetPredicate((w)=>w is IconButton&&w.tooltip=='Компактный журнал',skipOffstage:false)).onPressed,isNull);
+    old.writeGate!.completeError(StateError('write failed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Настройки лога'),findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text,'Areas/Private');
+    expect(find.textContaining('Не удалось сохранить'),findsOneWidget);
+    expect(old.writes,isEmpty);
+    await tester.tap(find.text('Отмена'));await tester.pumpAndSettle();
+    expect(tester.takeException(),isNull);
+  });
+
 
   testWidgets('compact log density is stored only for current workspace and restored on switch',(tester)async{
     final old=_LogStore(30,compact:true),fresh=_LogStore(20,compact:false);

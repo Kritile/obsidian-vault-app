@@ -95,6 +95,9 @@ class VaultController extends ChangeNotifier {
 
   Future<VaultDocument?> read(String path) => cache.read(path);
 
+  Future<VaultFileMetadata?> fileMetadata(String path)async=>
+      (await cache.listMetadata()).where((file)=>file.path==path).firstOrNull;
+
   Future<void> saveLocal(String path, String source) async {
     AppLog.info('Editor', 'Локальное сохранение $path');
     final repository = cache;
