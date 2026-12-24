@@ -152,7 +152,7 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
     final visible=files.where((file)=>AttachmentPolicy.isAttachment(file.path)).map((file)=>file.path).toSet();
     try {
       final catalogue=await vault.cache.listMetadata();
-      if(!current())return;
+      if(!mounted||!current())return;
       final choices=catalogue.where((item)=>visible.contains(item.path)).toList()..sort((a,b)=>a.path.compareTo(b.path));
       if(choices.isEmpty)throw StateError('Нет подходящих вложений');
       final selected=await showDialog<Set<String>>(context:context,builder:(_)=>AttachmentBatchPinDialog(catalogue:choices));
