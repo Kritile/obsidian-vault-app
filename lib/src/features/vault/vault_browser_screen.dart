@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/vault/native_entity.dart';
 import '../../core/sync/attachment_policy.dart';
 import '../../core/vault/vault_models.dart';
@@ -21,6 +22,9 @@ class VaultBrowserScreen extends ConsumerStatefulWidget {
 
 class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
   var _query = '';
+  var _folder = '';
+  Object? _folderStore;
+  String? _folderProfile;
   var _category = 'Все';
   var _sort = _VaultSort.modifiedDesc;
   static const _categories = [
@@ -39,13 +43,22 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = ref.watch(vaultControllerProvider);
+    final sync=ref.watch(syncControllerProvider);
+    final store=controller.ready?controller.store:null;
+    final profile=sync.activeProfile?.id;
+    if(!identical(store,_folderStore)||profile!=_folderProfile){
+      _folderStore=store;
+      _folderProfile=profile;
+      _folder='';
+    }
     final searched = controller.index.search(_query);
-    final notes = searched.where(_matchesCategory).toList()
+    final notes = searched.where((note)=>_withinFolder(note.document.path)&&_matchesCategory(note)).toList()
       ..sort(_compareNotes);
     final files =
         (const ['Все', 'Файлы', 'В облаке', 'Файлы офлайн'].contains(_category)
               ? controller.index
                     .searchFiles(_query)
+                    .where((file)=>_withinFolder(file.path))
                     .where(
                       (file) => _category == 'В облаке'
                           ? file.remoteOnly
@@ -57,7 +70,6 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
               : <VaultDocument>[])
           ..sort(_compareFiles);
     final narrow = MediaQuery.sizeOf(context).width < 380;
-    final sync=ref.watch(syncControllerProvider);
     return PageScaffold(
       title: 'Коллекции',
       subtitle: 'Книги, рецепты, растения и остальные данные',
@@ -107,6 +119,20 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
               ),
             ),
           ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(narrow?12:20,6,narrow?12:20,0),
+              child: Tooltip(message:'Папка',child:OutlinedButton(
+                onPressed: _chooseFolder,
+                child: Row(children:[
+                  const Icon(Icons.folder_open_outlined,size:20),
+                  const SizedBox(width:8),
+                  Expanded(child:Text(_folder.isEmpty?'Все папки':_folder,maxLines:1,overflow:TextOverflow.ellipsis)),
+                  const Icon(Icons.arrow_drop_down),
+                ]),
+              )),
+            ),
+          ),
           const SliverToBoxAdapter(child: SizedBox(height: 12)),
           if (notes.isEmpty && files.isEmpty)
             const SliverFillRemaining(
@@ -142,6 +168,30 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
         ],
       ),
     );
+  }
+
+  bool _withinFolder(String path)=>_folder.isEmpty||path.startsWith('$_folder/');
+
+  Future<void> _chooseFolder()async{
+    final vault=ref.read(vaultControllerProvider),sync=ref.read(syncControllerProvider);
+    final store=vault.ready?vault.store:null,profile=sync.activeProfile?.id;
+    final folders=<String>{};
+    for(final path in [
+      ...vault.index.notes.map((note)=>note.document.path),
+      ...vault.index.searchFiles('').map((file)=>file.path),
+    ]){
+      if(path.startsWith('.pavel-vault/'))continue;
+      var end=path.indexOf('/');
+      while(end>0){
+        folders.add(path.substring(0,end));
+        end=path.indexOf('/',end+1);
+      }
+    }
+    final ordered=folders.toList()..sort((a,b)=>a.toLowerCase().compareTo(b.toLowerCase()));
+    final selected=await showDialog<String>(context:context,
+      builder:(_)=>_VaultFolderPicker(folders:ordered,selected:_folder));
+    if(!mounted||selected==null||!identical(vault.ready?vault.store:null,store)||sync.activeProfile?.id!=profile)return;
+    setState(()=>_folder=selected);
   }
 
   Future<void> _pinVisibleFiles(List<VaultDocument> files)async{
@@ -254,6 +304,43 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
   void _open(ParsedNote note) => Navigator.of(
     context,
   ).push(MaterialPageRoute(builder: (_) => NoteScreen(note: note)));
+}
+
+class _VaultFolderPicker extends StatefulWidget {
+  const _VaultFolderPicker({required this.folders,required this.selected});
+  final List<String> folders;
+  final String selected;
+  @override
+  State<_VaultFolderPicker> createState()=>_VaultFolderPickerState();
+}
+
+class _VaultFolderPickerState extends State<_VaultFolderPicker>{
+  var _query='';
+  @override
+  Widget build(BuildContext context){
+    final matches=widget.folders.where((folder)=>folder.toLowerCase().contains(_query.trim().toLowerCase())).toList();
+    return Dialog(child:ConstrainedBox(
+      constraints:const BoxConstraints(maxWidth:480,maxHeight:500),
+      child:Padding(padding:const EdgeInsets.all(14),child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text('Папка',style:Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height:8),
+        TextField(key:const ValueKey('vault-folder-search'),decoration:const InputDecoration(hintText:'Найти папку',prefixIcon:Icon(Icons.search)),
+          onChanged:(value)=>setState(()=>_query=value)),
+        const SizedBox(height:8),
+        ListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Все папки'),selected:widget.selected.isEmpty,
+          onTap:()=>Navigator.of(context).pop('')),
+        Flexible(child:matches.isEmpty
+          ? const Center(child:Text('Нет подходящих папок'))
+          : ListView.builder(shrinkWrap:true,itemCount:matches.length,itemBuilder:(context,index){
+              final folder=matches[index];
+              return ListTile(dense:true,contentPadding:EdgeInsets.zero,
+                title:Text(folder,maxLines:2,overflow:TextOverflow.ellipsis),
+                selected:widget.selected==folder,onTap:()=>Navigator.of(context).pop(folder));
+            })),
+        Align(alignment:Alignment.centerRight,child:TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Отмена'))),
+      ])),
+    ));
+  }
 }
 
 class _VaultFilterBar extends StatelessWidget {
@@ -516,15 +603,16 @@ class _FileCard extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     _OfflineFileAction action,
+    EncryptedObjectStore expectedStore,
   ) async {
     final sync = ref.read(syncControllerProvider);
     try {
       if (action == _OfflineFileAction.download) {
-        await sync.downloadAttachment(file.path);
+        await sync.downloadAttachment(file.path,expectedStore:expectedStore);
       } else if (action == _OfflineFileAction.pin) {
-        await sync.downloadAttachment(file.path, pin: true);
+        await sync.downloadAttachment(file.path,pin:true,expectedStore:expectedStore);
       } else {
-        await sync.setAttachmentPinned(file.path, false);
+        await sync.setAttachmentPinned(file.path,false,expectedStore:expectedStore);
       }
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -547,16 +635,19 @@ class _FileCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sync = ref.watch(syncControllerProvider);
+    final vault=ref.watch(vaultControllerProvider);
+    final store=vault.ready?vault.store:null;
     final pinned =
         sync.currentAttachmentPolicy?.pinnedPaths.contains(file.path) == true;
     final selectable =
         AttachmentPolicy.isAttachment(file.path) &&
         sync.activeProfile != null &&
+        store!=null&&
         !sync.busy;
     return Card(
       child: InkWell(
         onTap: file.remoteOnly
-            ? (selectable?()=>_act(context,ref,_OfflineFileAction.download):null)
+            ? (selectable?()=>_act(context,ref,_OfflineFileAction.download,store):null)
             : ()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>AttachmentInspectorScreen(file:file))),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -587,7 +678,7 @@ class _FileCard extends ConsumerWidget {
                     PopupMenuButton<_OfflineFileAction>(
                       enabled: selectable,
                       tooltip: 'Доступность вложения',
-                      onSelected: (action) => _act(context, ref, action),
+                      onSelected: (action) {if(store!=null)_act(context,ref,action,store);},
                       itemBuilder: (_) => [
                         if (file.remoteOnly)
                           const PopupMenuItem(
