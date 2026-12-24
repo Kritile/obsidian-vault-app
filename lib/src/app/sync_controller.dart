@@ -162,6 +162,17 @@ class SyncController extends ChangeNotifier {
     await _refreshAttachmentPolicy(engine);
   }
 
+  Future<void> setAttachmentsPinned(Iterable<String> paths,bool pinned,{required EncryptedObjectStore expectedStore})async{
+    final engine=_engine;
+    if(engine==null||!_vault.ready||!identical(_vault.store,expectedStore))throw StateError('Хранилище было переключено');
+    _beginOperation();
+    try {
+      await engine.setAttachmentsPinned(paths,pinned);
+      if(!identical(_engine,engine)||!_vault.ready||!identical(_vault.store,expectedStore))throw StateError('Хранилище было переключено');
+      await _refreshAttachmentPolicy(engine);
+    } finally { _endOperation(); }
+  }
+
   Future<void> setAttachmentPinned(String path, bool pinned) async {
     final engine = _engine;
     if (engine == null) throw StateError('WebDAV не настроен');
