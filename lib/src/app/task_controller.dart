@@ -102,6 +102,7 @@ class TaskController extends ChangeNotifier {
         _pendingOpenedTaskId=taskId;notifyListeners();
       });
       _notificationsInitialized=true;
+      if(!_disposed&&notificationError!=null){notificationError=null;notifyListeners();}
     }catch(_){
       if(!_disposed){notificationError='Не удалось инициализировать системные напоминания. Задачи остаются сохранены.';notifyListeners();}
       return;
