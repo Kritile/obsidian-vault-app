@@ -1049,7 +1049,7 @@ class _OfflinePolicyCardState extends ConsumerState<_OfflinePolicyCard> {
       }
       return;
     }
-    if (!availableHere()) return;
+    if (!mounted || !availableHere()) return;
     var mode = initial.mode;
     final folders = {...initial.offlineFolders};
     final paths = catalogue.map((file) => file.path);
