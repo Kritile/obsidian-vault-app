@@ -102,6 +102,46 @@ void main() {
     expect(await credentials.readActiveProfileId(),localWorkspaceId);
   });
 
+  test('explicit offline switch opens cached remote profile without any network sync', () async {
+    final root=await Directory.systemTemp.createTemp('vellum-offline-switch-');
+    addTearDown(()=>root.delete(recursive:true));
+    final credentials=CredentialStore();
+    final vault=TestVault(root);
+    final sync=TestSync(vault);
+    final session=controller(credentials,vault,sync);
+    await session.initialize();
+    await session.startLocalWorkspace(pin:'1234');
+    await credentials.saveProfile(remote);
+    session.webDavProfiles=[remote];
+    await session.switchWebDavProfile(remote.id,syncCurrent:false);
+    expect(sync.remoteSyncs,0);
+    await vault.saveLocal('Offline.md','# Offline');
+    await session.startLocalWorkspace(pin:'1234',syncCurrent:false);
+    await session.switchWebDavProfile(remote.id,syncCurrent:false);
+    expect(sync.remoteSyncs,0);
+    expect(await credentials.readActiveProfileId(),remote.id);
+    expect((await vault.read('Offline.md'))?.text,'# Offline');
+    expect(sync.activeProfile?.id,remote.id);
+    await sync.synchronize();
+    expect(sync.remoteSyncs,1);
+  });
+
+  test('normal switch still synchronizes target', () async {
+    final root=await Directory.systemTemp.createTemp('vellum-online-switch-');
+    addTearDown(()=>root.delete(recursive:true));
+    final credentials=CredentialStore();
+    final vault=TestVault(root);
+    final sync=TestSync(vault);
+    final session=controller(credentials,vault,sync);
+    await session.initialize();
+    await session.startLocalWorkspace(pin:'1234');
+    await credentials.saveProfile(remote);
+    session.webDavProfiles=[remote];
+    await session.switchWebDavProfile(remote.id);
+    expect(sync.remoteSyncs,1);
+    expect(sync.activeProfile?.id,remote.id);
+  });
+
   test('explicit local workspace never resolves credentials for a remote profile', () async {
     final credentials=CredentialStore();
     await credentials.saveProfile(remote);
