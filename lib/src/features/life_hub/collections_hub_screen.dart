@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
+import '../../core/vault/care_batch_service.dart';
+import 'care_batch_dialog.dart';
 import '../../core/vault/care_overview.dart';
 import '../../core/vault/care_check_plan.dart';
 import '../../core/vault/reading_progress.dart';
@@ -324,6 +326,9 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
       appBar: AppBar(
         title: Text(s.title),
         actions: [
+          if (s.key == 'arachnids')
+            IconButton(icon: const Icon(Icons.playlist_add_check), tooltip: 'Групповой уход',
+              onPressed: all.isEmpty ? null : () => showBatchCare(context, ref, all)),
           if (canQr)
             IconButton(
               icon: const Icon(Icons.qr_code_2),
@@ -667,153 +672,63 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
 }
 
 Future<void> showCollectionAction(
-  BuildContext context,
-  WidgetRef ref,
-  LifeSection s,
-  ParsedNote note,
+  BuildContext context, WidgetRef ref, LifeSection s, ParsedNote note,
 ) async {
   final actions = s.key == 'arachnids' ? careActions : s.actions;
   if (actions.isEmpty) return;
+  final vault = ref.read(vaultControllerProvider);
+  final session = ref.read(sessionControllerProvider);
+  final sync = ref.read(syncControllerProvider);
+  if (!vault.ready || session.locked || session.busy) return;
+  final store = vault.store;
+  final profile = session.activeProfileId;
+  bool current() => context.mounted && vault.ready && identical(vault.store, store) &&
+      !session.locked && !session.busy && session.activeProfileId == profile;
   final choice = await showModalBottomSheet<String>(
-    context: context,
-    showDragHandle: true,
-    builder: (c) => SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        children: [
-          Text('  ${lifeTitle(note)}', style: Theme.of(c).textTheme.titleLarge),
-          for (final a in actions)
-            ListTile(
-              leading: Icon(_sectionIcon(s.key)),
-              title: Text(a),
-              onTap: () => Navigator.pop(c, a),
-            ),
-        ],
-      ),
-    ),
+    context: context, showDragHandle: true,
+    builder: (c) => SafeArea(child: ListView(shrinkWrap: true, children: [
+      Text('  ${lifeTitle(note)}', style: Theme.of(c).textTheme.titleLarge),
+      for (final action in actions)
+        ListTile(leading: Icon(_sectionIcon(s.key)), title: Text(action), onTap: () => Navigator.pop(c, action)),
+    ])),
   );
-  if (choice == null || !context.mounted) return;
-  final memo = TextEditingController(), result = TextEditingController();
-  var date = DateTime.now();
-  final confirmed = await showDialog<bool>(
+  if (choice == null || !context.mounted || !current()) return;
+  final draft = await showDialog<CollectionActionDetails>(
     context: context,
-    builder: (c) => StatefulBuilder(
-      builder: (c, setState) => AlertDialog(
-        title: Text(choice),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(lifeTitle(note)),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.calendar_today),
-                label: Text(lifeDay(date)),
-                onPressed: () async {
-                  final d = await showDatePicker(
-                    context: c,
-                    firstDate: DateTime(2000),
-                    lastDate: DateTime.now(),
-                    initialDate: date,
-                  );
-                  if (d != null) {
-                    setState(
-                      () => date = DateTime(
-                        d.year,
-                        d.month,
-                        d.day,
-                        date.hour,
-                        date.minute,
-                      ),
-                    );
-                  }
-                },
-              ),
-              if (s.key == 'arachnids')
-                TextField(
-                  controller: result,
-                  decoration: const InputDecoration(
-                    labelText: 'Результат / корм / способ',
-                  ),
-                ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: memo,
-                decoration: const InputDecoration(labelText: 'Комментарий'),
-                maxLines: 3,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Записать'),
-          ),
-        ],
-      ),
-    ),
+    builder: (_) => CollectionActionEditor(title: lifeTitle(note), action: choice, showResult: s.key == 'arachnids'),
   );
-  if (confirmed == true) {
-    try {
-      final vault = ref.read(vaultControllerProvider),
-          sync = ref.read(syncControllerProvider);
-      if (s.key == 'arachnids') {
-        final old = await vault.read(careJournalPath);
-        if (old == null) {
-          throw StateError('Журнал ухода ещё не синхронизирован');
-        }
-        await sync.saveNote(
-          careJournalPath,
-          appendCareJournal(
-            old.text,
-            path: note.document.path,
-            id: _id(note),
-            action: choice,
-            at: date,
-            result: result.text,
-            comment: memo.text,
-          ),
-        );
-      } else {
-        final now = DateTime.now(),
-            file =
-                '$actionJournalFolder/${lifeDay(date)}-${s.key}-${lifeNewId(now)}.md';
-        await sync.saveNote(
-          file,
-          lifeMarkdown(
-            {
-              'type': 'vault-action',
-              'section': s.key,
-              'target_path': note.document.path,
-              'target_title': lifeTitle(note),
-              'action': choice,
-              'day': lifeDay(date),
-              'occurred_at': lifeLocalTime(date),
-              'created': now.toUtc().toIso8601String(),
-              'comment': memo.text,
-            },
-            choice,
-            memo.text,
-          ),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Не удалось записать: $e')));
-      }
+  if (draft == null || !context.mounted) return;
+  if (!current()) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Хранилище было переключено. Запись отменена.')));
+    return;
+  }
+  try {
+    if (s.key == 'arachnids') {
+      await CareBatchService(vault,sync).record(
+        targets: [(path:note.document.path,id:_id(note))],action:choice,at:draft.at,
+        expectedStore:store,result:draft.result,comment:draft.comment);
+    } else {
+      final document = await vault.read(note.document.path);
+      if (!current() || document == null) throw StateError('Карточка недоступна');
+      final latest = vault.parser.validate(document);
+      if (!s.includes(latest)) throw StateError('Карточка изменилась');
+      final now=DateTime.now(),file='$actionJournalFolder/${lifeDay(draft.at)}-${s.key}-${lifeNewId(now)}.md';
+      await sync.saveNewNoteIfAbsent(file,lifeMarkdown({
+        'type':'vault-action','section':s.key,'target_path':latest.document.path,
+        'target_title':lifeTitle(latest),'action':choice,'day':lifeDay(draft.at),
+        'occurred_at':lifeLocalTime(draft.at),'created':now.toUtc().toIso8601String(),
+        'comment':draft.comment,
+      },choice,draft.comment),expectedStore:store);
+    }
+    if(context.mounted&&current()){
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Записано локально')));
+    }
+  } catch(error) {
+    if(context.mounted){
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось записать: $error')));
     }
   }
-  memo.dispose();
-  result.dispose();
 }
-
 
 /// Existing care facts with optional, explicitly configured check plans.
 /// No interval or care event is inferred for an unconfigured target.
