@@ -5,6 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/app/providers.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
+import 'package:pavel_vault/src/app/report_controller.dart';
+import 'package:pavel_vault/src/app/session_controller.dart';
+import 'package:pavel_vault/src/app/settings_controller.dart';
+import 'package:pavel_vault/src/app/sync_controller.dart';
+import 'package:pavel_vault/src/core/crypto/credential_store.dart';
+import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/life_hub.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/features/life_hub/collections_hub_screen.dart';
@@ -53,5 +59,38 @@ void main(){
     expect(find.text('Наблюдение · LP-01'),findsNothing);
     // Let the test framework report the original render diagnostics rather
     // than consuming a FlutterError with takeException.
+  });
+
+  testWidgets('collection export uses the active filtered care journal snapshot',(tester)async{
+    const a='Areas/Паукообразные/Животные/A.md';
+    const b='Areas/Паукообразные/Животные/B.md';
+    var journal='# Care\n\n| Дата | Особь | Событие | Результат | Комментарий |\n| --- | --- | --- | --- | --- |\n';
+    journal=appendCareJournal(journal,path:a,id:'LP-01',action:'Наблюдение',at:DateTime(2026,12,24));
+    journal=appendCareJournal(journal,path:b,id:'RB-01',action:'Наблюдение',at:DateTime(2026,12,24));
+    final vault=VaultController()..ready=true..store=EncryptedObjectStore();
+    vault.index.rebuild([
+      doc(a,'---\ntype: specimen\nid: LP-01\nspecies: Lasiodora\n---\n# First'),
+      doc(b,'---\ntype: specimen\nid: RB-01\nspecies: Ranong\n---\n# Second'),
+      doc(careJournalPath,journal),
+    ]);
+    final credentials=CredentialStore(),sync=SyncController(vault);
+    final settings=SettingsController(credentials,vault);
+    final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+      settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:MaterialApp(home:LifeSectionScreen(section:lifeSections.firstWhere((s)=>s.key=='arachnids')))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Журнал'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Все виды'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Lasiodora').last);await tester.pumpAndSettle();
+    expect(find.text('1 событий'),findsOneWidget);
+    await tester.tap(find.text('Экспорт CSV'));await tester.pumpAndSettle();
+    expect(find.text('Экспорт журнала коллекции'),findsOneWidget);
+    expect(find.text('Все по фильтру (1)'),findsOneWidget);
+    await tester.tap(find.text('Отмена'));await tester.pumpAndSettle();
+    expect(tester.takeException(),isNull);
   });
 }
