@@ -228,17 +228,40 @@ class WebDavClient {
       path.startsWith('.trash/');
 
   Future<List<WebDavEntry>> _listDirectory(String directory) async {
-    final response = await _dio.request<String>(
-      directory.isEmpty ? _base.toString() : _url('$directory/'),
-      options: Options(
-        method: 'PROPFIND',
-        headers: {'Depth': '1', 'Content-Type': 'application/xml'},
-        responseType: ResponseType.plain,
-        validateStatus: (status) => status == 207,
-      ),
-      data:
-          '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>',
-    );
+    final Response<String> response;
+    try {
+      response = await _dio.request<String>(
+        directory.isEmpty ? _base.toString() : _url('$directory/'),
+        options: Options(
+          method: 'PROPFIND',
+          headers: {'Depth': '1', 'Content-Type': 'application/xml'},
+          responseType: ResponseType.plain,
+          validateStatus: (status) => status == 207,
+        ),
+        data:
+            '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>',
+      );
+    } on DioException catch (error, stack) {
+      final status = error.response?.statusCode;
+      // Keep other status codes as DioException so synchronization's retry policy
+      // still sees HTTP 408, 429 and 5xx.
+      if (status != 403) rethrow;
+      final contentType = (error.response?.headers['content-type'] ?? const <String>[])
+          .join(' ').toLowerCase();
+      final format = contentType.contains('html') ? 'HTML'
+          : contentType.contains('xml') ? 'XML'
+          : contentType.contains('json') ? 'JSON'
+          : 'неизвестный формат';
+      const hint = 'Сервер запретил запрос. Это не обязательно ошибка синтаксиса. '
+          'Проверьте доступ к указанной папке и сеть (Wi-Fi/VPN).';
+      Error.throwWithStackTrace(
+        WebDavDirectoryReadException(
+          'HTTP $status · PROPFIND · Depth: 1 · $format\n'
+          '${_displayUri(error.requestOptions.uri)}\n$hint',
+        ),
+        stack,
+      );
+    }
     final entries = _parseEntries(response.data ?? '');
     AppLog.debug('WebDAV', 'Каталог /$directory: ${entries.length} объектов');
     return entries;
@@ -404,6 +427,14 @@ class WebDavClient {
     final port = uri.hasPort ? ':${uri.port}' : '';
     return '${uri.scheme}://${uri.host}$port${uri.path}';
   }
+}
+
+class WebDavDirectoryReadException implements Exception {
+  const WebDavDirectoryReadException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 class WebDavPreconditionFailed implements Exception {
