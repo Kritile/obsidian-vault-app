@@ -34,7 +34,7 @@ Future<void> showCreateEntityPicker(BuildContext context, WidgetRef ref) async {
       ),
     ),
   );
-  if (definition == null || !current()) return;
+  if (definition == null || !context.mounted || !current()) return;
   final path = await Navigator.of(context).push<String>(
     MaterialPageRoute(builder: (_) => EntityFormScreen(
       definition: definition,
@@ -44,7 +44,7 @@ Future<void> showCreateEntityPicker(BuildContext context, WidgetRef ref) async {
       },
     )),
   );
-  if (path != null && current()) {
+  if (path != null && context.mounted && current()) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Создано локально: $path')));
   }
 }
