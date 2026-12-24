@@ -651,14 +651,14 @@ List<LifeEvent> lifeHistory(
             ? 'Завершена задача · $title' : 'Возобновлена задача · $title',
             p,row['at']);
           if (entry == null || lifecycle.any((e)=>e.title==entry.title &&
-              e.date.isAtSameMomentAs(entry.date) && e.hasTime==entry.hasTime)) continue;
+              e.date.isAtSameMomentAs(entry.date) && e.hasTime==entry.hasTime)) { continue; }
           lifecycle.add(entry);
         }
       }
       final legacy = _event('task','Завершена задача · $title',p,
         f['completed_at'] ?? f['completion_date'] ?? f['completion']);
       if (legacy != null && !lifecycle.any((e)=>e.title==legacy.title &&
-          e.date.isAtSameMomentAs(legacy.date) && e.hasTime==legacy.hasTime)) lifecycle.add(legacy);
+          e.date.isAtSameMomentAs(legacy.date) && e.hasTime==legacy.hasTime)) { lifecycle.add(legacy); }
       out.addAll(lifecycle);
       continue;
     }
