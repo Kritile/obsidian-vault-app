@@ -36,6 +36,7 @@ class SyncController extends ChangeNotifier {
   final VaultController _vault;
   final SyncEngineFactory _engineFactory;
   SyncEngine? _engine;
+  EncryptedObjectStore? _engineStore;
   bool _disposed = false;
   bool _closingWorkspace = false;
   Timer? _noticeTimer;
@@ -82,6 +83,7 @@ class SyncController extends ChangeNotifier {
     attachmentPolicyRevision++;
     if (profile == null || !_vault.ready) {
       _engine = null;
+      _engineStore = null;
       if (profile == null) {
         queue = const [];
         conflicts = const [];
@@ -105,6 +107,7 @@ class SyncController extends ChangeNotifier {
         notifyListeners();
       };
       _engine = engine;
+      _engineStore = _vault.store;
       // Initial policy is profile-local. Never let a delayed read from a
       // previous profile populate the active UI.
       unawaited(_refreshAttachmentPolicy(engine));
@@ -146,7 +149,7 @@ class SyncController extends ChangeNotifier {
   Future<void> _refreshAttachmentPolicy(SyncEngine engine) async {
     final sequence = ++_attachmentPolicyReadSequence;
     final policy = await engine.readAttachmentPolicy();
-    if (!identical(_engine, engine) ||
+    if (!_attachmentWorkspaceCurrent(engine) ||
         sequence != _attachmentPolicyReadSequence) {
       return;
     }
@@ -155,50 +158,69 @@ class SyncController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setAttachmentPolicy(AttachmentPolicy policy) async {
-    final engine = _engine;
-    if (engine == null) throw StateError('WebDAV не настроен');
-    await engine.setAttachmentPolicy(policy);
-    await _refreshAttachmentPolicy(engine);
+  bool _attachmentWorkspaceCurrent(SyncEngine engine,{EncryptedObjectStore? expectedStore})=>
+      !_disposed&&!_closingWorkspace&&identical(_engine,engine)&&_vault.ready&&
+      identical(_engineStore,_vault.store)&&(expectedStore==null||identical(_vault.store,expectedStore));
+
+  SyncEngine _attachmentEngine(EncryptedObjectStore? expectedStore){
+    final engine=_engine;
+    if(engine==null||!_attachmentWorkspaceCurrent(engine,expectedStore:expectedStore)){
+      throw StateError('Хранилище было переключено или WebDAV не настроен');
+    }
+    return engine;
   }
 
-  Future<void> setAttachmentsPinned(Iterable<String> paths,bool pinned,{required EncryptedObjectStore expectedStore})async{
-    final engine=_engine;
-    if(engine==null||!_vault.ready||!identical(_vault.store,expectedStore))throw StateError('Хранилище было переключено');
+  void _requireAttachmentWorkspace(SyncEngine engine,EncryptedObjectStore? expectedStore){
+    if(!_attachmentWorkspaceCurrent(engine,expectedStore:expectedStore))throw StateError('Хранилище было переключено');
+  }
+
+  Future<void> setAttachmentPolicy(AttachmentPolicy policy) async {
+    final engine = _attachmentEngine(null);
     _beginOperation();
     try {
-      await engine.setAttachmentsPinned(paths,pinned);
-      if(!identical(_engine,engine)||!_vault.ready||!identical(_vault.store,expectedStore))throw StateError('Хранилище было переключено');
+      await engine.setAttachmentPolicy(policy);
+      _requireAttachmentWorkspace(engine,null);
       await _refreshAttachmentPolicy(engine);
     } finally { _endOperation(); }
   }
 
-  Future<void> setAttachmentPinned(String path, bool pinned) async {
-    final engine = _engine;
-    if (engine == null) throw StateError('WebDAV не настроен');
-    await engine.setAttachmentPinned(path, pinned);
-    await _refreshAttachmentPolicy(engine);
-  }
-
-  Future<VaultDocument> downloadAttachment(
-    String path, {
-    bool pin = false,
-  }) async {
-    final engine = _engine;
-    if (engine == null) throw StateError('WebDAV не настроен');
+  Future<void> setAttachmentsPinned(Iterable<String> paths,bool pinned,{required EncryptedObjectStore expectedStore})async{
+    final engine=_attachmentEngine(expectedStore);
     _beginOperation();
     try {
-      final result = await engine.downloadAttachment(path, pin: pin);
-      // A profile may have been closed while the operation was queued.
-      if (!identical(_engine, engine)) {
-        throw StateError('Хранилище было переключено');
-      }
+      await engine.setAttachmentsPinned(paths,pinned);
+      _requireAttachmentWorkspace(engine,expectedStore);
+      await _refreshAttachmentPolicy(engine);
+    } finally { _endOperation(); }
+  }
+
+  Future<void> setAttachmentPinned(String path,bool pinned,{EncryptedObjectStore? expectedStore})async{
+    final engine=_attachmentEngine(expectedStore);
+    _beginOperation();
+    try {
+      await engine.setAttachmentPinned(path,pinned);
+      _requireAttachmentWorkspace(engine,expectedStore);
+      await _refreshAttachmentPolicy(engine);
+    } finally { _endOperation(); }
+  }
+
+  Future<VaultDocument> downloadAttachment(String path,{
+    bool pin=false,EncryptedObjectStore? expectedStore,
+  })async{
+    final engine=_attachmentEngine(expectedStore);
+    _beginOperation();
+    try{
+      final result=await engine.downloadAttachment(path,pin:pin);
+      _requireAttachmentWorkspace(engine,expectedStore);
       await _vault.refreshIndex();
-      syncMessage = 'Вложение доступно офлайн: $path';
+      _requireAttachmentWorkspace(engine,expectedStore);
+      syncMessage='Вложение доступно офлайн: $path';
       return result;
-    } finally {
-      progress = null;
-      if (pin) await _refreshAttachmentPolicy(engine);
+    }finally{
+      if(_attachmentWorkspaceCurrent(engine,expectedStore:expectedStore)){
+        progress=null;
+        if(pin)await _refreshAttachmentPolicy(engine);
+      }
       _endOperation();
     }
   }
@@ -622,6 +644,7 @@ class SyncController extends ChangeNotifier {
     await _lifeQueue;
     final engine = _engine;
     _engine = null;
+    _engineStore = null;
     currentAttachmentPolicy = null;
     attachmentPolicyRevision++;
     notifyListeners();
@@ -727,6 +750,7 @@ class SyncController extends ChangeNotifier {
     onSynchronized = null;
     final engine = _engine;
     _engine = null;
+    _engineStore = null;
     engine?.onQueueChanged = null;
     unawaited(engine?.close());
     super.dispose();
