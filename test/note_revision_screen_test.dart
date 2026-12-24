@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:pavel_vault/src/app/providers.dart';
 import 'package:pavel_vault/src/app/sync_controller.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
@@ -58,6 +59,40 @@ class _RevisionSync extends SyncController {
 }
 
 void main() {
+  testWidgets('240px editor preserves visible save and compact disabled actions, copies exact draft',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,(call)async{
+      if(call.method=='Clipboard.setData')copied=(call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    addTearDown(()=>tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,null));
+    final vault=VaultController()..ready=true..store=_DraftStore();
+    final note=vault.parser.parse(VaultDocument(path:'Folder/Note.md',bytes:vault.parser.encode('# Original'),
+      modifiedAt:DateTime(2026),contentHash:'original-hash'));
+    final sync=_RevisionSync(vault);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),syncControllerProvider.overrideWith((ref)=>sync),
+    ],child:MaterialApp(home:NoteScreen(note:note))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.edit_outlined));await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'# Dirty draft');
+    await tester.pump();
+    expect(find.byIcon(Icons.save_outlined),findsOneWidget);
+    expect(find.byTooltip('Действия заметки'),findsOneWidget);
+    await tester.tap(find.byTooltip('Действия заметки'));await tester.pumpAndSettle();
+    final move=find.ancestor(of:find.text('Переименовать или переместить'),matching:find.byWidgetPredicate((w)=>w is PopupMenuItem));
+    final remove=find.ancestor(of:find.text('Удалить заметку'),matching:find.byWidgetPredicate((w)=>w is PopupMenuItem));
+    expect(tester.widget<PopupMenuItem>(move).enabled,isFalse);
+    expect(tester.widget<PopupMenuItem>(remove).enabled,isFalse);
+    await tester.tap(find.text('Копировать текущий текст'));await tester.pumpAndSettle();
+    expect(copied,'# Dirty draft');
+    expect(sync.guarded,0);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox());await tester.pump();
+  });
+
   testWidgets('dirty note disables destructive actions until saved', (tester) async {
     final vault = VaultController()..ready=true..store=_DraftStore();
     final note=vault.parser.parse(VaultDocument(path:'Note.md',bytes:vault.parser.encode('# Original'),
