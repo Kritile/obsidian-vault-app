@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../core/sync/sync_engine.dart';
+import '../core/crypto/encrypted_object_store.dart';
 import '../core/sync/attachment_policy.dart';
 import '../core/vault/vault_models.dart';
 import '../core/sync/sync_models.dart';
@@ -257,6 +258,13 @@ class SyncController extends ChangeNotifier {
     });
     _lifeQueue = operation;
     return operation;
+  }
+
+  Future<String> saveEditedNote(String path,String source,{
+    required String expectedHash,required EncryptedObjectStore expectedStore,
+  }) async {
+    await saveNote(path,source);
+    return expectedHash;
   }
 
   Future<void> saveNote(String path, String source) async {

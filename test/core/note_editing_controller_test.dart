@@ -1,4 +1,6 @@
 import 'dart:typed_data';
+import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,51 @@ import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/editor/note_editing_controller.dart';
 
 void main() {
+  test('recovered draft retains old base revision when current note changed', () async {
+    final store=_MemoryStore();
+    final first=NoteEditingController(path:'Note.md',source:'# Old',baseHash:'old-hash',store:store);
+    first.text.text='# Old draft';
+    await first.saveDraft();
+    first.dispose();
+    final second=NoteEditingController(path:'Note.md',source:'# New remote',baseHash:'new-hash',store:store);
+    await second.initialize();
+    expect(second.recoveredIsStale,isTrue);
+    second.recoverDraft();
+    expect(second.baseHash,'old-hash');
+    expect(second.text.text,'# Old draft');
+    expect(second.dirty,isTrue);
+    await second.saveDraft();
+    second.dispose();
+  });
+
+  test('markSaved acknowledges exact submitted snapshot and retains edits during upload', () async {
+    final store=_MemoryStore();
+    final editor=NoteEditingController(path:'Note.md',source:'# Original',baseHash:'old',store:store);
+    editor.text.text='# Submitted';
+    editor.text.text='# Later unsaved edit';
+    await editor.markSaved(source:'# Submitted',newBaseHash:'new');
+    expect(editor.dirty,isTrue);
+    expect(editor.baseHash,'new');
+    final draft=jsonDecode(utf8.decode(store.values['__draft_v1__:Note.md']!)) as Map;
+    expect(draft['source'],'# Later unsaved edit');
+    expect(draft['baseHash'],'new');
+    editor.dispose();
+  });
+
+  test('queued draft write cannot resurrect a draft after it was saved', () async {
+    final store=_GatedStore();
+    final editor=NoteEditingController(path:'Note.md',source:'# Original',baseHash:'old',store:store);
+    editor.text.text='# Draft';
+    final pending=editor.saveDraft();
+    await store.started.future;
+    final saving=editor.markSaved(source:'# Draft',newBaseHash:'new');
+    await Future<void>.delayed(Duration.zero);
+    store.gate.complete();
+    await pending;await saving;
+    expect(store.values.containsKey('__draft_v1__:Note.md'),isFalse);
+    editor.dispose();
+  });
+
   test('draft survives controller recreation and can be restored', () async {
     final store = _MemoryStore();
     final first = NoteEditingController(
@@ -55,6 +102,16 @@ void main() {
     expect(editor.text.text, startsWith('Beta'));
     editor.dispose();
   });
+}
+
+class _GatedStore extends _MemoryStore {
+  final started=Completer<void>();
+  final gate=Completer<void>();
+  @override
+  Future<void> write(String key,Uint8List clearBytes) async {
+    if(!started.isCompleted) {started.complete();await gate.future;}
+    await super.write(key,clearBytes);
+  }
 }
 
 class _MemoryStore extends EncryptedObjectStore {

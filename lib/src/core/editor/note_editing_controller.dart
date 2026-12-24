@@ -33,6 +33,7 @@ class NoteEditingController extends ChangeNotifier {
   Timer? _draftTimer;
   bool _applying = false;
   String? recoveredSource;
+  bool get recoveredIsStale => false;
   int _searchOffset = -1;
 
   String get _draftKey => '__draft_v1__:$path';
@@ -227,7 +228,7 @@ class NoteEditingController extends ChangeNotifier {
     );
   }
 
-  Future<void> markSaved() async {
+  Future<void> markSaved({String? source,String? newBaseHash}) async {
     _savedSource = text.text;
     _draftTimer?.cancel();
     await _store?.remove(_draftKey);
