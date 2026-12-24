@@ -158,10 +158,10 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   }
 
   Widget _calendar(TaskController controller) {
-    final tasks = controller.tasks.where((task) {
-      final date = task.scheduled ?? task.due;
-      return date != null && taskDay(date) == taskDay(_calendarDay);
-    }).toList();
+    final day=taskDay(_calendarDay);
+    final tasks=controller.tasks.where((task)=>
+      (task.scheduled!=null&&taskDay(task.scheduled!)==day)||
+      (task.due!=null&&taskDay(task.due!)==day)).toList();
     return LayoutBuilder(
       builder: (context, constraints) {
         final calendar = CalendarDatePicker(
@@ -458,7 +458,6 @@ class _TaskTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(taskControllerProvider);
     final blocked = controller.isBlocked(task);
-    final date = task.scheduled ?? task.due;
     return Card(
       child: ListTile(
         leading: Checkbox(
@@ -506,7 +505,8 @@ class _TaskTile extends ConsumerWidget {
         subtitle: Text(
           [
             task.project ?? 'Inbox',
-            if (date != null) DateFormat('d MMM', 'ru').format(date),
+            if(task.scheduled!=null)'План: ${DateFormat('d MMM','ru').format(task.scheduled!)}',
+            if(task.due!=null)'Срок: ${DateFormat('d MMM','ru').format(task.due!)}',
             if (blocked) 'заблокирована',
             if (task.recurrence != null) 'повторяется',
           ].join(' · '),

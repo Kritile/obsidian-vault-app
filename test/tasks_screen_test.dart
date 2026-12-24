@@ -48,6 +48,11 @@ void main() {
     expect(find.text('Deadline'),findsOneWidget);
     expect(find.text('Same day'),findsOneWidget);
     expect(find.textContaining('Срок:'),findsWidgets);
+    expect(find.textContaining('План:'),findsWidgets);
+    tester.widget<CalendarDatePicker>(find.byType(CalendarDatePicker)).onDateChanged(now.subtract(const Duration(days:1)));
+    await tester.pumpAndSettle();
+    expect(find.text('Deadline'),findsOneWidget);
+    expect(find.text('Same day'),findsNothing);
     expect(tester.takeException(),isNull);
   });
 
