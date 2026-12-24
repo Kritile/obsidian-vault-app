@@ -1,8 +1,24 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:pavel_vault/src/app/providers.dart';
+import 'package:pavel_vault/src/app/report_controller.dart';
+import 'package:pavel_vault/src/app/session_controller.dart';
+import 'package:pavel_vault/src/app/settings_controller.dart';
+import 'package:pavel_vault/src/app/sync_controller.dart';
+import 'package:pavel_vault/src/app/vault_controller.dart';
+import 'package:pavel_vault/src/core/crypto/credential_store.dart';
+import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
+import 'package:pavel_vault/src/features/life_hub/life_log_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/features/life_hub/life_log_presets.dart';
+class _PresetStore extends EncryptedObjectStore{
+  final values=<String,Uint8List>{};
+  @override Future<Uint8List?> read(String key)async=>values[key];
+  @override Future<void> write(String key,Uint8List bytes)async{values[key]=Uint8List.fromList(bytes);}
+  @override Future<void> remove(String key)async{values.remove(key);}
+}
 void main(){
  test('local presets round trip dynamic and fixed range and ignore malformed items',(){
    final preset=LifeLogPreset(name:'Уход',period:'Период',mode:'events',kind:'care',limit:50,
@@ -33,4 +49,39 @@ void main(){
    expect(result?.$2?.kind,'care');
    expect(tester.takeException(),isNull);
  });
+ testWidgets('saving presets writes only the original encrypted profile key',(tester)async{
+   tester.view.devicePixelRatio=1;tester.view.physicalSize=const Size(420,860);
+   addTearDown(tester.view.resetDevicePixelRatio);addTearDown(tester.view.resetPhysicalSize);
+   final old=_PresetStore(),replacement=_PresetStore();
+   final vault=VaultController()..ready=true..store=old;
+   final credentials=CredentialStore(),sync=SyncController(vault);
+   final settings=SettingsController(credentials,vault);
+   final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+     settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+   await tester.pumpWidget(ProviderScope(overrides:[
+     vaultControllerProvider.overrideWith((ref)=>vault),
+     syncControllerProvider.overrideWith((ref)=>sync),
+     sessionControllerProvider.overrideWith((ref)=>session),
+   ],child:const MaterialApp(home:LifeLogScreen())));
+   await tester.pumpAndSettle();
+   Future<void> openName()async{
+     final button=find.byTooltip('Сохранённые фильтры');
+     await tester.ensureVisible(button);
+     await tester.tap(button);await tester.pumpAndSettle();
+     await tester.tap(find.text('Сохранить текущий фильтр'));await tester.pumpAndSettle();
+   }
+   await openName();
+   final field=find.descendant(of:find.byType(AlertDialog),matching:find.byType(TextField));
+   await tester.enterText(field,'Мой фильтр');
+   await tester.tap(find.text('Сохранить'));await tester.pumpAndSettle();
+   expect(LifeLogPreset.decode(old.values[lifeLogPresetsKey]).single.name,'Мой фильтр');
+   await openName();
+   await tester.enterText(field,'Новый фильтр');
+   vault.store=replacement;session.activeProfileId='new-profile';
+   await tester.tap(find.text('Сохранить'));await tester.pumpAndSettle();
+   expect(LifeLogPreset.decode(old.values[lifeLogPresetsKey]).length,1);
+   expect(replacement.values[lifeLogPresetsKey],isNull);
+   expect(tester.takeException(),isNull);
+ });
+
 }
