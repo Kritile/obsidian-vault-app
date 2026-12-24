@@ -36,8 +36,17 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
 
   bool get _androidAvailable=>widget.androidAvailable??Platform.isAndroid;
 
+  void _revokeHiddenRoute(){
+    if(!_enabled)return;
+    // Revoke immediately, even while the server is still starting or closing.
+    _enabled=false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)unawaited(_stop());});
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   Future<void> _start() async {
-    if (_busy || _server != null || !_androidAvailable) return;
+    final route=ModalRoute.of(context);
+    if (_busy || _server != null || !_androidAvailable || route?.isCurrent!=true) return;
     final session = ref.read(sessionControllerProvider);
     final vault = ref.read(vaultControllerProvider);
     if (!vault.ready || session.locked) {
@@ -54,7 +63,11 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
       vault: vault,
       sync: ref.read(syncControllerProvider),
       tasks: ref.read(taskControllerProvider),
-      sessionAvailable: () => mounted && _enabled && !session.locked,
+      sessionAvailable: () {
+        if(!mounted||!_enabled||session.locked)return false;
+        if(route?.isCurrent!=true){_revokeHiddenRoute();return false;}
+        return true;
+      },
     );
     WatchBridgeServer? server;
     try {
@@ -194,6 +207,7 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if(_enabled&&ModalRoute.of(context)?.isCurrent!=true)_revokeHiddenRoute();
     ref.listen(sessionControllerProvider, (_, next) {
       if (_enabled && next.locked) unawaited(_stop());
     });
