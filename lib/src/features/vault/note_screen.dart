@@ -28,6 +28,8 @@ class NoteScreen extends ConsumerStatefulWidget {
   ConsumerState<NoteScreen> createState() => _NoteScreenState();
 }
 
+enum _NoteAction {copyText,copyPath,trainingYaml,undo,redo,search,properties,attachment,move,delete}
+
 class _NoteScreenState extends ConsumerState<NoteScreen>
     with WidgetsBindingObserver {
   var _editing = false;
@@ -80,17 +82,19 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context)=>LayoutBuilder(builder:(context,constraints){
+    final compact=constraints.maxWidth<640;
+    return Scaffold(
     appBar: AppBar(
       title: Text(_note.title),
       actions: [
-        if (_note.type == VaultEntityType.training && !_editing)
+        if (!compact && _note.type == VaultEntityType.training && !_editing)
           IconButton(
             tooltip: 'Скопировать YAML тренировки',
             onPressed: _copyTrainingYaml,
             icon: const Icon(Icons.content_copy),
           ),
-        if (_editing) ...[
+        if (!compact && _editing) ...[
           IconButton(
             tooltip: 'Отменить',
             onPressed: _editor.canUndo ? _editor.undo : null,
@@ -118,19 +122,22 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
           ),
         ],
         IconButton(
+          tooltip:_editing?'Просмотр':'Редактировать',
           onPressed: () => setState(() => _editing = !_editing),
           icon: Icon(_editing ? Icons.visibility : Icons.edit_outlined),
         ),
-        IconButton(
-          tooltip: 'Переименовать или переместить',
-          onPressed: _saving || _pickingAttachment || _editor.dirty ? null : _moveNote,
-          icon: const Icon(Icons.drive_file_move_outline),
-        ),
-        IconButton(
-          tooltip: 'Удалить заметку',
-          onPressed: _saving || _pickingAttachment || _editor.dirty ? null : _deleteNote,
-          icon: const Icon(Icons.delete_outline),
-        ),
+        if(!compact)...[
+          IconButton(
+            tooltip: 'Переименовать или переместить',
+            onPressed: _saving || _pickingAttachment || _editor.dirty ? null : _moveNote,
+            icon: const Icon(Icons.drive_file_move_outline),
+          ),
+          IconButton(
+            tooltip: 'Удалить заметку',
+            onPressed: _saving || _pickingAttachment || _editor.dirty ? null : _deleteNote,
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
         if (_editing)
           IconButton(
             onPressed: _saving || _pickingAttachment ? null : _save,
@@ -142,6 +149,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
                   )
                 : const Icon(Icons.save_outlined),
           ),
+        _noteActions(compact),
       ],
     ),
     body: _editing
@@ -274,6 +282,58 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
           )
         : PeriodReportView(period: _reportPeriod!),
   );
+  });
+
+  Widget _noteActions(bool compact){
+    final busy=_saving||_pickingAttachment;
+    final canDestroy=!busy&&!_editor.dirty;
+    PopupMenuItem<_NoteAction> item(_NoteAction action,String label,{bool enabled=true})=>
+        PopupMenuItem(value:action,enabled:enabled,child:Text(label));
+    return PopupMenuButton<_NoteAction>(tooltip:'Действия заметки',
+      onSelected:_runNoteAction,
+      itemBuilder:(_)=>[
+        item(_NoteAction.copyText,_editor.dirty?'Копировать текущий текст':'Копировать Markdown'),
+        item(_NoteAction.copyPath,'Копировать путь'),
+        if(compact&&_note.type==VaultEntityType.training&&!_editing)
+          item(_NoteAction.trainingYaml,'Скопировать YAML тренировки'),
+        if(compact&&_editing)...[
+          item(_NoteAction.undo,'Отменить',enabled:_editor.canUndo),
+          item(_NoteAction.redo,'Повторить',enabled:_editor.canRedo),
+          item(_NoteAction.search,'Поиск и замена'),
+          item(_NoteAction.properties,'Свойства YAML'),
+          item(_NoteAction.attachment,'Вставить вложение',enabled:!busy),
+        ],
+        if(compact)...[
+          item(_NoteAction.move,'Переименовать или переместить',enabled:canDestroy),
+          item(_NoteAction.delete,'Удалить заметку',enabled:canDestroy),
+        ],
+      ]);
+  }
+
+  Future<void> _runNoteAction(_NoteAction action)async{
+    switch(action){
+      case _NoteAction.copyText: await _copyNoteValue(_source.text,'Текст скопирован');return;
+      case _NoteAction.copyPath: await _copyNoteValue(_note.document.path,'Путь скопирован');return;
+      case _NoteAction.trainingYaml: await _copyTrainingYaml();return;
+      case _NoteAction.undo: _editor.undo();return;
+      case _NoteAction.redo: _editor.redo();return;
+      case _NoteAction.search: setState(()=>_searching=!_searching);return;
+      case _NoteAction.properties: await _editProperties();return;
+      case _NoteAction.attachment: await _insertAttachment();return;
+      case _NoteAction.move: await _moveNote();return;
+      case _NoteAction.delete: await _deleteNote();return;
+    }
+  }
+
+  Future<void> _copyNoteValue(String value,String message)async{
+    try {
+      _requireOriginalStore();
+      await Clipboard.setData(ClipboardData(text:value));
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));
+    } catch(_) {
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Не удалось скопировать: откройте заметку в текущем хранилище')));
+    }
+  }
 
   ReportPeriod? get _reportPeriod =>
       const ReportPeriodResolver().fromNote(_note);
