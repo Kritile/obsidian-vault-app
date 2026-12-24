@@ -70,6 +70,8 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: Verify injected public build metadata
+        run: flutter test --dart-define=VELLUM_RELEASE_TAG=${{ steps.version.outputs.tag }} --dart-define=VELLUM_SOURCE_SHA=${{ steps.version.outputs.commit }} test/core/build_identity_test.dart
 
   android:
     needs: [quality, watch-quality]
@@ -119,12 +121,12 @@ jobs:
           trap 'rm -f "$VELLUM_KEYSTORE_PATH"' EXIT
           printf '%s' "$VELLUM_KEYSTORE_B64" | base64 --decode > "$VELLUM_KEYSTORE_PATH"
           unset VELLUM_KEYSTORE_B64
-          flutter build apk --release
+          flutter build apk --release --dart-define=VELLUM_RELEASE_TAG=${{ needs.quality.outputs.tag }} --dart-define=VELLUM_SOURCE_SHA=${{ needs.quality.outputs.commit }}
       - name: Build isolated preview APK
         if: needs.quality.outputs.channel == 'preview'
         env:
           VELLUM_PREVIEW_PACKAGE_SUFFIX: ${{ needs.quality.outputs.package_suffix }}
-        run: flutter build apk --release
+        run: flutter build apk --release --dart-define=VELLUM_RELEASE_TAG=${{ needs.quality.outputs.tag }} --dart-define=VELLUM_SOURCE_SHA=${{ needs.quality.outputs.commit }}
       - name: Verify APK signature and package identity
         env:
           RELEASE_TAG: ${{ needs.quality.outputs.tag }}
@@ -166,7 +168,7 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build linux --release
+      - run: flutter build linux --release --dart-define=VELLUM_RELEASE_TAG=${{ needs.quality.outputs.tag }} --dart-define=VELLUM_SOURCE_SHA=${{ needs.quality.outputs.commit }}
       - name: Package Linux application
         env:
           RELEASE_TAG: ${{ needs.quality.outputs.tag }}
@@ -197,7 +199,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter test test/core/encrypted_object_store_test.dart
-      - run: flutter build windows --release
+      - run: flutter build windows --release --dart-define=VELLUM_RELEASE_TAG=${{ needs.quality.outputs.tag }} --dart-define=VELLUM_SOURCE_SHA=${{ needs.quality.outputs.commit }}
       - name: Package Windows application
         env:
           RELEASE_TAG: ${{ needs.quality.outputs.tag }}

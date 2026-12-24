@@ -14,6 +14,55 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('failed quarantine write leaves original outbox untouched and prevents network writes',()async{
+    final local=_MemoryVault()..put('new.md','local');
+    final store=_FailingQuarantineStore();
+    final corrupt=Uint8List.fromList(utf8.encode('broken'));
+    await store.write('__sync_outbox_v1__',corrupt);
+    final remote=_FakeWebDav();
+    final engine=SyncEngine(local:local,store:store,remote:remote);
+    addTearDown(engine.close);
+    await expectLater(engine.synchronizeFile('new.md'),throwsStateError);
+    expect(await store.read('__sync_outbox_v1__'),orderedEquals(corrupt));
+    expect(remote.uploads,isEmpty);
+  });
+
+  test('corrupt persisted queue is quarantined verbatim and never uploaded',()async{
+    final local=_MemoryVault()..put('new.md','new content');
+    final store=_MemoryStore();
+    final corrupt=Uint8List.fromList(utf8.encode('not valid queue JSON'));
+    await store.write('__sync_outbox_v1__',corrupt);
+    final remote=_FakeWebDav();
+    final engine=SyncEngine(local:local,store:store,remote:remote);
+    addTearDown(engine.close);
+    await engine.synchronizeFile('new.md');
+    final backup=store._values.entries.singleWhere((entry)=>entry.key.startsWith('__sync_outbox_quarantine_v1__:'));
+    expect(backup.value,orderedEquals(corrupt));
+    expect(engine.outboxQuarantineCount,1);
+    expect(isInternalVaultStoreKey(backup.key),isTrue);
+    expect(isLocalVaultPreferenceKey(backup.key),isTrue);
+    expect(remote.values.keys,['new.md']);
+    expect(engine.queue,isEmpty);
+  });
+
+  test('invalid rows retain exact encrypted queue snapshot while valid rows survive',()async{
+    final local=_MemoryVault()..put('valid.md','existing');
+    final store=_MemoryStore();
+    final raw=Uint8List.fromList(utf8.encode(jsonEncode([
+      {'broken':'row'},
+      SyncQueueEntry(path:'valid.md',state:SyncQueueState.error,updatedAt:DateTime.utc(2026),retryable:false,error:'review').toJson(),
+    ])));
+    await store.write('__sync_outbox_v1__',raw);
+    final remote=_FakeWebDav();
+    final engine=SyncEngine(local:local,store:store,remote:remote);
+    addTearDown(engine.close);
+    await engine.restorePending();
+    final backup=store._values.entries.singleWhere((entry)=>entry.key.startsWith('__sync_outbox_quarantine_v1__:'));
+    expect(backup.value,orderedEquals(raw));
+    expect(engine.queue.single.path,'valid.md');
+    expect(remote.uploads,isEmpty);
+  });
+
   test('new nested upload never overwrites a file created remotely during MKCOL',()async{
     const path='Folder/new.md';
     final local=_MemoryVault()..put(path,'local draft');
@@ -746,6 +795,7 @@ class _MetadataVault extends _MemoryVault implements MetadataVaultRepository {
 
 class _MemoryStore extends EncryptedObjectStore {
   final Map<String, Uint8List> _values = {};
+  @override Future<Set<String>> keys()async=>_values.keys.toSet();
 
   @override
   Future<Uint8List?> read(String key) async => _values[key];
@@ -903,5 +953,13 @@ class _DirectoryRaceWebDav extends _FakeWebDav {
     directoryCalls++;
     final target=racePath;
     if(target!=null){racePath=null;put(target,'other device');}
+  }
+}
+
+class _FailingQuarantineStore extends _MemoryStore {
+  @override
+  Future<void> write(String key,Uint8List bytes)async{
+    if(key.startsWith('__sync_outbox_quarantine_v1__:'))throw StateError('storage failure');
+    await super.write(key,bytes);
   }
 }

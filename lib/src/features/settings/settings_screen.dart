@@ -16,6 +16,7 @@ import '../../core/sync/webdav_profile.dart';
 import '../../core/sync/connection_template.dart';
 import '../../shared/page_scaffold.dart';
 import '../../shared/app_appearance.dart';
+import '../../shared/build_identity_card.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -315,6 +316,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ),
+          const SizedBox(height:22),
+          _Header(icon:Icons.info_outline,title:'О Vellum'),
+          const SizedBox(height:8),
+          const BuildIdentityCard(),
         ],
       ),
     );
