@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -97,6 +98,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('desktop keyboard navigation opens Overview and preserves modal routes', (tester) async {
+    tester.view.devicePixelRatio=1;
+    tester.view.physicalSize=const Size(1240,720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>VaultController()),
+    ],child:const MaterialApp(home:AppShell())));
+    await tester.pumpAndSettle();
+    Future<void> alt(LogicalKeyboardKey key)async{
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+    }
+    await alt(LogicalKeyboardKey.digit2);
+    expect(find.byType(DashboardScreen),findsOneWidget);
+    await alt(LogicalKeyboardKey.digit1);
+    expect(find.byType(LifeLogScreen),findsOneWidget);
+    await tester.tap(find.byTooltip('Горячие клавиши'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog),findsOneWidget);
+    await alt(LogicalKeyboardKey.digit2);
+    expect(find.byType(AlertDialog),findsOneWidget);
+    await tester.tap(find.text('Закрыть'));await tester.pumpAndSettle();
+    expect(find.byType(LifeLogScreen),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('page header does not overflow on Fold cover width', (
     tester,
   ) async {

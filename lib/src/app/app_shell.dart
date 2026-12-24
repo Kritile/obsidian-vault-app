@@ -237,6 +237,61 @@ class _AppShellState extends ConsumerState<AppShell>
     }
   }
 
+  bool _keyboardAvailable(){
+    if(!mounted||_openingCapture||_openingNotification||
+        ModalRoute.of(context)?.isCurrent!=true)return false;
+    final session=ref.read(sessionControllerProvider);
+    return !session.locked&&!session.busy;
+  }
+
+  void _keyboardNavigate(int screen){
+    if(_keyboardAvailable())_selectScreen(screen);
+  }
+
+  Future<void> _keyboardQuickNote()async{
+    if(!_keyboardAvailable()||!ref.read(vaultControllerProvider).ready)return;
+    _openingCapture=true;
+    try{
+      await showQuickNote(context);
+    }finally{
+      _openingCapture=false;
+      _scheduleExternalCapture();
+      if(mounted)_openNotificationTask();
+    }
+  }
+
+  Future<void> _keyboardHelp()async{
+    if(!_keyboardAvailable())return;
+    _openingCapture=true;
+    try{
+      await showDialog<void>(
+        context:context,
+        builder:(context)=>AlertDialog(
+          title:const Text('Горячие клавиши'),
+          content:SizedBox(width:420,child:SingleChildScrollView(child:Column(
+            mainAxisSize:MainAxisSize.min,children:[
+              for(final entry in const [
+                ('Ctrl / Cmd + K','Командный центр'),
+                ('Ctrl / Cmd + Shift + N','Быстрая заметка'),
+                ('Alt + 1','Лог жизни'),('Alt + 2','Обзор'),
+                ('Alt + 3','Коллекции'),('Alt + 4','День'),
+                ('Alt + 5','Задачи'),('Alt + 6','Проекты'),
+                ('Ctrl + /','Эта справка'),
+              ])ListTile(dense:true,contentPadding:EdgeInsets.zero,
+                title:Text(entry.$2),subtitle:Text(entry.$1,style:const TextStyle(fontFamily:'monospace'))),
+              const Text('Переходы работают на основном экране; открытые формы и редакторы не закрываются горячими клавишами.'),
+            ],
+          ))),
+          actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Закрыть'))],
+        ),
+      );
+    }finally{
+      _openingCapture=false;
+      _scheduleExternalCapture();
+      if(mounted)_openNotificationTask();
+    }
+  }
+
   Future<void> _openWorkspaceRoute(Widget screen) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
   }
@@ -301,7 +356,7 @@ class _AppShellState extends ConsumerState<AppShell>
       const ReportsScreen(),
       const SyncScreen(),
       const SettingsScreen(),
-      _MoreScreen(onSelect: _selectScreen, onOpenCommands: _openCommandCenter),
+      _MoreScreen(onSelect: _selectScreen, onOpenCommands: _openCommandCenter,onOpenHelp:_keyboardHelp),
       Scaffold(
         appBar: AppBar(title: const Text('Обзор')),
         body: DashboardScreen(onOpenLog: () => _selectScreen(0)),
@@ -337,6 +392,15 @@ class _AppShellState extends ConsumerState<AppShell>
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => unawaited(_openCommandCenter()),
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => unawaited(_openCommandCenter()),
+        const SingleActivator(LogicalKeyboardKey.keyN,control:true,shift:true):()=>unawaited(_keyboardQuickNote()),
+        const SingleActivator(LogicalKeyboardKey.keyN,meta:true,shift:true):()=>unawaited(_keyboardQuickNote()),
+        const SingleActivator(LogicalKeyboardKey.slash,control:true):()=>unawaited(_keyboardHelp()),
+        const SingleActivator(LogicalKeyboardKey.digit1,alt:true):()=>_keyboardNavigate(0),
+        const SingleActivator(LogicalKeyboardKey.digit2,alt:true):()=>_keyboardNavigate(9),
+        const SingleActivator(LogicalKeyboardKey.digit3,alt:true):()=>_keyboardNavigate(1),
+        const SingleActivator(LogicalKeyboardKey.digit4,alt:true):()=>_keyboardNavigate(2),
+        const SingleActivator(LogicalKeyboardKey.digit5,alt:true):()=>_keyboardNavigate(3),
+        const SingleActivator(LogicalKeyboardKey.digit6,alt:true):()=>_keyboardNavigate(4),
       },
       child: Focus(
         autofocus: true,
@@ -358,11 +422,15 @@ class _AppShellState extends ConsumerState<AppShell>
                 extended: MediaQuery.sizeOf(context).width >= 1180,
                 leading: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: IconButton.filledTonal(
-                    tooltip: 'Командный центр (Ctrl+K)',
-                    icon: const Icon(Icons.search),
-                    onPressed: _openCommandCenter,
-                  ),
+                  child: Column(mainAxisSize:MainAxisSize.min,children:[
+                    IconButton.filledTonal(
+                      tooltip: 'Командный центр (Ctrl+K)',
+                      icon: const Icon(Icons.search),
+                      onPressed: _openCommandCenter,
+                    ),
+                    IconButton(tooltip:'Горячие клавиши',icon:const Icon(Icons.keyboard_outlined),
+                      onPressed:_keyboardHelp),
+                  ]),
                 ),
                 destinations: _destinations
                     .map(
@@ -439,9 +507,10 @@ class _TabEntrance extends StatelessWidget {
 }
 
 class _MoreScreen extends StatelessWidget {
-  const _MoreScreen({required this.onSelect, required this.onOpenCommands});
+  const _MoreScreen({required this.onSelect, required this.onOpenCommands,required this.onOpenHelp});
   final ValueChanged<int> onSelect;
   final VoidCallback onOpenCommands;
+  final VoidCallback onOpenHelp;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -468,6 +537,8 @@ class _MoreScreen extends StatelessWidget {
                 subtitle: 'Поиск, избранное и команды',
                 onTap: onOpenCommands,
               ),
+              _MoreCard(icon:Icons.keyboard_outlined,title:'Горячие клавиши',
+                subtitle:'Быстрые переходы и команды',onTap:onOpenHelp),
               _MoreCard(
                 icon: Icons.health_and_safety_outlined,
                 title: 'Диагностика Vault',
