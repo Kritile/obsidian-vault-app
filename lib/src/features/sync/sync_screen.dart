@@ -245,7 +245,7 @@ class _ConflictDialogState extends State<_ConflictDialog> {
             if (review.suggestedText != null)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 8),
-                child: Text('Объединены только новые строки журнала ухода. '
+                child: Text('Объединены только новые строки исходного журнала. '
                     'Проверьте предложенный итог перед сохранением.'),
               ),
             Wrap(
