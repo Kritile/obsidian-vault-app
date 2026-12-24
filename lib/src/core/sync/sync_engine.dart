@@ -56,7 +56,7 @@ class SyncEngine {
   Completer<void>? _idleCompleter;
   Future<void>? _closeFuture;
 
-  Future<SyncResult> synchronize() {
+  Future<SyncResult> synchronize({SyncStopSignal? stop}) {
     if (_closed) return Future.error(_closedError());
     final operation = _QueuedOperation<SyncResult>(_synchronize);
     _enqueue(operation);
