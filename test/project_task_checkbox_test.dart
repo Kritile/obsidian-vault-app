@@ -52,7 +52,7 @@ void main(){
       vaultControllerProvider.overrideWith((ref)=>vault),
       syncControllerProvider.overrideWith((ref)=>sync),
       taskControllerProvider.overrideWith((ref)=>controller),
-    ],child:const MaterialApp(home:ProjectsScreen())));
+    ],child:const MaterialApp(home:Scaffold(body:ProjectsScreen()))));
     await tester.tap(find.text('Задачи'));await tester.pumpAndSettle();
     Finder checkbox(String title)=>find.descendant(of:find.widgetWithText(ListTile,title),matching:find.byType(Checkbox));
     await tester.tap(checkbox('Recurring'));await tester.pumpAndSettle();
