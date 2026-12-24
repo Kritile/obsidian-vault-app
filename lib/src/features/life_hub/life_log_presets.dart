@@ -34,7 +34,9 @@ class LifeLogPreset {
         if(rawName is! String||period is! String||mode is! String||kind is! String||limit is! int)continue;
         final name=rawName.trim();
         if(name.isEmpty||name.length>60||!_periods.contains(period)||!_modes.contains(mode)||
-            !_kinds.contains(kind)||!_limits.contains(limit))continue;
+            !_kinds.contains(kind)||!_limits.contains(limit)) {
+          continue;
+        }
         DateTimeRange? range;
         if(period=='Период'){
           final start=_day(entry['start']),end=_day(entry['end']);
