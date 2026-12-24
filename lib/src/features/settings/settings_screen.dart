@@ -127,7 +127,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             value:settings.screenPrivacy!,
             onChanged:settings.screenPrivacyBusy?null:(value)async{
               try{await settings.setScreenPrivacy(value);}
-              catch(_){if(mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Не удалось изменить защиту экрана')));}
+              catch(_){if(context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Не удалось изменить защиту экрана')));}
             },
           )),
           const SizedBox(height: 22),
