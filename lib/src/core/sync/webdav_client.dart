@@ -158,8 +158,9 @@ class WebDavListingCancelled implements Exception {
 }
 
 class WebDavClient {
-  WebDavClient(WebDavCredentials credentials)
-    : _base = _validatedBase(credentials.baseUrl),
+  WebDavClient(WebDavCredentials credentials,{bool? bodylessMetadata})
+    : bodylessMetadata=bodylessMetadata??usesBodylessMetadata(credentials.baseUrl),
+      _base = _validatedBase(credentials.baseUrl),
       _dio = Dio(
         BaseOptions(
           connectTimeout: const Duration(seconds: 20),
@@ -205,6 +206,13 @@ class WebDavClient {
     );
   }
 
+  /// Mail.ru's documented DAV endpoint and its legacy hostname support an
+  /// empty PROPFIND body, as used by Remotely Save. Other providers keep the
+  /// existing explicit-property request unless explicitly configured.
+  static bool usesBodylessMetadata(Uri uri)=>uri.scheme=='https'&&
+    const {'webdav.mail.ru','webdav.cloud.mail.ru'}.contains(uri.host.toLowerCase());
+
+  final bool bodylessMetadata;
   final Uri _base;
   static Uri _validatedBase(Uri uri) {
     if (!WebDavPathCodec.isAllowed(uri)) {
@@ -321,19 +329,28 @@ class WebDavClient {
     return entries;
   }
 
+  static const _metadataXml = '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>';
+
+  /// An empty PROPFIND body requests all properties under RFC 4918 §9.1.
+  /// Use the same read-only request form as Remotely Save on Mail.ru.
+  Options _metadataOptions(String depth,{bool allowMissing=false})=>Options(
+    method:'PROPFIND',
+    headers:bodylessMetadata
+      ? {'Depth':depth,'Accept':'text/plain,application/xml','Cache-Control':'no-cache'}
+      : {'Depth':depth,'Content-Type':'application/xml'},
+    responseType:ResponseType.plain,
+    validateStatus:(status)=>status==207||(allowMissing&&status==404),
+  );
+
+  String? get _metadataBody=>bodylessMetadata?null:_metadataXml;
+
   Future<Response<String>> _propfind(String url, String depth) async {
     final Response<String> response;
     try {
       response = await _dio.request<String>(
         url,
-        options: Options(
-          method: 'PROPFIND',
-          headers: {'Depth': depth, 'Content-Type': 'application/xml'},
-          responseType: ResponseType.plain,
-          validateStatus: (status) => status == 207,
-        ),
-        data:
-            '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>',
+        options: _metadataOptions(depth),
+        data: _metadataBody,
       );
     } on DioException catch (error, stack) {
       final status = error.response?.statusCode;
@@ -369,14 +386,8 @@ class WebDavClient {
   Future<WebDavEntry?> entry(String path) async {
     final response = await _dio.request<String>(
       _url(path),
-      options: Options(
-        method: 'PROPFIND',
-        headers: {'Depth': '0', 'Content-Type': 'application/xml'},
-        responseType: ResponseType.plain,
-        validateStatus: (status) => status == 207 || status == 404,
-      ),
-      data:
-          '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>',
+      options: _metadataOptions('0',allowMissing:true),
+      data: _metadataBody,
     );
     if (response.statusCode == 404) return null;
     final entries = _parseEntries(response.data ?? '');
