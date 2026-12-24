@@ -559,7 +559,7 @@ class _FileCard extends ConsumerWidget {
         !sync.busy;
     return Card(
       child: InkWell(
-        onTap: file.remoteOnly && selectable && store!=null
+        onTap: file.remoteOnly && selectable
             ? () => _act(context,ref,_OfflineFileAction.download,store)
             : null,
         child: Padding(
