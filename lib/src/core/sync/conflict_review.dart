@@ -72,7 +72,7 @@ String? _suggestTechnicalAppendMerge(String base,String local,String remote){
       !same(b.tail,l.tail)||!same(b.tail,r.tail)||
       l.rows.length<b.rows.length||r.rows.length<b.rows.length||
       !same(b.rows,l.rows.take(b.rows.length).toList())||
-      !same(b.rows,r.rows.take(b.rows.length).toList()))return null;
+      !same(b.rows,r.rows.take(b.rows.length).toList())) { return null; }
   final result=[...b.rows,...r.rows.skip(b.rows.length)];
   final known={...r.byId};
   for(final row in l.rows.skip(b.rows.length)){
@@ -88,10 +88,10 @@ String? _eventId(String row){
   try{
     final value=jsonDecode(row);
     if(value is! Map||value['id'] is! String||value['type'] is! String||
-        value['path'] is! String||value['at'] is! String)return null;
+        value['path'] is! String||value['at'] is! String) { return null; }
     final id=value['id'] as String;
     if(id.trim().isEmpty||(value['type'] as String).trim().isEmpty||
-       (value['path'] as String).trim().isEmpty||DateTime.tryParse(value['at'] as String)==null)return null;
+       (value['path'] as String).trim().isEmpty||DateTime.tryParse(value['at'] as String)==null) { return null; }
     return id;
   }catch(_){return null;}
 }
