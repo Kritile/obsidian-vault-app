@@ -715,6 +715,7 @@ class SyncEngine {
                 path: path,
                 local: document.bytes,
                 remote: Uint8List(0),
+                remoteMissing: true,
                 base: await _baseline(path, old),
               ),
             );
@@ -1001,16 +1002,14 @@ class SyncEngine {
     final currentRemote = existing == null
         ? null
         : await _remote.download(conflict.path);
-    if (currentRemote != null
-        ? await _hash(currentRemote) != await _hash(conflict.remote)
-        : conflict.remote.isNotEmpty) {
+    if ((currentRemote == null) != conflict.remoteMissing ||
+        (currentRemote != null && await _hash(currentRemote) != await _hash(conflict.remote))) {
       throw WebDavPreconditionFailed(conflict.path);
     }
     final currentLocal = await _local.read(conflict.path);
     final localHash = currentLocal == null ? null : await _hash(currentLocal.bytes);
-    if (localHash != null
-        ? localHash != await _hash(conflict.local)
-        : conflict.local.isNotEmpty) {
+    if ((currentLocal == null) != conflict.localMissing ||
+        (localHash != null && localHash != await _hash(conflict.local))) {
       throw StateError('Local revision changed for ${conflict.path}');
     }
     if (resolution == ConflictResolution.remote) {
@@ -1140,6 +1139,7 @@ class SyncEngine {
       path: path,
       local: local,
       remote: entry == null ? Uint8List(0) : await _remote.download(path),
+      remoteMissing: entry == null,
       base: await _baseline(path, state[path]),
     );
   }

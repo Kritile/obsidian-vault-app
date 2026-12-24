@@ -10,6 +10,9 @@ class ConflictReview {
 }
 
 ConflictReview inspectConflict(SyncConflict conflict) {
+  if (conflict.localMissing || conflict.remoteMissing) {
+    return const ConflictReview(textEditable: false);
+  }
   final lower = conflict.path.toLowerCase();
   const extensions = ['.md','.base','.txt','.csv','.tsv','.json','.yaml','.yml',
     '.xml','.svg','.js','.css','.html','.canvas'];

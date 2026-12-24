@@ -14,6 +14,49 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('empty remote file deleted after comparison is not the same revision', () async {
+    final local=_MemoryVault();
+    final remote=_FakeWebDav()..put('note.md','base');
+    final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    await engine.synchronize();
+    local.put('note.md','local edit');
+    remote.put('note.md','');
+    final conflict=(await engine.synchronize()).conflicts.single;
+    await remote.delete('note.md');
+    await expectLater(engine.resolve(conflict,ConflictResolution.remote),throwsA(isA<WebDavPreconditionFailed>()));
+    expect((await local.read('note.md'))?.text,'local edit');
+    await engine.close();
+  });
+
+  test('missing remote recreated as empty during review is not the same revision', () async {
+    final local=_MemoryVault();
+    final remote=_FakeWebDav()..put('note.md','base');
+    final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    await engine.synchronize();
+    local.put('note.md','local edit');
+    await remote.delete('note.md');
+    final conflict=(await engine.synchronize()).conflicts.single;
+    remote.put('note.md','');
+    await expectLater(engine.resolve(conflict,ConflictResolution.local),throwsA(isA<WebDavPreconditionFailed>()));
+    expect(remote.values['note.md'],isEmpty);
+    expect((await local.read('note.md'))?.text,'local edit');
+    await engine.close();
+  });
+  
+  test('empty local file deleted after comparison is not an explicit confirmed deletion', () async {
+    final local=_MemoryVault();
+    final remote=_FakeWebDav()..put('note.md','base');
+    final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    await engine.synchronize();
+    local.put('note.md','');
+    remote.put('note.md','remote edit');
+    final conflict=(await engine.synchronize()).conflicts.single;
+    await local.delete('note.md');
+    await expectLater(engine.resolve(conflict,ConflictResolution.local),throwsA(isA<StateError>()));
+    expect(utf8.decode(remote.values['note.md']!),'remote edit');
+    await engine.close();
+  });
+
   test('full download does not overwrite edit arriving immediately before local write', () async {
     final local = _DownloadRaceVault();
     final remote = _FakeWebDav()..put('note.md','base');

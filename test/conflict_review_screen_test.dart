@@ -37,6 +37,16 @@ Future<void> showConflict(WidgetTester tester, SyncConflict conflict) async {
 }
 
 void main() {
+  testWidgets('a deleted remote file is clearly distinguished from empty content', (tester) async {
+    await showConflict(tester,SyncConflict(path:'Note.md',
+      local:bytes('Local'),remote:Uint8List(0),base:bytes('Base'),remoteMissing:true));
+    expect(find.textContaining('Файл отсутствует на сервере'),findsOneWidget);
+    expect(find.text('Принять удаление'),findsOneWidget);
+    expect(find.text('Восстановить на сервере'),findsOneWidget);
+    expect(find.text('Сохранить итог'),findsNothing);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('binary conflict exposes only byte-preserving resolution options', (tester) async {
     await showConflict(tester,SyncConflict(path:'Attachments/photo.png',
       local:Uint8List.fromList([0xff,1]),remote:Uint8List.fromList([0,2,3]),base:null));
