@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/vault/life_hub.dart';
+import '../../core/crypto/encrypted_object_store.dart';
+import 'life_log_export_dialog.dart';
 import '../../shared/app_motion.dart';
 import '../daily/create_daily_note_screen.dart';
 import '../daily/training_form_screen.dart';
@@ -57,100 +59,129 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
   DateTimeRange? range;
   List<String> exclusions = [];
   static const settingsKey = '__vellum_life_log_settings_v1__';
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(_load);
+  EncryptedObjectStore? _settingsStore;
+  int _settingsGeneration = 0;
+
+  void _observeStore(EncryptedObjectStore? store) {
+    if (identical(_settingsStore, store)) return;
+    _settingsStore = store;
+    final generation = ++_settingsGeneration;
+    // A profile may have different excluded paths, limits and private queries.
+    exclusions = [];
+    limit = 30;
+    query = '';
+    kind = '';
+    mode = 'events';
+    period = 'Последние';
+    range = null;
+    if (store != null) {
+      Future.microtask(() => _load(store, generation));
+    }
   }
 
-  Future<void> _load() async {
+  bool _currentStore(EncryptedObjectStore store, int generation) {
+    if (!mounted || generation != _settingsGeneration ||
+        !identical(_settingsStore, store)) return false;
+    final vault = ref.read(vaultControllerProvider);
+    return vault.ready && identical(vault.store, store);
+  }
+
+  Future<void> _load(EncryptedObjectStore store, int generation) async {
     try {
-      final bytes = await ref
-          .read(vaultControllerProvider)
-          .store
-          .read(settingsKey);
-      if (bytes == null || !mounted) return;
+      final bytes = await store.read(settingsKey);
+      if (bytes == null || !_currentStore(store, generation)) return;
       final j = jsonDecode(utf8.decode(bytes)) as Map;
+      final nextExclusions = (j['exclude'] as List? ?? []).whereType<String>()
+          .map((x) => x.trim()).where((x) => x.isNotEmpty).toList();
+      final n = j['limit'];
       setState(() {
-        exclusions = (j['exclude'] as List? ?? [])
-            .map((x) => x.toString())
-            .toList();
-        final n = j['limit'];
+        exclusions = nextExclusions;
         if ([20, 30, 50, 100].contains(n)) limit = n as int;
       });
-    } catch (_) {}
+    } catch (_) {
+      // Settings are local preferences; malformed metadata does not block the log.
+    }
   }
 
   Future<void> _settings() async {
+    final store = _settingsStore;
+    if (store == null) return;
+    final session = ref.read(sessionControllerProvider);
+    final profileId = session.activeProfileId;
+    final generation = _settingsGeneration;
+    bool current() => _currentStore(store, generation) &&
+      !session.locked && !session.busy && session.activeProfileId == profileId;
+    if (!current()) return;
     final c = TextEditingController(text: exclusions.join('\n'));
     int n = limit;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => AlertDialog(
-          title: const Text('Настройки лога'),
-          content: SizedBox(
-            width: 430,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Archive, технические папки, шаблоны и учётные данные уже исключены. Дополнительные пути — по одному на строку.',
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: c,
-                  maxLines: 5,
-                  decoration: const InputDecoration(labelText: 'Исключения'),
-                ),
-                DropdownButton<int>(
-                  value: n,
-                  items: [20, 30, 50, 100]
-                      .map(
-                        (x) => DropdownMenuItem(
-                          value: x,
-                          child: Text('$x записей'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (x) => set(() => n = x ?? n),
-                ),
-              ],
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, set) => AlertDialog(
+            insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+            scrollable: true,
+            title: const Text('Настройки лога'),
+            content: SizedBox(
+              width: 430,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Правки внутри Archive, технические папки, шаблоны и учётные данные уже исключены. Перенос в архив и восстановление остаются в логе. Дополнительные пути — по одному на строку.',
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: c,
+                    maxLines: 5,
+                    decoration: const InputDecoration(labelText: 'Исключения'),
+                  ),
+                  DropdownButton<int>(
+                    value: n,
+                    items: [20, 30, 50, 100]
+                        .map((x) => DropdownMenuItem(value: x, child: Text('$x записей')))
+                        .toList(),
+                    onChanged: (x) => set(() => n = x ?? n),
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить')),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Сохранить'),
-            ),
-          ],
         ),
-      ),
-    );
-    if (ok == true && mounted) {
+      );
+      if (ok != true || !current()) return;
+      final nextExclusions = c.text.split('\n').map((x) => x.trim())
+          .where((x) => x.isNotEmpty).toList();
+      await store.write(settingsKey, Uint8List.fromList(
+        utf8.encode(jsonEncode({'exclude': nextExclusions, 'limit': n})),
+      ));
+      if (!current()) return;
       setState(() {
-        exclusions = c.text
-            .split('\n')
-            .map((x) => x.trim())
-            .where((x) => x.isNotEmpty)
-            .toList();
+        exclusions = nextExclusions;
         limit = n;
       });
-      await ref
-          .read(vaultControllerProvider)
-          .store
-          .write(
-            settingsKey,
-            Uint8List.fromList(
-              utf8.encode(jsonEncode({'exclude': exclusions, 'limit': limit})),
-            ),
-          );
+    } catch (error) {
+      if (mounted && current()) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Не удалось сохранить настройки: $error')));
+      }
+    } finally {
+      c.dispose();
     }
-    c.dispose();
+  }
+
+  Future<void> _export(List<LifeEvent> events, int visibleCount) async {
+    final store = _settingsStore;
+    if (store == null) return;
+    final session = ref.read(sessionControllerProvider);
+    final profileId = session.activeProfileId;
+    final generation = _settingsGeneration;
+    await showLifeLogExport(context, events, visibleCount: visibleCount,
+      isCurrent: () => _currentStore(store, generation) &&
+        !session.locked && !session.busy && session.activeProfileId == profileId);
   }
 
   bool _period(LifeEvent e, DateTime now) {
@@ -187,7 +218,9 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final idx = ref.watch(vaultControllerProvider).index,
+    final vault = ref.watch(vaultControllerProvider);
+    _observeStore(vault.ready ? vault.store : null);
+    final idx = vault.index,
         colors = Theme.of(context).colorScheme,
         motion = ref.watch(settingsControllerProvider).motionPreference,
         now = DateTime.now();
@@ -214,9 +247,14 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
         title: const Text('Лог жизни'),
         actions: [
           IconButton(
+            tooltip: 'Экспорт CSV',
+            icon: const Icon(Icons.download_outlined),
+            onPressed: filtered.isEmpty || _settingsStore == null ? null : () => _export(filtered, shown.length),
+          ),
+          IconButton(
             tooltip: 'Исключения и настройки',
             icon: const Icon(Icons.tune),
-            onPressed: _settings,
+            onPressed: _settingsStore == null ? null : _settings,
           ),
         ],
       ),
@@ -268,6 +306,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                   ),
                   const SizedBox(height: 8),
                   SearchBar(
+                    key: ValueKey(_settingsStore),
                     leading: const Icon(Icons.search),
                     hintText: 'Поиск событий',
                     onChanged: (x) => setState(() => query = x),
