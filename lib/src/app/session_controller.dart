@@ -255,7 +255,7 @@ class SessionController extends ChangeNotifier {
   Future<void> _validateRemote(WebDavCredentials credentials) async {
     final client = WebDavClient(credentials);
     try {
-      await client.listTree();
+      await client.probeVaultAccess();
     } finally {
       client.close();
     }

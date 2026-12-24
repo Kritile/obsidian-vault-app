@@ -244,6 +244,13 @@ class WebDavClient {
     }
   }
 
+  /// Confirm both the selected collection and the right to list its children.
+  /// The actual sync will traverse the tree once, not once for validation and again for sync.
+  Future<void> probeVaultAccess() async {
+    await probeRoot();
+    await _listDirectory('');
+  }
+
   /// Releases the temporary HTTP client after a connection check.
   void close() => _dio.close(force: true);
 
