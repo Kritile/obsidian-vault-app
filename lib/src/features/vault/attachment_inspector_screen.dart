@@ -9,8 +9,9 @@ import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/vault/vault_models.dart';
 
 class AttachmentInspectorScreen extends ConsumerStatefulWidget {
-  const AttachmentInspectorScreen({required this.file,this.saveCopy,super.key});
+  const AttachmentInspectorScreen({required this.file,this.saveCopy,this.expectedStore,super.key});
   final VaultDocument file;
+  final EncryptedObjectStore? expectedStore;
   final Future<String?> Function(String name,Uint8List bytes)? saveCopy;
   @override
   ConsumerState<AttachmentInspectorScreen> createState()=>_AttachmentInspectorScreenState();
@@ -25,7 +26,7 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
   static const _copyLimit=32*1024*1024;
   EncryptedObjectStore? _store;
   int? _size;
-  bool _loadingMetadata=false,_reading=false,_truncated=false,_available=true,_exporting=false;
+  bool _loadingMetadata=false,_reading=false,_truncated=false,_available=true,_exporting=false,_copyInProgress=false;
   String? _text,_error;
   Uint8List? _image;
 
@@ -43,10 +44,10 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
   void initState(){
     super.initState();
     final vault=ref.read(vaultControllerProvider);
-    _store=vault.ready?vault.store:null;
+    _store=widget.expectedStore??(vault.ready?vault.store:null);
     if(!widget.file.metadataOnly&&!widget.file.remoteOnly){
       _size=widget.file.bytes.length;
-    }else if(_store!=null){
+    }else if(_current()){
       _loadingMetadata=true;
       _loadMetadata();
     }
@@ -87,6 +88,7 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
         ],
       ));
       if(confirmed!=true||!_current())return;
+      setState(()=>_copyInProgress=true);
       final file=await ref.read(vaultControllerProvider).read(widget.file.path);
       if(!_current())return;
       if(file==null||file.path!=widget.file.path||file.metadataOnly||file.remoteOnly||file.bytes.isEmpty){
@@ -106,7 +108,7 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
     }catch(_){
       if(_current())setState(()=>_error='Не удалось сохранить копию. Исходный файл не изменён.');
     }finally{
-      if(_current())setState(()=>_exporting=false);
+      if(_current())setState((){_exporting=false;_copyInProgress=false;});
     }
   }
 
@@ -171,7 +173,7 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
         Text('Размер: ${_formatSize(_size)}'),
         Text('Изменён: ${widget.file.modifiedAt.toLocal().toIso8601String().replaceFirst('T',' ').split('.').first}'),
         const SizedBox(height:16),
-        if(_loadingMetadata||_reading||_exporting)const LinearProgressIndicator(),
+        if(_loadingMetadata||_reading||_copyInProgress)const LinearProgressIndicator(),
         if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
         if(limit==null)const Text('Встроенный просмотр этого формата не поддерживается.'),
         if(limit!=null&&_size==null&&!_loadingMetadata)const Text('Размер неизвестен, предпросмотр недоступен.'),

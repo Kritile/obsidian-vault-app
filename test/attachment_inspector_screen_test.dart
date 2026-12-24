@@ -22,6 +22,19 @@ class _LocalVault extends VaultController {
 }
 
 void main(){
+  testWidgets('a stale card cannot open metadata or preview in a replacement store',(tester)async{
+    final oldStore=EncryptedObjectStore(),vault=_LocalVault()..ready=true..store=EncryptedObjectStore();
+    final file=VaultDocument(path:'Files/old.pdf',bytes:Uint8List.fromList([1,2]),modifiedAt:DateTime(2026));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+    ],child:MaterialApp(home:AttachmentInspectorScreen(file:file,expectedStore:oldStore))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Хранилище изменилось'),findsOneWidget);
+    expect(find.text('Files/old.pdf'),findsNothing);
+    expect(vault.reads,isEmpty);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('approved copy passes exact local bytes to the chosen destination',(tester)async{
     final vault=_LocalVault()..ready=true..store=EncryptedObjectStore();
     final bytes=Uint8List.fromList([0,1,2,255]);
