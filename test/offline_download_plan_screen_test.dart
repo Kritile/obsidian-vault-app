@@ -9,6 +9,7 @@ import 'package:pavel_vault/src/app/settings_controller.dart';
 import 'package:pavel_vault/src/app/sync_controller.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/crypto/credential_store.dart';
+import 'package:pavel_vault/src/core/cache/storage_models.dart';
 import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/sync/attachment_policy.dart';
 import 'package:pavel_vault/src/core/sync/webdav_profile.dart';
