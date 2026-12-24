@@ -91,4 +91,21 @@ void main() {
     expect(entries.single.size, 15);
     expect(entries.single.sizeKnown, isTrue);
   });
+
+  test('empty or non-WebDAV 207 bodies cannot masquerade as an empty vault', () async {
+    for (final body in ['', '<html/>']) {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        await request.drain<void>();
+        request.response.statusCode = 207;
+        request.response.write(body);
+        await request.response.close();
+      });
+      final client = WebDavClient(WebDavCredentials(
+          baseUrl: Uri.parse('http://127.0.0.1:${server.port}/vault/'),
+          username: 'test-user', password: 'test-secret'));
+      await expectLater(client.listTree(), throwsA(isA<FormatException>()));
+    }
+  });
 }
