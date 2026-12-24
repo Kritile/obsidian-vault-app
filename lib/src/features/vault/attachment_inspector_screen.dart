@@ -101,7 +101,7 @@ class _AttachmentInspectorScreenState extends ConsumerState<AttachmentInspectorS
       final name=cleaned.isEmpty?'vellum-file':cleaned;
       final saved=await (widget.saveCopy?.call(name,file.bytes)??FilePicker.platform.saveFile(
         dialogTitle:'Сохранить локальную копию',fileName:name,bytes:file.bytes));
-      if(!_current()||saved==null)return;
+      if(!mounted||!_current()||saved==null)return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Копия сохранена')));
     }catch(_){
       if(_current())setState(()=>_error='Не удалось сохранить копию. Исходный файл не изменён.');
