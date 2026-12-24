@@ -362,6 +362,10 @@ class SyncController extends ChangeNotifier {
     }
   }
 
+  Future<void> moveEditedNote(String from,String to,{
+    required String expectedHash,required EncryptedObjectStore expectedStore,
+  }) => moveNote(from,to);
+
   Future<void> moveNote(String from, String to) async {
     _beginOperation();
     try {
@@ -386,6 +390,10 @@ class SyncController extends ChangeNotifier {
       _endOperation();
     }
   }
+
+  Future<void> deleteEditedNote(String path,{
+    required String expectedHash,required EncryptedObjectStore expectedStore,
+  }) => deleteNote(path);
 
   Future<void> deleteNote(String path) async {
     _beginOperation();
