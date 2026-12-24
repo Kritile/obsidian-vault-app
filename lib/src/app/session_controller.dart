@@ -307,6 +307,10 @@ class SessionController extends ChangeNotifier {
     if (error != null) throw StateError(error!);
   }
 
+  Future<void> clearInactiveOfflineCaches({
+    required String? expectedProfileId, required EncryptedObjectStore expectedStore,
+  }) => _settings.clearInactiveVaultCaches();
+
   Future<void> deleteWebDavProfile(
     String id, {
     required bool deleteCache,
