@@ -408,6 +408,79 @@ String appendCareJournal(
   return lines.join(source.contains('\r\n') ? '\r\n' : '\n');
 }
 
+
+/// Suggest a merge only when both sides strictly append care-table rows to
+/// the same baseline. Any prior-row, header, footer or formatting edit leaves
+/// the conflict for the user. No writes or automatic resolution occur here.
+String? suggestAppendOnlyCareMerge(String base, String local, String remote) {
+  final newline = _careNewline(base);
+  if (newline == null || _careNewline(local) != newline ||
+      _careNewline(remote) != newline) return null;
+  final b = _careTable(base, newline);
+  final l = _careTable(local, newline);
+  final r = _careTable(remote, newline);
+  if (b == null || l == null || r == null ||
+      !_sameLines(b.prefix, l.prefix) || !_sameLines(b.prefix, r.prefix) ||
+      !_sameLines(b.tail, l.tail) || !_sameLines(b.tail, r.tail) ||
+      l.rows.length < b.rows.length || r.rows.length < b.rows.length ||
+      !_sameLines(b.rows, l.rows.take(b.rows.length).toList()) ||
+      !_sameLines(b.rows, r.rows.take(b.rows.length).toList())) {
+    return null;
+  }
+  final localAdded = l.rows.skip(b.rows.length).toList();
+  final remoteAdded = r.rows.skip(b.rows.length).toList();
+  if (![...localAdded, ...remoteAdded].every(_validAddedCareRow)) return null;
+  final mergedRows = [...b.rows, ...remoteAdded];
+  final known = <String, int>{};
+  for (final row in remoteAdded) { known[row] = (known[row] ?? 0) + 1; }
+  final seen = <String, int>{};
+  for (final row in localAdded) {
+    final count = seen.update(row, (value) => value + 1, ifAbsent: () => 1);
+    // Exact duplicated additions are shared, but intentional multiplicity
+    // within either branch is preserved.
+    if (count > (known[row] ?? 0)) mergedRows.add(row);
+  }
+  return [...b.prefix, ...mergedRows, ...b.tail].join(newline);
+}
+
+String? _careNewline(String source) {
+  if (!source.contains('\r')) return '\n';
+  final remainder = source.replaceAll('\r\n', '');
+  if (remainder.contains('\r') || remainder.contains('\n')) return null;
+  return '\r\n';
+}
+
+({List<String> prefix, List<String> rows, List<String> tail})? _careTable(
+  String source, String newline,
+) {
+  final lines = source.split(newline);
+  final start = _journalStart(lines);
+  if (start < 0) return null;
+  final rowStart = start + 2;
+  var end = rowStart;
+  while (end < lines.length && lifeTableCells(lines[end])?.length == 5) { end++; }
+  return (prefix: lines.sublist(0, rowStart), rows: lines.sublist(rowStart, end), tail: lines.sublist(end));
+}
+
+bool _sameLines(List<String> first, List<String> second) {
+  if (first.length != second.length) return false;
+  for (var index = 0; index < first.length; index++) {
+    if (first[index] != second[index]) return false;
+  }
+  return true;
+}
+
+bool _validAddedCareRow(String line) {
+  final cells = lifeTableCells(line);
+  if (cells == null || cells.length != 5 ||
+      _date(_unescape(cells[0])) == null || _unescape(cells[2]).trim().isEmpty) return false;
+  final target = _unescape(cells[1]);
+  final match = RegExp(r'\[\[([^\]]+)\]\]').firstMatch(target);
+  final path = match?[1]?.split('|').first;
+  return path != null && path.startsWith('Areas/Паукообразные/Животные/') &&
+      !path.split('/').contains('..');
+}
+
 List<LifeEvent> lifeHistory(
   Iterable<ParsedNote> notes, {
   Iterable<String> excluded = const [],
