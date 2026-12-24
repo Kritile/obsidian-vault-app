@@ -779,12 +779,32 @@ class _LifeCaptureEditorState extends State<_LifeCaptureEditor> {
   Future<void> _pickDate()async{
     final day=await showDatePicker(context:context,firstDate:DateTime(2000),lastDate:DateTime.now(),initialDate:_at);
     if(mounted&&day!=null){
-      setState(()=>_at=DateTime(day.year,day.month,day.day,_at.hour,_at.minute));
+      setState((){_at=DateTime(day.year,day.month,day.day,_at.hour,_at.minute);_error=null;});
     }
+  }
+
+  Future<void> _pickTime()async{
+    final time=await showTimePicker(
+      context:context,
+      initialTime:TimeOfDay.fromDateTime(_at),
+      initialEntryMode:TimePickerEntryMode.input,
+      builder:(context,child)=>MediaQuery(
+        data:MediaQuery.of(context).copyWith(alwaysUse24HourFormat:true),
+        child:child??const SizedBox.shrink(),
+      ),
+    );
+    if(mounted&&time!=null)setState(() {
+      _at=DateTime(_at.year,_at.month,_at.day,time.hour,time.minute);
+      _error=null;
+    });
   }
 
   Future<void> _save()async{
     if(_saving||!_form.currentState!.validate())return;
+    if(widget.event&&_at.isAfter(DateTime.now())){
+      setState(()=>_error='Время события не может быть в будущем');
+      return;
+    }
     setState((){_saving=true;_error=null;});
     try{
       await widget.save(_title.text,_body.text,_at);
@@ -804,7 +824,25 @@ class _LifeCaptureEditorState extends State<_LifeCaptureEditor> {
         TextFormField(controller:_title,enabled:!_saving,decoration:const InputDecoration(labelText:'Название'),
           validator:(t)=>t==null||t.trim().isEmpty?'Введите название':null),
         const SizedBox(height:8),
-        if(widget.event)OutlinedButton.icon(onPressed:_saving?null:_pickDate,icon:const Icon(Icons.calendar_today),label:Text(lifeLocalTime(_at))),
+        if(widget.event)...[
+          Align(alignment:Alignment.centerLeft,child:Text('Когда произошло',
+            style:Theme.of(context).textTheme.labelLarge)),
+          Wrap(spacing:6,runSpacing:4,children:[
+            OutlinedButton.icon(
+              key:const ValueKey('life-event-date'),
+              onPressed:_saving?null:_pickDate,icon:const Icon(Icons.calendar_today),
+              label:Text(lifeDay(_at))),
+            OutlinedButton.icon(
+              key:const ValueKey('life-event-time'),
+              onPressed:_saving?null:_pickTime,icon:const Icon(Icons.schedule),
+              label:Text(lifeLocalTime(_at).substring(11))),
+            TextButton(
+              key:const ValueKey('life-event-now'),
+              onPressed:_saving?null:()=>setState((){_at=DateTime.now();_error=null;}),
+              child:const Text('Сейчас')),
+          ]),
+          const SizedBox(height:8),
+        ],
         TextField(controller:_body,enabled:!_saving,maxLines:5,decoration:const InputDecoration(labelText:'Подробности')),
         if(_error!=null)...[
           const SizedBox(height:8),
