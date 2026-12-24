@@ -77,10 +77,10 @@ class PavelVaultApp extends ConsumerWidget {
       },
       home: !session.initialized
           ? const _LoadingScreen()
-          : session.webDav == null
-          ? const ConnectScreen()
           : session.locked
           ? const AppLockScreen()
+          : session.webDav == null
+          ? const ConnectScreen()
           : const AppShell(),
     );
   }

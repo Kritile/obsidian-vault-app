@@ -51,6 +51,8 @@ class SessionController extends ChangeNotifier {
   bool initialized = false;
   bool busy = false;
   bool locked = false;
+  bool _hasConfiguredPin = false;
+  bool get hasConfiguredPin => _hasConfiguredPin;
   String? error;
   Duration autoLockDelay = const Duration(minutes: 5);
   List<WebDavProfile> webDavProfiles = const [];
@@ -65,7 +67,8 @@ class SessionController extends ChangeNotifier {
     try {
       await _settings.initialize();
       autoLockDelay = await _credentials.readAutoLockDelay();
-      locked = await _credentials.hasPin;
+      _hasConfiguredPin = await _credentials.hasPin;
+      locked = _hasConfiguredPin;
       webDavProfiles = await _credentials.readProfiles();
       activeProfileId = await _credentials.readActiveProfileId();
       final active = activeProfile ?? webDavProfiles.firstOrNull;
@@ -103,12 +106,17 @@ class SessionController extends ChangeNotifier {
     AttachmentOfflineMode offlineMode = AttachmentOfflineMode.full,
   }) async {
     await _run('Проверка подключения WebDAV', () async {
+      if (locked) throw StateError('Сначала разблокируйте Vellum');
+      final existingPin = await _credentials.hasPin;
+      if (!existingPin && !RegExp(r'^\d{4,}$').hasMatch(pin)) {
+        throw const FormatException('PIN должен содержать не менее 4 цифр');
+      }
       final credentials = WebDavCredentials(
         baseUrl: url,
         username: username,
         password: password,
       );
-      await WebDavClient(credentials).listTree();
+      await _validateRemote(credentials);
       final profile = WebDavProfile(
         id: 'profile-${DateTime.now().microsecondsSinceEpoch}',
         name: url.host,
@@ -116,9 +124,10 @@ class SessionController extends ChangeNotifier {
         username: username,
         password: password,
       );
+      if (!existingPin) await _credentials.savePin(pin);
+      _hasConfiguredPin = true;
       await _credentials.saveProfile(profile);
       await _credentials.setActiveProfile(profile.id);
-      await _credentials.savePin(pin);
       webDavProfiles = [...webDavProfiles, profile];
       await _activateProfile(profile);
       await _sync.setAttachmentPolicy(AttachmentPolicy(mode: offlineMode));
@@ -136,6 +145,7 @@ class SessionController extends ChangeNotifier {
     bool activate = false,
     AttachmentOfflineMode offlineMode = AttachmentOfflineMode.full,
   }) async {
+    if (locked) throw StateError('Сначала разблокируйте Vellum');
     if (activate && activeProfileId != null && activeProfileId != id) {
       await _sync.synchronize();
       _throwIfSyncFailed();
@@ -152,7 +162,7 @@ class SessionController extends ChangeNotifier {
           ?.lastSyncAt,
     );
     await _run('Проверка WebDAV-профиля', () async {
-      await WebDavClient(profile.credentials).listTree();
+      await _validateRemote(profile.credentials);
       await _credentials.saveProfile(profile);
       webDavProfiles = [
         ...webDavProfiles.where((item) => item.id != profile.id),
@@ -178,6 +188,15 @@ class SessionController extends ChangeNotifier {
     if (error != null) throw StateError(error!);
     if (activeProfileId == profile.id) await _sync.synchronize();
     return profile;
+  }
+
+  Future<void> _validateRemote(WebDavCredentials credentials) async {
+    final client = WebDavClient(credentials);
+    try {
+      await client.listTree();
+    } finally {
+      client.close();
+    }
   }
 
   Future<void> switchWebDavProfile(String id, {bool syncCurrent = true}) async {
