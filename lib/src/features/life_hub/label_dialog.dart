@@ -64,11 +64,14 @@ String _uri(WidgetRef ref, String vault, ParsedNote n) {
   return lifeUri(vault, count > 1 ? n.document.path : basename);
 }
 
+typedef LabelPdfExport = Future<String?> Function(List<ParsedNote> notes,List<String> uris,bool Function() isCurrent);
+
 Future<void> showLabels(
   BuildContext context,
   WidgetRef ref,
-  List<ParsedNote> notes,
-) async {
+  List<ParsedNote> notes, {
+  LabelPdfExport? pdfExport,
+}) async {
   if (notes.isEmpty) return;
   final profile = ref.read(sessionControllerProvider).activeProfile;
   final segments = profile?.baseUrl.pathSegments
