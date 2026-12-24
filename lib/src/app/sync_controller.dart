@@ -34,6 +34,7 @@ class SyncController extends ChangeNotifier {
   final VaultController _vault;
   final SyncEngineFactory _engineFactory;
   SyncEngine? _engine;
+  bool _disposed = false;
   Timer? _noticeTimer;
   Timer? _retryTimer;
 
@@ -55,6 +56,7 @@ class SyncController extends ChangeNotifier {
   Future<void> Function(DateTime value)? onSynchronized;
 
   void configure(WebDavProfile? profile) {
+    if (_disposed) throw StateError('SyncController is disposed');
     if (_engine != null) {
       throw StateError('Закройте текущий SyncEngine перед перенастройкой');
     }
@@ -74,11 +76,14 @@ class SyncController extends ChangeNotifier {
         operationNoticeInProgress = false;
       }
     } else {
-      final engine = _engineFactory(profile, (value) {
+      late final SyncEngine engine;
+      engine = _engineFactory(profile, (value) {
+        if (_disposed || !identical(_engine, engine)) return;
         progress = value;
         notifyListeners();
       });
       engine.onQueueChanged = (entries) {
+        if (_disposed || !identical(_engine, engine)) return;
         queue = entries;
         notifyListeners();
       };
@@ -153,6 +158,7 @@ class SyncController extends ChangeNotifier {
     try {
       await _run('Синхронизация', () async {
         final result = await engine.synchronize();
+        if (_disposed || !identical(_engine, engine)) return;
         final unresolved = <SyncConflict>[];
         for (final conflict in result.conflicts) {
           if (conflict.path != ReportLayoutConfig.path) {
@@ -183,6 +189,7 @@ class SyncController extends ChangeNotifier {
             unresolved.add(conflict);
           }
         }
+        if (_disposed || !identical(_engine, engine)) return;
         conflicts = unresolved;
         syncMessage =
             'Загружено: ${result.downloaded} · отправлено: ${result.uploaded}'
@@ -212,6 +219,7 @@ class SyncController extends ChangeNotifier {
         resolution,
         merged: merged == null ? null : _vault.parser.encode(merged),
       );
+      if (_disposed || !identical(_engine, engine)) return;
       conflicts = conflicts
           .where((item) => item.path != conflict.path)
           .toList(growable: false);
@@ -438,6 +446,7 @@ class SyncController extends ChangeNotifier {
   }
 
   void _beginOperation() {
+    if (_disposed) throw StateError('SyncController is disposed');
     _pendingOperations++;
     notifyListeners();
   }
@@ -452,6 +461,7 @@ class SyncController extends ChangeNotifier {
     bool isError = false,
     bool inProgress = false,
   }) {
+    if (_disposed) return;
     _noticeTimer?.cancel();
     operationNotice = message;
     operationNoticeIsError = isError;
@@ -465,10 +475,21 @@ class SyncController extends ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
   void dispose() {
+    _disposed = true;
     _noticeTimer?.cancel();
     _retryTimer?.cancel();
-    unawaited(_engine?.close());
+    onVaultChanged = null;
+    onSynchronized = null;
+    final engine = _engine;
+    _engine = null;
+    engine?.onQueueChanged = null;
+    unawaited(engine?.close());
     super.dispose();
   }
 }
