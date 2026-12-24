@@ -273,21 +273,35 @@ class EncryptedCachedRepository
   }
 
   @override
-  Future<void> move(String from, String to, {String? expectedEtag}) async {
-    final document = await read(from);
-    if (document == null) throw StateError('File does not exist: $from');
-    if (expectedEtag != null && document.etag != expectedEtag) {
-      throw StateError('Local revision changed for $from');
+  Future<void> move(String from, String to, {String? expectedEtag, String? expectedContentHash}) {
+    if (from == to || !_isVaultObject(from) || !_isVaultObject(to)) {
+      return Future<void>.error(ArgumentError('Invalid move paths'));
     }
-    await write(
-      VaultDocument(
-        path: to,
-        bytes: document.bytes,
-        modifiedAt: DateTime.now().toUtc(),
-        etag: document.etag,
-      ),
-    );
-    await delete(from);
+    // Reserve both paths in a deterministic order, so overlapping moves and
+    // writes cannot erase a newly edited source or replace a new destination.
+    final first = from.compareTo(to) < 0 ? from : to;
+    final second = first == from ? to : from;
+    return _serializeWrite(first, () => _serializeWrite(second, () async {
+      final document = await _read(from, saveHash: false);
+      if (document == null) throw StateError('File does not exist: $from');
+      if (expectedEtag != null && document.etag != expectedEtag) {
+        throw StateError('Local revision changed for $from');
+      }
+      if (expectedContentHash != null &&
+          base64UrlEncode((await _sha256.hash(document.bytes)).bytes) != expectedContentHash) {
+        throw StateError('Local revision changed for $from');
+      }
+      if (_manifest.containsKey(to) || await _read(to, saveHash: false) != null) {
+        throw StateError('File already exists: $to');
+      }
+      // If persistence fails after creation, leave both versions rather than
+      // deleting the last copy of the note.
+      await _writeNow(VaultDocument(
+        path: to, bytes: document.bytes,
+        modifiedAt: DateTime.now().toUtc(), etag: document.etag,
+      ));
+      await _deleteNow(from);
+    }));
   }
 
   @override

@@ -127,45 +127,58 @@ class VaultController extends ChangeNotifier {
     if (identical(cache, repository)) await refreshIndex();
   }
 
-  Future<List<String>> moveNote(String from, String to) async {
-    if (!to.toLowerCase().endsWith('.md')) {
-      to = '$to.md';
+  Future<List<String>> moveNote(String from, String to, {
+    String? expectedHash, EncryptedObjectStore? expectedStore,
+  }) async {
+    if (expectedStore != null && !identical(store, expectedStore)) {
+      throw StateError('Хранилище было переключено');
     }
-    if (await cache.read(to) != null) {
-      throw StateError('Файл уже существует: $to');
-    }
+    if (!to.toLowerCase().endsWith('.md')) to = '$to.md';
+    final repository = cache;
+    // Freeze the link resolution context before the old path disappears.
+    final before = VaultIndex(parser, workCodec)..rebuild([...documents]);
     final changed = <String>[];
-    await cache.beginBatch();
+    await repository.beginBatch();
     try {
-      final notes = [...index.notes];
-      await cache.move(from, to);
+      if (!identical(cache, repository)) throw StateError('Хранилище было переключено');
+      await repository.move(from, to, expectedContentHash: expectedHash);
       changed.add(to);
-      for (final note in notes.where((item) => item.document.path != from)) {
-        final rewritten = _rewriteLinks(note, from, to);
-        if (rewritten == note.document.text) continue;
-        await cache.write(
-          VaultDocument(
-            path: note.document.path,
-            bytes: parser.encode(rewritten),
-            modifiedAt: DateTime.now().toUtc(),
-            etag: note.document.etag,
-          ),
-        );
-        changed.add(note.document.path);
+      for (final snapshot in before.notes.where((item) => item.document.path != from)) {
+        // Never construct a replacement from the stale in-memory index.
+        // Another editor may have saved a new paragraph since indexing.
+        for (var attempt = 0; attempt < 2; attempt++) {
+          final current = await repository.read(snapshot.document.path);
+          if (current == null || current.contentHash == null) break;
+          final note = parser.parse(current);
+          final rewritten = _rewriteLinks(note, from, to, before);
+          if (rewritten == current.text) break;
+          final replaced = await repository.replaceIfUnchanged(
+            VaultDocument(path: current.path, bytes: parser.encode(rewritten),
+              modifiedAt: DateTime.now().toUtc(), etag: current.etag),
+            current.contentHash,
+          );
+          if (replaced) {
+            changed.add(current.path);
+            break;
+          }
+          if (attempt == 1) {
+            AppLog.warning('Editor', 'Ссылка не изменена: заметка редактируется');
+          }
+        }
       }
     } finally {
-      await cache.endBatch();
+      await repository.endBatch();
     }
-    await refreshIndex();
+    if (identical(cache, repository)) await refreshIndex();
     return changed;
   }
 
-  String _rewriteLinks(ParsedNote source, String from, String to) =>
+  String _rewriteLinks(ParsedNote source, String from, String to, VaultIndex before) =>
       transformOutsideMarkdownCode(source.document.text, (prose) {
         var text = prose.replaceAllMapped(
           RegExp(r'(!?\[\[)([^\]|#]+)(#[^\]|]+)?(\|[^\]]+)?(\]\])'),
           (match) {
-            final resolved = index.resolveLink(
+            final resolved = before.resolveLink(
               match.group(2)!,
               fromPath: source.document.path,
             );
@@ -179,7 +192,7 @@ class VaultController extends ChangeNotifier {
           (match) {
             final raw = match.group(2)!;
             if (Uri.tryParse(raw)?.hasScheme ?? false) return match.group(0)!;
-            final resolved = index.resolveLink(raw, fromPath: source.document.path);
+            final resolved = before.resolveLink(raw, fromPath: source.document.path);
             if (resolved?.document.path != from) return match.group(0)!;
             return '${match.group(1)}$to${match.group(3) ?? ''}${match.group(4)}';
           },
