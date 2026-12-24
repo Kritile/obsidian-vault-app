@@ -69,7 +69,24 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
-      - run: flutter test
+      - name: Test CI utilities
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+      - run: flutter test --coverage
+      - name: Record and enforce application line coverage floors
+        run: |
+          result=0
+          python3 scripts/coverage_summary.py coverage/lcov.info --output coverage/summary.md --min-total 65 --min-core 80 || result=$?
+          if [ -f coverage/summary.md ]; then cat coverage/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('coverage/summary.md') != ''
+        with:
+          name: flutter-release-coverage
+          path: |
+            coverage/lcov.info
+            coverage/summary.md
+          if-no-files-found: error
+          retention-days: 14
       - name: Verify injected public build metadata
         run: flutter test --dart-define=VELLUM_RELEASE_TAG=${{ steps.version.outputs.tag }} --dart-define=VELLUM_SOURCE_SHA=${{ steps.version.outputs.commit }} test/core/build_identity_test.dart
 

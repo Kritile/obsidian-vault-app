@@ -527,7 +527,8 @@ List<LifeEvent> lifeHistory(
   Iterable<String> excluded = const [],
 }) {
   final snapshot=notes.toList(growable:false);
-  final paths=snapshot.map((note)=>note.document.path).toSet();
+  final notesByPath={for(final note in snapshot)note.document.path:note};
+  final arachnids=lifeSections.firstWhere((section)=>section.key=='arachnids');
   final specimens=<String,List<String>>{};
   for(final note in snapshot){
     final identity=collectionLabelIdentity(note);
@@ -584,17 +585,24 @@ List<LifeEvent> lifeHistory(
     if (p == careJournalPath) {
       for(final entry in readCareJournal(n.document.text)){
         if(lifeExcluded(entry.path,excluded))continue;
-        final matches=specimens[entry.targetId];
-        if(!paths.contains(entry.path)&&matches?.length==1){
-          final resolved=matches!.single;
+        final exact=notesByPath[entry.path];
+        final identity=exact==null?null:collectionLabelIdentity(exact);
+        final recorded=entry.targetId;
+        final mismatch=recorded!=null&&exact!=null&&(!arachnids.includes(exact)||
+          (identity!=null&&(identity.collection!='arachnids'||identity.id!=recorded)));
+        final matches=specimens[recorded];
+        String? resolved;
+        if((exact==null||mismatch)&&matches?.length==1){
+          resolved=matches!.single;
           if(lifeExcluded(resolved,excluded))continue;
-          // Only a missing exact path with a unique, explicitly stored ID is
-          // recoverable. Preserve the journal record and never rewrite it.
-          out.add(LifeEvent(type:entry.type,title:entry.title,path:resolved,date:entry.date,
-            hasTime:entry.hasTime,detail:entry.detail,recordPath:entry.recordPath,targetId:entry.targetId));
-        }else{
-          out.add(entry);
+        }else if(mismatch){
+          // This path is demonstrably a different object. Keep the historical
+          // row accessible via its actual journal instead of crediting it to
+          // the replacement specimen or guessing between duplicate IDs.
+          resolved=careJournalPath;
         }
+        out.add(resolved==null?entry:LifeEvent(type:entry.type,title:entry.title,path:resolved,date:entry.date,
+          hasTime:entry.hasTime,detail:entry.detail,recordPath:entry.recordPath,targetId:recorded));
       }
       continue;
     }
