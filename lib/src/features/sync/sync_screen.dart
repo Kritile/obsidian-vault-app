@@ -13,6 +13,25 @@ class SyncScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.watch(syncControllerProvider);
+    if (ref.watch(sessionControllerProvider).localWorkspaceActive) {
+      return const PageScaffold(
+        title: 'Синхронизация',
+        subtitle: 'Офлайн-режим',
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: Card(
+            child: ListTile(
+              leading: Icon(Icons.folder_outlined),
+              title: Text('Локальное хранилище'),
+              subtitle: Text(
+                'WebDAV отключён. Заметки остаются на устройстве. '
+                'В настройках можно экспортировать ZIP или переключиться на отдельное облачное хранилище.',
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return PageScaffold(
       title: 'Синхронизация',
       subtitle: controller.activeProfile?.baseUrl.host,

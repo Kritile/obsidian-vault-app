@@ -50,7 +50,7 @@ void main() {
     expect(session.webDavProfiles,isEmpty);
   });
 
-  testWidgets('existing local workspace opens the app shell and disables WebDAV sync', (tester) async {
+  testWidgets('existing local workspace opens the app shell', (tester) async {
     final vault=VaultController();
     final credentials=CredentialStore();
     final settings=SettingsController(credentials,vault);
@@ -67,6 +67,16 @@ void main() {
     await tester.pump();
     expect(find.byType(AppShell),findsOneWidget);
     expect(find.byType(ConnectScreen),findsNothing);
+  });
+
+  testWidgets('standalone sync screen explains that WebDAV is disabled', (tester) async {
+    final vault=VaultController();
+    final credentials=CredentialStore();
+    final settings=SettingsController(credentials,vault);
+    final sync=SyncController(vault);
+    final session=LocalSession(vault,credentials,settings,sync)
+      ..initialized=true
+      ..activeProfileId=localWorkspaceId;
     await tester.pumpWidget(ProviderScope(overrides:[
       sessionControllerProvider.overrideWith((ref)=>session),
       syncControllerProvider.overrideWith((ref)=>sync),

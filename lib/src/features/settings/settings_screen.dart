@@ -54,6 +54,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         children: [
           _Header(icon: Icons.cloud_outlined, title: 'WebDAV-хранилища'),
           const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: Icon(session.localWorkspaceActive ? Icons.folder_special : Icons.folder_outlined),
+              title: const Text('Локальное хранилище'),
+              subtitle: Text(session.localWorkspaceActive
+                  ? 'Активно · заметки только на устройстве'
+                  : 'Отдельные локальные заметки без автоматического слияния с облаком'),
+              trailing: session.localWorkspaceActive ? const Chip(label: Text('Активно')) : const Icon(Icons.chevron_right),
+              onTap: session.localWorkspaceActive || session.busy || sync.busy
+                  ? null : _switchToLocal,
+            ),
+          ),
           ...session.webDavProfiles.map(
             (profile) => _ProfileCard(
               profile: profile,
@@ -153,7 +165,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ? null : _exportPortableNotes,
             ),
           ),
-          _OfflinePolicyCard(),
+          if (!session.localWorkspaceActive) _OfflinePolicyCard(),
           FutureBuilder<StorageUsage>(
             key: ValueKey(_usageRevision),
             future: _usageFuture,
@@ -170,7 +182,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 'Несинхронизированные данные неактивных профилей будут удалены.',
                 settings.clearInactiveVaultCaches,
               ),
-              onClearCurrent: _clearCurrent,
+              onClearCurrent: session.localWorkspaceActive ? null : _clearCurrent,
             ),
           ),
           Card(
@@ -197,7 +209,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ),
-          Card(
+          if (!session.localWorkspaceActive) Card(
             child: ListTile(
               leading: const Icon(Icons.cloud_download_outlined),
               title: const Text('Восстановить кеш с WebDAV'),
@@ -344,6 +356,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  Future<void> _switchToLocal() async {
+    final controller = ref.read(sessionControllerProvider);
+    final sync = ref.read(syncControllerProvider);
+    try {
+      await controller.startLocalWorkspace(pin: '');
+    } catch (error) {
+      if (!mounted) return;
+      if (controller.webDav == null || (sync.error == null && sync.conflicts.isEmpty)) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+        return;
+      }
+      final force = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Не удалось синхронизировать'),
+          content: const Text(
+            'Можно открыть отдельное локальное хранилище. '
+            'Несинхронизированные данные WebDAV останутся в прежнем кеше.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Остаться')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Переключить без синхронизации')),
+          ],
+        ),
+      );
+      if (force == true && mounted) {
+        try {
+          await controller.startLocalWorkspace(pin: '', syncCurrent: false);
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+          }
+        }
+      }
+    }
+    _refreshUsage();
+  }
+
   Future<void> _switch(WebDavProfile profile) async {
     final controller = ref.read(sessionControllerProvider);
     try {
@@ -444,6 +494,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _clearCurrent() async {
+    if (ref.read(sessionControllerProvider).localWorkspaceActive) return;
     final synced = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -644,7 +695,7 @@ class _StorageCard extends StatelessWidget {
   final bool loading;
   final VoidCallback onClearImages;
   final VoidCallback onClearInactive;
-  final VoidCallback onClearCurrent;
+  final VoidCallback? onClearCurrent;
   @override
   Widget build(BuildContext context) => Card(
     child: Padding(
@@ -704,7 +755,7 @@ class _UsageRow extends StatelessWidget {
   });
   final String label;
   final int bytes;
-  final VoidCallback onClear;
+  final VoidCallback? onClear;
   @override
   Widget build(BuildContext context) => ListTile(
     contentPadding: EdgeInsets.zero,

@@ -101,6 +101,25 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
     );
   }
 
+  Future<void> _startLocal() async {
+    final controller = ref.read(sessionControllerProvider);
+    if (_probing || controller.busy) return;
+    if (!controller.hasConfiguredPin && !RegExp(r'^\d{4,}$').hasMatch(_pin.text)) {
+      setState(() => _validationError = 'PIN должен содержать не менее 4 цифр');
+      return;
+    }
+    setState(() {
+      _connectAttempted = true;
+      _validationError = null;
+      _probeResult = null;
+    });
+    try {
+      await controller.startLocalWorkspace(pin: _pin.text);
+    } catch (error) {
+      if (mounted) setState(() => _validationError = error.toString());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = ref.watch(sessionControllerProvider);
@@ -244,6 +263,17 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                             ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
                             : const Icon(Icons.link),
                         label: const Text('Проверить и подключить'),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: busy ? null : _startLocal,
+                        icon: const Icon(Icons.folder_outlined),
+                        label: const Text('Работать локально'),
+                      ),
+                      const Text(
+                        'Отдельное зашифрованное хранилище без облака. '
+                        'Его заметки не сливаются автоматически с WebDAV.',
+                        textAlign: TextAlign.center,
                       ),
                     ],
                   ),
