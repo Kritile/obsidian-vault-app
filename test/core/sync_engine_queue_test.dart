@@ -14,6 +14,22 @@ import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 
 void main() {
+  test('full download does not overwrite edit arriving immediately before local write', () async {
+    final local = _DownloadRaceVault();
+    final remote = _FakeWebDav()..put('note.md','base');
+    final engine = SyncEngine(local: local, store: _MemoryStore(), remote: remote);
+    await engine.synchronize();
+    remote.put('note.md','remote revision');
+    local.raceNextWrite = true;
+    final result = await engine.synchronize();
+    expect((await local.read('note.md'))?.text,'new local edit');
+    expect(result.downloaded,0);
+    expect(result.conflicts.single.local,utf8.encode('new local edit'));
+    expect(result.conflicts.single.remote,utf8.encode('remote revision'));
+    expect(result.conflicts.single.base,utf8.encode('base'));
+    await engine.close();
+  });
+
   test(
     'file sync waits for full sync and queued saves coalesce by path',
     () async {
@@ -381,6 +397,41 @@ class _MemoryVault implements VaultRepository {
       modifiedAt: document.modifiedAt,
       etag: document.etag,
     );
+  }
+}
+
+class _DownloadRaceVault extends _MemoryVault implements ConditionalVaultRepository {
+  bool raceNextWrite = false;
+  void _editAtBoundary(String path) {
+    if (raceNextWrite) {
+      raceNextWrite = false;
+      put(path, 'new local edit');
+    }
+  }
+
+  @override
+  Future<void> write(VaultDocument document, {String? expectedEtag}) async {
+    _editAtBoundary(document.path);
+    await super.write(document,expectedEtag:expectedEtag);
+  }
+
+  @override
+  Future<bool> replaceIfUnchanged(VaultDocument document, String? expectedHash) async {
+    _editAtBoundary(document.path);
+    final current=await read(document.path);
+    final hash=current==null?null:base64UrlEncode((await Sha256().hash(current.bytes)).bytes);
+    if (hash!=expectedHash) return false;
+    await super.write(document);
+    return true;
+  }
+
+  @override
+  Future<bool> deleteIfUnchanged(String path, String? expectedHash) async {
+    final current=await read(path);
+    final hash=current==null?null:base64UrlEncode((await Sha256().hash(current.bytes)).bytes);
+    if (hash!=expectedHash) return false;
+    await super.delete(path);
+    return true;
   }
 }
 
