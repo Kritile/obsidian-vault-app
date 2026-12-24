@@ -38,6 +38,8 @@ abstract interface class RemoteCatalogueVaultRepository {
   Future<bool> hydrateIfMissing(VaultDocument document);
 }
 
+const syncOutboxQuarantinePrefix='__sync_outbox_quarantine_v1__:';
+
 /// Encrypted local store records are not user vault documents. Reserve only
 /// explicit keys/namespaces; a legitimate Markdown path starting with '__'
 /// (including a similarly named note) remains a vault file.
@@ -66,6 +68,7 @@ bool isLocalVaultPreferenceKey(String key) =>
     key == '__vellum_life_device_v1__' ||
     key == '__vellum_workspace_pins_v1__' ||
     key == '__vellum_sync_history_v1__' ||
+    (key.startsWith(syncOutboxQuarantinePrefix)&&!key.contains('/')&&!key.contains('.')) ||
     (!key.contains('/') &&
         !key.contains('.') &&
         (key.startsWith('__vellum_life_log_') ||

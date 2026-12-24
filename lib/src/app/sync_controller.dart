@@ -59,6 +59,7 @@ class SyncController extends ChangeNotifier {
   int _runHistorySequence=0;
   List<SyncConflict> conflicts = const [];
   List<SyncQueueEntry> queue = const [];
+  int outboxQuarantineCount=0;
   SyncProgress? progress;
   int attachmentPolicyRevision = 0;
   AttachmentPolicy? currentAttachmentPolicy;
@@ -78,6 +79,7 @@ class SyncController extends ChangeNotifier {
     activeProfile = profile;
     _runHistorySequence++;
     recentSyncRuns=const [];
+    outboxQuarantineCount=0;
     _closingWorkspace = false;
     currentAttachmentPolicy = null;
     attachmentPolicyRevision++;
@@ -104,6 +106,7 @@ class SyncController extends ChangeNotifier {
       engine.onQueueChanged = (entries) {
         if (_disposed || !identical(_engine, engine)) return;
         queue = entries;
+        outboxQuarantineCount=engine.outboxQuarantineCount;
         notifyListeners();
       };
       _engine = engine;
@@ -112,7 +115,12 @@ class SyncController extends ChangeNotifier {
       // previous profile populate the active UI.
       unawaited(_refreshAttachmentPolicy(engine));
       unawaited(_refreshRunHistory(engine));
-      unawaited(engine.restorePending());
+      unawaited(engine.restorePending().then<void>((_) {},onError:(Object _,StackTrace __){
+        if(!_disposed&&identical(_engine,engine)){
+          error='Не удалось восстановить очередь синхронизации. Исходные данные не заменены.';
+          notifyListeners();
+        }
+      }));
       _retryTimer?.cancel();
       _retryTimer = Timer.periodic(const Duration(seconds: 30), (_) {
         unawaited(engine.retryPending(automatic: true));
@@ -645,6 +653,7 @@ class SyncController extends ChangeNotifier {
     final engine = _engine;
     _engine = null;
     _engineStore = null;
+    outboxQuarantineCount=0;
     currentAttachmentPolicy = null;
     attachmentPolicyRevision++;
     notifyListeners();
