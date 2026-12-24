@@ -2,6 +2,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/core/sync/webdav_client.dart';
 
 void main() {
+  test('base URLs reject embedded credentials, query, fragments and decoded separators', () {
+    for(final raw in [
+      'https://user:dummy@cloud.example.test/vault/',
+      'https://cloud.example.test/vault/?token=dummy',
+      'https://cloud.example.test/vault/#fragment',
+      'https://cloud.example.test/vault%2Fother/',
+      'https://cloud.example.test/vault%5Cother/',
+      'https://cloud.example.test/vault%00/',
+    ]) {
+      expect(WebDavPathCodec.parseBaseUrl(raw),isNull,reason:raw);
+      expect(WebDavPathCodec.isAllowed(Uri.parse(raw)),isFalse);
+    }
+    expect(()=>WebDavClient(WebDavCredentials(
+      baseUrl:Uri.parse('https://user:dummy@cloud.example.test/vault/'),
+      username:'user',password:'dummy')),throwsA(predicate<Object>((e)=>
+        e is ArgumentError && !e.toString().contains('dummy'))));
+  });
+
   final base = Uri.parse(
     'https://cloud.example.com/remote.php/dav/files/pavel/vault/',
   );

@@ -3,6 +3,51 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/core/sync/webdav_client.dart';
 
 void main() {
+  test('downloads never follow a redirect outside the configured WebDAV origin', () async {
+    final destination=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+    final source=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+    addTearDown(()=>destination.close(force:true));
+    addTearDown(()=>source.close(force:true));
+    var redirected=0;
+    destination.listen((request) async {
+      redirected++;
+      await request.drain<void>();
+      request.response.write('unexpected');
+      await request.response.close();
+    });
+    source.listen((request) async {
+      await request.drain<void>();
+      request.response.statusCode=HttpStatus.found;
+      request.response.headers.set(HttpHeaders.locationHeader,'http://127.0.0.1:${destination.port}/outside');
+      await request.response.close();
+    });
+    final client=WebDavClient(WebDavCredentials(
+      baseUrl:Uri.parse('http://127.0.0.1:${source.port}/vault/'),username:'test-user',password:'test-secret'));
+    addTearDown(client.close);
+    await expectLater(client.download('note.md'),throwsA(anything));
+    expect(redirected,0);
+  });
+
+  test('root redirect reports method and status without returning private redirect URL', () async {
+    final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+    addTearDown(()=>server.close(force:true));
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.statusCode=HttpStatus.temporaryRedirect;
+      request.response.headers.set(HttpHeaders.locationHeader,'http://127.0.0.1:1/private?token=dummy');
+      await request.response.close();
+    });
+    final client=WebDavClient(WebDavCredentials(
+      baseUrl:Uri.parse('http://127.0.0.1:${server.port}/vault/'),username:'test-user',password:'test-secret'));
+    addTearDown(client.close);
+    await expectLater(client.probeRoot(),throwsA(predicate<Object>((error) {
+      final message=error.toString();
+      return message.contains('HTTP 307') && message.contains('PROPFIND') &&
+        message.contains('Depth: 0') && message.contains('перенаправ') &&
+        !message.contains('dummy') && !message.contains('test-secret');
+    })));
+  });
+
   test('403 on the vault root reports method, scope and status without secrets', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
