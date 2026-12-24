@@ -57,7 +57,7 @@ bool _canOpen(WidgetRef ref) {
   final session = ref.read(sessionControllerProvider);
   return session.initialized &&
       !session.locked &&
-      session.activeProfile != null;
+      (session.activeProfile != null || session.localWorkspaceActive);
 }
 
 void _message(BuildContext context, String message) {
@@ -204,13 +204,16 @@ Future<bool> openCollectionQr(
     return true;
   }
   final session = ref.read(sessionControllerProvider);
-  final profile = session.activeProfile!;
+  final profile = session.activeProfile;
   final profileId = session.activeProfileId;
-  final aliases = {
-    profile.name.toLowerCase(),
-    ...profile.baseUrl.pathSegments
-        .where((x) => x.isNotEmpty)
-        .map((x) => x.toLowerCase()),
+  final profileName = profile?.name ?? 'Локальное хранилище';
+  final aliases = <String>{
+    if (profile != null) ...[
+      profile.name.toLowerCase(),
+      ...profile.baseUrl.pathSegments
+          .where((x) => x.isNotEmpty)
+          .map((x) => x.toLowerCase()),
+    ],
   };
   if (!aliases.contains(target.vault.toLowerCase())) {
     final accept = await showDialog<bool>(
@@ -218,7 +221,7 @@ Future<bool> openCollectionQr(
       builder: (context) => AlertDialog(
         title: const Text('Другое имя хранилища'),
         content: Text(
-          'Метка указывает на «${target.vault}», сейчас открыто «${profile.name}». '
+          'Метка указывает на «${target.vault}», сейчас открыто «$profileName». '
           'Искать эту карточку только в текущем хранилище?',
         ),
         actions: [

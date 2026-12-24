@@ -260,7 +260,11 @@ class SyncController extends ChangeNotifier {
       await onVaultChanged?.call();
       final engine = _engine;
       if (engine == null) {
-        _showNotice('Сохранено локально · WebDAV не настроен', isError: true);
+        if (activeProfile == null) {
+          _showNotice('Сохранено локально');
+        } else {
+          _showNotice('Сохранено локально · WebDAV недоступен', isError: true);
+        }
         return;
       }
       error = null;
