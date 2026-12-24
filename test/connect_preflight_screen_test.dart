@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/app/providers.dart';
+import 'package:pavel_vault/src/app/pavel_vault_app.dart';
+import 'package:pavel_vault/src/shared/app_lock_screen.dart';
 import 'package:pavel_vault/src/app/report_controller.dart';
 import 'package:pavel_vault/src/app/session_controller.dart';
 import 'package:pavel_vault/src/app/settings_controller.dart';
@@ -40,5 +42,25 @@ void main() {
     expect(find.text('Укажи корректный URL WebDAV'), findsOneWidget);
     expect(session.busy, isFalse);
     expect(session.webDavProfiles, isEmpty);
+  });
+
+  testWidgets('existing PIN remains required when no WebDAV profile exists', (tester) async {
+    final vault = VaultController();
+    final credential = CredentialStore();
+    final settings = SettingsController(credential, vault);
+    final sync = SyncController(vault);
+    final session = SessionController(credentials: credential, vault: vault,
+        sync: sync, settings: settings, reports: ReportController(vault))
+      ..initialized = true
+      ..locked = true;
+    await tester.pumpWidget(ProviderScope(overrides: [
+      vaultControllerProvider.overrideWith((ref) => vault),
+      settingsControllerProvider.overrideWith((ref) => settings),
+      syncControllerProvider.overrideWith((ref) => sync),
+      sessionControllerProvider.overrideWith((ref) => session),
+    ], child: const PavelVaultApp()));
+    await tester.pump();
+    expect(find.byType(AppLockScreen), findsOneWidget);
+    expect(find.byType(ConnectScreen), findsNothing);
   });
 }
