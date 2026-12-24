@@ -13,9 +13,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  watch-quality:
-    uses: ./.github/workflows/watch.yml
-
   quality:
     runs-on: ubuntu-latest
     outputs:
@@ -62,6 +59,22 @@ jobs:
             echo "package_suffix=$suffix"
             echo "commit=$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
+      - name: Require production signing configuration before building
+        if: steps.version.outputs.channel == 'stable'
+        shell: bash
+        env:
+          VELLUM_KEYSTORE_B64: ${{ secrets.VELLUM_ANDROID_KEYSTORE_B64 }}
+          VELLUM_KEYSTORE_PASSWORD: ${{ secrets.VELLUM_ANDROID_KEYSTORE_PASSWORD }}
+          VELLUM_KEY_ALIAS: ${{ secrets.VELLUM_ANDROID_KEY_ALIAS }}
+          VELLUM_KEY_PASSWORD: ${{ secrets.VELLUM_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in VELLUM_KEYSTORE_B64 VELLUM_KEYSTORE_PASSWORD VELLUM_KEY_ALIAS VELLUM_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing Android release signing secret corresponding to $name. See docs/release.md."
+              exit 1
+            fi
+          done
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.44.7
@@ -91,7 +104,7 @@ jobs:
         run: flutter test --dart-define=VELLUM_RELEASE_TAG=${{ steps.version.outputs.tag }} --dart-define=VELLUM_SOURCE_SHA=${{ steps.version.outputs.commit }} test/core/build_identity_test.dart
 
   android:
-    needs: [quality, watch-quality]
+    needs: quality
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -171,7 +184,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: [quality, watch-quality]
+    needs: quality
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -203,7 +216,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: [quality, watch-quality]
+    needs: quality
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -232,50 +245,8 @@ jobs:
           path: release-assets/*.zip
           if-no-files-found: error
 
-  watch-package:
-    needs: [quality, watch-quality]
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    defaults:
-      run:
-        working-directory: watch
-    env:
-      CI: 'true'
-      TERM: dumb
-      RELEASE_TAG: ${{ needs.quality.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: watch/package-lock.json
-      - run: npm ci --ignore-scripts
-      - name: Build native Zepp installation package
-        timeout-minutes: 8
-        shell: bash
-        run: |
-          set -euo pipefail
-          timeout --signal=TERM --kill-after=20s 6m \
-            npx --yes --package=@zeppos/zeus-cli@1.10.3 zeus build </dev/null
-          test -d dist
-          mapfile -d '' -t bundles < <(find dist -type f -name '*.zab' -size +0c -print0)
-          if [[ "${#bundles[@]}" != 1 ]]; then
-            echo "::error::Expected exactly one nonempty Zepp .zab package."
-            exit 1
-          fi
-          mkdir -p "$GITHUB_WORKSPACE/release-assets"
-          cp -- "${bundles[0]}" "$GITHUB_WORKSPACE/release-assets/vellum-$RELEASE_TAG-watch.zab"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: vellum-release-watch
-          path: release-assets/*.zab
-          if-no-files-found: error
-
   publish:
-    needs: [quality, watch-quality, android, linux, windows, watch-package]
+    needs: [quality, android, linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -302,7 +273,6 @@ jobs:
             "vellum-$RELEASE_TAG-android.apk"
             "vellum-$RELEASE_TAG-linux-x64.zip"
             "vellum-$RELEASE_TAG-windows-x64.zip"
-            "vellum-$RELEASE_TAG-watch.zab"
           )
           for asset in "${assets[@]}"; do
             test -s "$asset"
@@ -362,13 +332,12 @@ jobs:
             fi
             echo
             echo 'Download and extract the full desktop ZIP; verify files using SHA256SUMS.'
-            echo 'Zepp Watch .zab was compiled with the official Zeus CLI. Physical GTR 4 installation, permissions and companion connection still require testing.'
+            echo 'Watch development is paused; previously published Watch packages remain available.'
           } > release-notes.txt
           gh release create "$RELEASE_TAG" "${args[@]}" \
             "release-assets/vellum-$RELEASE_TAG-android.apk" \
             "release-assets/vellum-$RELEASE_TAG-linux-x64.zip" \
             "release-assets/vellum-$RELEASE_TAG-windows-x64.zip" \
-            "release-assets/vellum-$RELEASE_TAG-watch.zab" \
             release-assets/SHA256SUMS
           mkdir -p verified-assets
           gh release download "$RELEASE_TAG" --dir verified-assets
