@@ -26,8 +26,8 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
-      - name: Test coverage reporting tool
-        run: python3 -m unittest discover -s scripts/tests -p 'test_coverage_summary.py'
+      - name: Test CI utilities
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - run: flutter test --coverage
       - name: Record application line coverage baseline
         run: |
