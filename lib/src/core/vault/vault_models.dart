@@ -179,3 +179,9 @@ class ReportPeriod {
   final DateTime end;
   final String type;
 }
+
+class NoteRevisionChanged implements Exception {
+  const NoteRevisionChanged();
+  @override
+  String toString()=>'Заметка изменилась после открытия';
+}
