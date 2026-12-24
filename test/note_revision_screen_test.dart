@@ -86,6 +86,14 @@ void main() {
     expect(tester.widget<PopupMenuItem>(remove).enabled,isFalse);
     await tester.tap(find.text('Копировать текущий текст'));await tester.pumpAndSettle();
     expect(copied,'# Dirty draft');
+    await tester.tap(find.byTooltip('Действия заметки'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Копировать путь'));await tester.pumpAndSettle();
+    expect(copied,'Folder/Note.md');
+    vault.store=_DraftStore();
+    await tester.tap(find.byTooltip('Действия заметки'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Копировать текущий текст'));await tester.pumpAndSettle();
+    expect(copied,'Folder/Note.md');
+    expect(find.textContaining('Не удалось скопировать'),findsOneWidget);
     expect(sync.guarded,0);
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox());await tester.pump();
