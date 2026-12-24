@@ -47,8 +47,9 @@ class SyncEngine {
   final _sha256 = Sha256();
   final Queue<_QueueEntry> _operations = Queue<_QueueEntry>();
   final Map<String, _FileQueueEntry> _pendingFiles = {};
+  String? _activeFilePath;
   final Map<String, SyncQueueEntry> _outbox = {};
-  bool _outboxLoaded = false;
+  Future<void>? _outboxLoad;
   Future<void> _outboxWrite = Future.value();
   bool _draining = false;
   bool _closed = false;
@@ -184,7 +185,7 @@ class SyncEngine {
       updatedAt: DateTime.now().toUtc(),
     );
     _emitQueue();
-    unawaited(_saveOutbox());
+    _persistQueueInBackground();
     final operation = _FileQueueEntry(path, () => _runTrackedFile(path));
     _pendingFiles[path] = operation;
     _enqueue(operation);
@@ -206,7 +207,7 @@ class SyncEngine {
       updatedAt: DateTime.now().toUtc(),
     );
     _emitQueue();
-    unawaited(_saveOutbox());
+    _persistQueueInBackground();
     final operation = _FileQueueEntry(from, () => _runTrackedMove(from, to));
     _pendingFiles[from] = operation;
     _enqueue(operation);
@@ -227,7 +228,7 @@ class SyncEngine {
       updatedAt: DateTime.now().toUtc(),
     );
     _emitQueue();
-    unawaited(_saveOutbox());
+    _persistQueueInBackground();
     final operation = _FileQueueEntry(path, () => _runTrackedDelete(path));
     _pendingFiles[path] = operation;
     _enqueue(operation);
@@ -242,7 +243,7 @@ class SyncEngine {
     if (_closed) return;
     for (final entry in [..._outbox.values]) {
       if ((entry.state == SyncQueueState.waiting || entry.retryable) &&
-          !_pendingFiles.containsKey(entry.path)) {
+          !_pendingFiles.containsKey(entry.path) && _activeFilePath != entry.path) {
         final operation = _FileQueueEntry(
           entry.path,
           () =>
@@ -265,7 +266,7 @@ class SyncEngine {
     await _loadOutbox();
     if (_closed) return;
     final current = _outbox[path];
-    if (current == null || _pendingFiles.containsKey(path)) return;
+    if (current == null || _pendingFiles.containsKey(path) || _activeFilePath == path) return;
     _outbox[path] = current.copyWith(
       state: SyncQueueState.waiting,
       clearError: true,
@@ -349,8 +350,13 @@ class SyncEngine {
           if (identical(_pendingFiles[file.path], file)) {
             _pendingFiles.remove(file.path);
           }
+          _activeFilePath = file.path;
         }
-        await operation.run();
+        try {
+          await operation.run();
+        } finally {
+          _activeFilePath = null;
+        }
       }
     } finally {
       _draining = false;
@@ -529,9 +535,19 @@ class SyncEngine {
     return status == null || status == 408 || status == 429 || status >= 500;
   }
 
-  Future<void> _loadOutbox() async {
-    if (_outboxLoaded) return;
-    _outboxLoaded = true;
+  Future<void> _loadOutbox() {
+    final existing = _outboxLoad;
+    if (existing != null) return existing;
+    final loading = _readOutbox();
+    _outboxLoad = loading;
+    unawaited(loading.then<void>((_) {}, onError: (Object error, StackTrace stack) {
+      // A transient read failure must not permanently mark the queue loaded.
+      if (identical(_outboxLoad, loading)) _outboxLoad = null;
+    }));
+    return loading;
+  }
+
+  Future<void> _readOutbox() async {
     final bytes = await _store.read(_outboxKey);
     if (bytes == null) {
       _emitQueue();
@@ -540,27 +556,39 @@ class SyncEngine {
     try {
       final values = jsonDecode(utf8.decode(bytes)) as List<Object?>;
       for (final value in values) {
-        final item = SyncQueueEntry.fromJson(
-          Map<String, Object?>.from(value! as Map),
-        );
-        if (isInternalVaultStoreKey(item.path) ||
-            (item.destinationPath != null &&
-                isInternalVaultStoreKey(item.destinationPath!))) {
-          continue;
+        try {
+          final item = SyncQueueEntry.fromJson(
+            Map<String, Object?>.from(value! as Map),
+          );
+          if (isInternalVaultStoreKey(item.path) ||
+              (item.destinationPath != null &&
+                  isInternalVaultStoreKey(item.destinationPath!))) {
+            continue;
+          }
+          // A new in-memory request supersedes only its own historical path.
+          _outbox.putIfAbsent(item.path, () => item.state == SyncQueueState.sending
+              ? item.copyWith(state: SyncQueueState.waiting)
+              : item);
+        } catch (error) {
+          AppLog.warning('Sync', 'Пропущена повреждённая запись outbox: $error');
         }
-        if (_outbox.containsKey(item.path)) continue;
-        _outbox[item.path] = item.state == SyncQueueState.sending
-            ? item.copyWith(state: SyncQueueState.waiting)
-            : item;
       }
     } catch (error) {
+      // Do not discard new operations enqueued while the old file was read.
       AppLog.warning('Sync', 'Повреждён outbox, он будет пересоздан: $error');
-      _outbox.clear();
     }
     _emitQueue();
   }
 
+  void _persistQueueInBackground() {
+    unawaited(_saveOutbox().then<void>((_) {}, onError: (Object error, StackTrace stack) {
+      AppLog.error('Sync', 'Не удалось сохранить очередь', error, stack);
+    }));
+  }
+
   Future<void> _saveOutbox() async {
+    // Never persist a partial in-memory queue over unread durable operations.
+    await _loadOutbox();
     final payload = Uint8List.fromList(
       utf8.encode(jsonEncode(_orderedOutbox().map((e) => e.toJson()).toList())),
     );
