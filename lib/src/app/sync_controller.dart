@@ -44,6 +44,7 @@ class SyncController extends ChangeNotifier {
   bool get busy => _pendingOperations > 0;
   final _fullSyncStops=<SyncStopSignal>[];
   bool get fullSyncActive=>_fullSyncStops.isNotEmpty;
+  bool get lastFullSyncCancelled=>false;
   bool get fullSyncStopping=>_fullSyncStops.any((signal)=>signal.requested);
   void stopFullSync(){
     for(final signal in _fullSyncStops){signal.request();}
