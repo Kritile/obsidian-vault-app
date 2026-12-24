@@ -8,6 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import 'period_report_data.dart';
 import 'vault_models.dart';
+import 'local_pdf_fonts.dart';
 
 class ReportService {
   Future<String?> exportCsv(
@@ -586,42 +587,8 @@ await dv.view("Resources/Scripts/reports/dashboard", {
     return totals;
   }
 
-  Future<(pw.Font, pw.Font)> _unicodeFonts() async {
-    final regularPaths = <String>[
-      '/system/fonts/Roboto-Regular.ttf',
-      '/system/fonts/NotoSans-Regular.ttf',
-      '/usr/share/fonts/TTF/DejaVuSans.ttf',
-      '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-      '/System/Library/Fonts/Supplemental/Arial.ttf',
-      if (Platform.environment['WINDIR'] case final windir?)
-        '$windir/Fonts/arial.ttf',
-    ];
-    final boldPaths = <String>[
-      '/system/fonts/Roboto-Bold.ttf',
-      '/system/fonts/NotoSans-Bold.ttf',
-      '/usr/share/fonts/TTF/DejaVuSans-Bold.ttf',
-      '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
-      '/System/Library/Fonts/Supplemental/Arial Bold.ttf',
-      if (Platform.environment['WINDIR'] case final windir?)
-        '$windir/Fonts/arialbd.ttf',
-    ];
-    final regular = await _firstFont(regularPaths);
-    final bold = await _firstFont(boldPaths);
-    return (
-      regular ?? pw.Font.helvetica(),
-      bold ?? regular ?? pw.Font.helveticaBold(),
-    );
-  }
-
-  Future<pw.Font?> _firstFont(List<String> paths) async {
-    for (final path in paths) {
-      final file = File(path);
-      if (!await file.exists()) continue;
-      final bytes = await file.readAsBytes();
-      return pw.Font.ttf(bytes.buffer.asByteData());
-    }
-    return null;
-  }
+  Future<(pw.Font, pw.Font)> _unicodeFonts() async =>
+      await tryLocalPdfFonts() ?? (pw.Font.helvetica(), pw.Font.helveticaBold());
 
   String _fieldLabel(String key) =>
       const {
