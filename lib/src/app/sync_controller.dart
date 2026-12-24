@@ -35,6 +35,7 @@ class SyncController extends ChangeNotifier {
   final SyncEngineFactory _engineFactory;
   SyncEngine? _engine;
   bool _disposed = false;
+  bool _closingWorkspace = false;
   Timer? _noticeTimer;
   Timer? _retryTimer;
 
@@ -61,6 +62,7 @@ class SyncController extends ChangeNotifier {
       throw StateError('Закройте текущий SyncEngine перед перенастройкой');
     }
     activeProfile = profile;
+    _closingWorkspace = false;
     currentAttachmentPolicy = null;
     attachmentPolicyRevision++;
     if (profile == null || !_vault.ready) {
@@ -384,6 +386,9 @@ class SyncController extends ChangeNotifier {
   }
 
   Future<void> close() async {
+    // Block new local work synchronously before waiting for outstanding I/O.
+    // configure() explicitly opens the next (or restored) workspace.
+    _closingWorkspace = true;
     _retryTimer?.cancel();
     _retryTimer = null;
     await _lifeQueue;
@@ -447,6 +452,7 @@ class SyncController extends ChangeNotifier {
 
   void _beginOperation() {
     if (_disposed) throw StateError('SyncController is disposed');
+    if (_closingWorkspace) throw StateError('Дождитесь открытия хранилища');
     _pendingOperations++;
     notifyListeners();
   }

@@ -90,11 +90,15 @@ class SyncConflict {
     required this.local,
     required this.remote,
     required this.base,
+    this.localMissing = false,
+    this.remoteMissing = false,
   });
   final String path;
   final Uint8List local;
   final Uint8List remote;
   final Uint8List? base;
+  // Empty content is a real revision; absence is a different state.
+  final bool localMissing, remoteMissing;
 }
 
 class SyncResult {
