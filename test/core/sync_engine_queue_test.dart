@@ -16,8 +16,11 @@ import 'package:pavel_vault/src/core/vault/vault_repository.dart';
 void main() {
   test('queued upload followed by explicit delete persists the delete, not a stale upload', () async {
     final local = _MemoryVault()..put('note.md','original');
-    final remote = _FakeWebDav()..put('note.md','original')..listGate=Completer<void>();
+    final remote = _FakeWebDav()..put('note.md','original');
     final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    await engine.synchronize();
+    remote.listStarted=Completer<void>();
+    remote.listGate=Completer<void>();
     final full=engine.synchronize();
     await remote.listStarted.future;
     final upload=engine.synchronizeFile('note.md');
@@ -39,8 +42,11 @@ void main() {
 
   test('queued upload followed by explicit rename retains the move intent', () async {
     final local = _MemoryVault()..put('old.md','original');
-    final remote = _FakeWebDav()..put('old.md','original')..listGate=Completer<void>();
+    final remote = _FakeWebDav()..put('old.md','original');
     final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    await engine.synchronize();
+    remote.listStarted=Completer<void>();
+    remote.listGate=Completer<void>();
     final full=engine.synchronize();
     await remote.listStarted.future;
     final upload=engine.synchronizeFile('old.md');
@@ -62,8 +68,11 @@ void main() {
 
   test('recreated note supersedes a queued deletion before network work begins', () async {
     final local = _MemoryVault()..put('note.md','original');
-    final remote = _FakeWebDav()..put('note.md','original')..listGate=Completer<void>();
+    final remote = _FakeWebDav()..put('note.md','original');
     final engine=SyncEngine(local:local,store:_MemoryStore(),remote:remote);
+    await engine.synchronize();
+    remote.listStarted=Completer<void>();
+    remote.listGate=Completer<void>();
     final full=engine.synchronize();
     await remote.listStarted.future;
     await local.delete('note.md');
@@ -697,7 +706,7 @@ class _FakeWebDav extends WebDavClient {
 
   Completer<void>? listGate;
   Completer<void>? firstUploadGate;
-  final listStarted = Completer<void>();
+  var listStarted = Completer<void>();
   final uploadStarted = Completer<void>();
   final List<Uint8List> uploads = [];
   final List<String> downloads = [];
