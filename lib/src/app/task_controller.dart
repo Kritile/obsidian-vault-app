@@ -1,9 +1,13 @@
 import 'dart:io';
+import 'dart:convert';
+
+import 'package:cryptography/cryptography.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../core/crypto/encrypted_object_store.dart';
 import '../core/tasks/task_models.dart';
 import '../core/tasks/task_notification_service.dart';
 import '../core/vault/vault_models.dart';
@@ -24,7 +28,8 @@ class TaskController extends ChangeNotifier {
   String? pendingExternalSelection;
   bool notificationsEnabled = true;
   String? _pendingOpenedTaskId;
-  final _taskOrigins = Expando<Object>('task-workspace');
+  final _taskOrigins = Expando<EncryptedObjectStore>('task-workspace');
+  final _recurrenceWork = Expando<Map<String,Future<void>>>('task-recurrence');
 
   Future<String?> takeExternalSelection() async {
     if (!Platform.isAndroid) return null;
@@ -65,6 +70,18 @@ class TaskController extends ChangeNotifier {
     if (latest.id != task.id) throw StateError('Задача под этим путём изменилась');
     _taskOrigins[latest] = store;
     return latest;
+  }
+
+  EncryptedObjectStore _taskStore(TaskDefinition latest) {
+    final store = _taskOrigins[latest];
+    if (store == null || !identical(_vault.store, store)) throw StateError('Хранилище изменилось');
+    return store;
+  }
+
+  Future<String> _saveRevision(VaultDocument document,String source,EncryptedObjectStore store) async {
+    final hash = document.contentHash ?? base64UrlEncode((await Sha256().hash(document.bytes)).bytes);
+    if (!identical(_vault.store,store)) throw StateError('Хранилище изменилось');
+    return _sync.saveEditedNote(document.path, source, expectedHash:hash, expectedStore:store);
   }
 
   List<EmbeddedTask> get embedded => [
@@ -155,7 +172,7 @@ class TaskController extends ChangeNotifier {
     final folder = project == null || project.trim().isEmpty
         ? 'Tasks'
         : 'Projects/${_safeFileName(project)}';
-    final path = await _uniquePath(folder, _safeFileName(title));
+    var path = await _uniquePath(folder, _safeFileName(title), store);
     final date = DateFormat('yyyy-MM-dd');
     final yamlList = dependencies.isEmpty
         ? '[]'
@@ -191,8 +208,18 @@ ${description?.trim() ?? ''}
 
 - [ ]
 ''';
-    if (!identical(_vault.store, store)) throw StateError('Хранилище изменилось');
-    await _sync.saveNote(path, text);
+    var saved = false;
+    for (var attempt=0;attempt<1000;attempt++) {
+      if (!identical(_vault.store,store)) throw StateError('Хранилище изменилось');
+      try {
+        await _sync.saveNewNoteIfAbsent(path,text,expectedStore:store);
+        saved=true;
+        break;
+      } on NoteRevisionChanged {
+        path=await _uniquePath(folder,_safeFileName(title),store);
+      }
+    }
+    if (!saved) throw StateError('Не удалось подобрать свободное имя задачи');
     if (!identical(_vault.store, store)) return path;
     await reconcileNotifications();
     notifyListeners();
@@ -205,7 +232,7 @@ ${description?.trim() ?? ''}
     bool force = false,
   }) async {
     task = await _currentTask(task);
-    final store = _vault.store;
+    final store = _taskStore(task);
     if (complete && isBlocked(task) && !force) {
       throw TaskDependencyBlocked();
     }
@@ -214,14 +241,14 @@ ${description?.trim() ?? ''}
     source = _vault.parser.updateFrontmatter(source, [
       'status',
     ], complete ? 'done' : 'todo');
-    await _sync.saveNote(task.path, source);
+    await _saveRevision(task.note.document,source,store);
     if (!identical(_vault.store, store)) {
       if (complete && task.recurrence != null) {
         throw StateError('Задача сохранена, но повторение не создано: хранилище изменилось');
       }
       return;
     }
-    if (complete && task.recurrence != null) await _createNext(task);
+    if (complete && task.recurrence != null) await _ensureNext(task,store);
     await reconcileNotifications();
     notifyListeners();
   }
@@ -246,13 +273,13 @@ ${description?.trim() ?? ''}
       return;
     }
     task = await _currentTask(task);
-    final store = _vault.store;
+    final store = _taskStore(task);
     var source = _withPersistentId(task, task.note.document.text);
     source = _vault.parser.updateFrontmatter(source, ['status'], value);
     source = _vault.parser.updateFrontmatter(source, [
       'complete',
     ], value == 'done');
-    await _sync.saveNote(task.path, source);
+    await _saveRevision(task.note.document,source,store);
     if (!identical(_vault.store, store)) return;
     await reconcileNotifications();
     notifyListeners();
@@ -283,38 +310,40 @@ ${description?.trim() ?? ''}
           .map((item) => <String, Object?>{'id': item.id, 'title': item.title})
           .toList(growable: false),
     );
-    await _sync.saveNote(project.document.path, source);
+    await _saveRevision(document,source,store);
     notifyListeners();
   }
 
   Future<void> assignProject(TaskDefinition task, String project) async {
     task = await _currentTask(task);
-    final store = _vault.store;
+    final store = _taskStore(task);
     final source = _vault.parser.updateFrontmatter(
       _withPersistentId(task, task.note.document.text),
       ['project'],
       project,
     );
-    await _sync.saveNote(task.path, source);
+    final revision=await _saveRevision(task.note.document,source,store);
     if (!identical(_vault.store, store)) {
       throw StateError('Задача сохранена, но перенос не выполнен: хранилище изменилось');
     }
     final target =
         'Projects/${_safeFileName(project)}/${task.path.split('/').last}';
-    if (target != task.path) await _sync.moveNote(task.path, target);
+    if (target != task.path) {
+      await _sync.moveEditedNote(task.path,target,expectedHash:revision,expectedStore:store);
+    }
     await reconcileNotifications();
     notifyListeners();
   }
 
   Future<void> setDate(TaskDefinition task, DateTime? value) async {
     task = await _currentTask(task);
-    final store = _vault.store;
+    final store = _taskStore(task);
     final source = _vault.parser.updateFrontmatter(
       _withPersistentId(task, task.note.document.text),
       ['due'],
       value == null ? null : DateFormat('yyyy-MM-dd').format(value),
     );
-    await _sync.saveNote(task.path, source);
+    await _saveRevision(task.note.document,source,store);
     if (!identical(_vault.store, store)) return;
     await reconcileNotifications();
     notifyListeners();
@@ -326,7 +355,20 @@ ${description?.trim() ?? ''}
         '[[${embedded.note.document.path.replaceFirst(RegExp(r'\.md$'), '')}]]',
   );
 
-  Future<void> _createNext(TaskDefinition task) async {
+  Future<void> _ensureNext(TaskDefinition task,EncryptedObjectStore store) {
+    final operations=_recurrenceWork[store]??={};
+    final key=task.seriesId??task.id;
+    final active=operations[key];
+    if(active!=null)return active;
+    final work=_createNext(task,store);
+    operations[key]=work;
+    return work.whenComplete((){
+      if(identical(operations[key],work))operations.remove(key);
+    });
+  }
+
+  Future<void> _createNext(TaskDefinition task,EncryptedObjectStore store) async {
+    if(!identical(_vault.store,store))throw StateError('Хранилище изменилось');
     final recurrence = TaskRecurrence.parse(task.recurrence!);
     final basis = task.scheduled ?? task.due ?? DateTime.now();
     final next = recurrence.next(basis);
@@ -356,14 +398,15 @@ ${description?.trim() ?? ''}
     );
   }
 
-  Future<String> _uniquePath(String folder, String name) async {
-    var path = '$folder/$name.md';
-    var suffix = 2;
-    while (await _vault.read(path) != null) {
-      path = '$folder/$name-$suffix.md';
-      suffix++;
+  Future<String> _uniquePath(String folder,String name,EncryptedObjectStore store) async {
+    for(var suffix=1;suffix<=1000;suffix++){
+      if(!identical(_vault.store,store))throw StateError('Хранилище изменилось');
+      final path=suffix==1?'$folder/$name.md':'$folder/$name-$suffix.md';
+      final existing=await _vault.read(path);
+      if(!identical(_vault.store,store))throw StateError('Хранилище изменилось');
+      if(existing==null)return path;
     }
-    return path;
+    throw StateError('Не удалось подобрать свободное имя задачи');
   }
 
   int _compare(TaskDefinition a, TaskDefinition b) {
