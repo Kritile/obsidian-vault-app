@@ -49,7 +49,19 @@ void main(){
       await tester.enterText(find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText=='Подробности'),'подробность');
       await tester.pumpAndSettle();
     }
-    await fill();sync.fail=true;
+    await fill();
+    expect(find.byKey(const ValueKey('life-event-date')),findsOneWidget);
+    expect(find.byKey(const ValueKey('life-event-time')),findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('life-event-time')));
+    await tester.tap(find.byKey(const ValueKey('life-event-time')));
+    await tester.pumpAndSettle();
+    expect(find.byType(TimePickerDialog),findsOneWidget);
+    Navigator.of(tester.element(find.byType(TimePickerDialog))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Факт дня'),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('life-event-now')));
+    await tester.pumpAndSettle();
+    sync.fail=true;
     await tester.tap(find.text('Сохранить'));await tester.pumpAndSettle();
     expect(sync.writes,isEmpty);
     expect(find.text('Факт дня'),findsOneWidget);
