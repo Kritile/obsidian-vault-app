@@ -243,19 +243,17 @@ class WebDavClient {
       );
     } on DioException catch (error, stack) {
       final status = error.response?.statusCode;
-      if (status == null) rethrow;
+      // Keep other status codes as DioException so synchronization's retry policy
+      // still sees HTTP 408, 429 and 5xx.
+      if (status != 403) rethrow;
       final contentType = (error.response?.headers['content-type'] ?? const <String>[])
           .join(' ').toLowerCase();
       final format = contentType.contains('html') ? 'HTML'
           : contentType.contains('xml') ? 'XML'
           : contentType.contains('json') ? 'JSON'
           : 'неизвестный формат';
-      final hint = switch (status) {
-        401 => 'Сервер не принял авторизацию. Проверьте логин и пароль приложения.',
-        403 => 'Сервер запретил запрос. Это не обязательно ошибка синтаксиса. Проверьте доступ к указанной папке и сеть (Wi-Fi/VPN).',
-        404 => 'Сервер не нашёл папку. Проверьте полный адрес WebDAV.',
-        _ => 'Сервер не смог вернуть список папки.',
-      };
+      const hint = 'Сервер запретил запрос. Это не обязательно ошибка синтаксиса. '
+          'Проверьте доступ к указанной папке и сеть (Wi-Fi/VPN).';
       Error.throwWithStackTrace(
         WebDavDirectoryReadException(
           'HTTP $status · PROPFIND · Depth: 1 · $format\n'
