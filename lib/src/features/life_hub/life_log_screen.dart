@@ -81,7 +81,9 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
 
   bool _currentStore(EncryptedObjectStore store, int generation) {
     if (!mounted || generation != _settingsGeneration ||
-        !identical(_settingsStore, store)) return false;
+        !identical(_settingsStore, store)) {
+      return false;
+    }
     final vault = ref.read(vaultControllerProvider);
     return vault.ready && identical(vault.store, store);
   }
