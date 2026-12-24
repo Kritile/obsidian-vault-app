@@ -47,6 +47,62 @@ Color _color(ColorScheme c, String type) => switch (type) {
   _ => c.primary,
 };
 
+class _LifeLogSettingsDraft {
+  const _LifeLogSettingsDraft(this.exclusions, this.limit);
+  final List<String> exclusions;
+  final int limit;
+}
+
+/// Route owns its text controller until the exit animation actually ends.
+class _LifeLogSettingsDialog extends StatefulWidget {
+  const _LifeLogSettingsDialog({required this.exclusions, required this.limit});
+  final List<String> exclusions;
+  final int limit;
+  @override
+  State<_LifeLogSettingsDialog> createState() => _LifeLogSettingsDialogState();
+}
+class _LifeLogSettingsDialogState extends State<_LifeLogSettingsDialog> {
+  late final TextEditingController controller;
+  late int limit;
+
+  @override
+  void initState() {
+    super.initState();
+    controller = TextEditingController(text: widget.exclusions.join('\n'));
+    limit = widget.limit;
+  }
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+    scrollable: true,
+    title: const Text('Настройки лога'),
+    content: SizedBox(
+      width: 430,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('Правки внутри Archive, технические папки, шаблоны и учётные данные уже исключены. Перенос в архив и восстановление остаются в логе. Дополнительные пути — по одному на строку.'),
+        const SizedBox(height: 8),
+        TextField(controller: controller, maxLines: 5, decoration: const InputDecoration(labelText: 'Исключения')),
+        DropdownButton<int>(
+          value: limit,
+          items: [20,30,50,100].map((x)=>DropdownMenuItem(value:x,child:Text('$x записей'))).toList(),
+          onChanged: (value) => setState(() => limit = value ?? limit),
+        ),
+      ]),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+      FilledButton(onPressed: () => Navigator.pop(context, _LifeLogSettingsDraft(
+        controller.text.split('\n').map((x)=>x.trim()).where((x)=>x.isNotEmpty).toList(),limit)),
+        child: const Text('Сохранить')),
+    ],
+  );
+}
+
 class LifeLogScreen extends ConsumerStatefulWidget {
   const LifeLogScreen({super.key});
   @override
@@ -114,64 +170,24 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
     bool current() => _currentStore(store, generation) &&
       !session.locked && !session.busy && session.activeProfileId == profileId;
     if (!current()) return;
-    final c = TextEditingController(text: exclusions.join('\n'));
-    int n = limit;
     try {
-      final ok = await showDialog<bool>(
+      final draft = await showDialog<_LifeLogSettingsDraft>(
         context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, set) => AlertDialog(
-            insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-            scrollable: true,
-            title: const Text('Настройки лога'),
-            content: SizedBox(
-              width: 430,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Правки внутри Archive, технические папки, шаблоны и учётные данные уже исключены. Перенос в архив и восстановление остаются в логе. Дополнительные пути — по одному на строку.',
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: c,
-                    maxLines: 5,
-                    decoration: const InputDecoration(labelText: 'Исключения'),
-                  ),
-                  DropdownButton<int>(
-                    value: n,
-                    items: [20, 30, 50, 100]
-                        .map((x) => DropdownMenuItem(value: x, child: Text('$x записей')))
-                        .toList(),
-                    onChanged: (x) => set(() => n = x ?? n),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить')),
-            ],
-          ),
-        ),
+        builder: (_) => _LifeLogSettingsDialog(exclusions: exclusions, limit: limit),
       );
-      if (ok != true || !current()) return;
-      final nextExclusions = c.text.split('\n').map((x) => x.trim())
-          .where((x) => x.isNotEmpty).toList();
+      if (draft == null || !current()) return;
       await store.write(settingsKey, Uint8List.fromList(
-        utf8.encode(jsonEncode({'exclude': nextExclusions, 'limit': n})),
+        utf8.encode(jsonEncode({'exclude': draft.exclusions, 'limit': draft.limit})),
       ));
       if (!current()) return;
       setState(() {
-        exclusions = nextExclusions;
-        limit = n;
+        exclusions = draft.exclusions;
+        limit = draft.limit;
       });
     } catch (error) {
       if (mounted && current()) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Не удалось сохранить настройки: $error')));
       }
-    } finally {
-      c.dispose();
     }
   }
 
