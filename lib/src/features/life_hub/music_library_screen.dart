@@ -10,6 +10,8 @@ import '../../core/vault/vault_models.dart';
 import '../../core/vault/music_download_queue.dart';
 import '../../core/vault/music_status_service.dart';
 import 'music_status_dialog.dart';
+import 'music_library_filters.dart';
+import '../../shared/app_motion.dart';
 
 class MusicLibraryScreen extends ConsumerStatefulWidget {
   const MusicLibraryScreen({super.key});
@@ -20,28 +22,30 @@ class MusicLibraryScreen extends ConsumerStatefulWidget {
 class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
   String query = '', status = '', mode = 'Треки', artist = '', album = '';
   bool saving = false;
+  MusicSort sort = MusicSort.artist;
+  String format = '';
+  Object? _profileStore;
   @override
   Widget build(BuildContext context) {
     final vault = ref.watch(vaultControllerProvider);
     final store = vault.ready ? vault.store : null;
+    if(!identical(store,_profileStore)){
+      _profileStore=store;
+      query=status=artist=album=format='';
+      mode='Треки';
+      sort=MusicSort.artist;
+    }
     final idx = vault.index;
     final tracks = loadMusicLibrary(idx.documents, idx.notes);
-    final filtered = tracks
-        .where(
-          (t) =>
-              (status.isEmpty || t.downloaded == (status == 'yes')) &&
-              (artist.isEmpty || t.artist == artist) &&
-              (album.isEmpty ||
-                  '${t.albumArtist.isEmpty ? t.artist : t.albumArtist}\u001f${t.album}' ==
-                      album) &&
-              [
-                t.title,
-                t.artist,
-                t.album,
-                t.genre,
-              ].join(' ').toLowerCase().contains(query.toLowerCase().trim()),
-        )
-        .toList();
+    final formats = tracks.map((track)=>track.format.trim().toUpperCase())
+        .where((value)=>value.isNotEmpty).toSet().toList()..sort();
+    if(format.isNotEmpty&&!formats.contains(format))format='';
+    final filtered = filterMusicTracks(tracks,query:query,status:status,
+      artist:artist,album:album,format:format,sort:sort);
+    final available=tracks.where((track)=>track.downloaded).length;
+    final knownDuration=tracks.where((track)=>track.duration>0).fold<int>(0,(sum,track)=>sum+track.duration);
+    final unknownDuration=tracks.where((track)=>track.duration<=0).length;
+    final motion=ref.watch(settingsControllerProvider).motionPreference;
     final groups = <String, List<MusicTrack>>{};
     if (mode != 'Треки') {
       for (final t in filtered) {
@@ -78,9 +82,9 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
         ],
       ),
       body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
               child: Column(
                 children: [
@@ -108,7 +112,18 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                                 style: Theme.of(context).textTheme.titleLarge,
                               ),
                               Text(
-                                'Загружено: ${tracks.where((x) => x.downloaded).length} · К загрузке: ${tracks.where((x) => !x.downloaded).length}',
+                                'Загружено: $available · К загрузке: ${tracks.length-available}',
+                              ),
+                              const SizedBox(height:8),
+                              if(knownDuration>0)
+                                Text('${formatMusicDuration(knownDuration)} · ${unknownDuration==0?'известна вся длительность':'без длительности: $unknownDuration'}',
+                                  style:Theme.of(context).textTheme.labelSmall),
+                              const SizedBox(height:4),
+                              TweenAnimationBuilder<double>(
+                                tween:Tween(begin:0,end:tracks.isEmpty?0.0:available/tracks.length),
+                                duration:motionDuration(context,motion),
+                                curve:Curves.easeOutCubic,
+                                builder:(context,value,_)=>LinearProgressIndicator(value:value.clamp(0,1).toDouble()),
                               ),
                             ],
                           ),
@@ -118,6 +133,7 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                   ),
                   const SizedBox(height: 8),
                   SearchBar(
+                    key:ValueKey(_profileStore),
                     leading: const Icon(Icons.search),
                     hintText: 'Трек, исполнитель, альбом',
                     onChanged: (v) => setState(() => query = v),
@@ -155,6 +171,21 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                       ),
                     ],
                   ),
+                  Wrap(spacing:8,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
+                    DropdownButton<String>(value:format,items:[
+                      const DropdownMenuItem(value:'',child:Text('Все форматы')),
+                      ...formats.map((value)=>DropdownMenuItem(value:value,child:Text(value))),
+                    ],onChanged:(value)=>setState(()=>format=value??'')),
+                    PopupMenuButton<MusicSort>(tooltip:'Сортировать музыку',initialValue:sort,
+                      onSelected:(value)=>setState(()=>sort=value),
+                      itemBuilder:(_)=>MusicSort.values.map((value)=>PopupMenuItem(value:value,child:Text(value.label))).toList(),
+                      child:Padding(padding:const EdgeInsets.all(8),child:Row(mainAxisSize:MainAxisSize.min,children:[
+                        const Icon(Icons.sort,size:18),const SizedBox(width:5),Text(sort.label),
+                      ]))),
+                    if(filtered.any((track)=>!track.downloaded)&&filtered.length!=tracks.length)
+                      TextButton.icon(icon:const Icon(Icons.playlist_add_check),label:const Text('Подборка к загрузке'),
+                        onPressed:()=>showMusicDownloadQueue(context,filtered)),
+                  ]),
                   if (artist.isNotEmpty || album.isNotEmpty)
                     InputChip(
                       label: Text(
@@ -162,16 +193,15 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                       ),
                       onDeleted: () => setState(() => artist = album = ''),
                     ),
+                  Align(alignment:Alignment.centerLeft,child:Text('Найдено: ${filtered.length} из ${tracks.length}')),
                 ],
               ),
-            ),
-            Expanded(
-              child: filtered.isEmpty
-                  ? const Center(child: Text('Нет треков по фильтру'))
-                  : mode == 'Треки'
-                  ? ListView.builder(
+            )),
+            if(filtered.isEmpty)
+              const SliverFillRemaining(hasScrollBody:false,child:Center(child:Text('Нет треков по фильтру')))
+            else if(mode=='Треки')
+                  SliverPadding(padding:const EdgeInsets.fromLTRB(12,0,12,16),sliver:SliverList.builder(
                       itemCount: filtered.length,
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
                       itemBuilder: (c, i) {
                         final t = filtered[i];
                         return Card(
@@ -190,6 +220,7 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                                 t.artist,
                                 t.album,
                                 t.format.toUpperCase(),
+                                if(t.duration>0)formatMusicDuration(t.duration),
                               ].where((x) => x.isNotEmpty).join(' · '),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
@@ -242,9 +273,8 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                           ),
                         );
                       },
-                    )
-                  : GridView.builder(
-                      padding: const EdgeInsets.all(12),
+                    ))
+                  else SliverPadding(padding:const EdgeInsets.all(12),sliver:SliverGrid.builder(
                       gridDelegate:
                           const SliverGridDelegateWithMaxCrossAxisExtent(
                             maxCrossAxisExtent: 290,
@@ -294,8 +324,7 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                           ),
                         );
                       },
-                    ),
-            ),
+                    )),
           ],
         ),
       ),
