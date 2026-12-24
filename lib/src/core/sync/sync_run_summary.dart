@@ -78,12 +78,12 @@ class SyncRunSummary {
       null=>'',
     };
     return [
-      'Vellum · ${outcomeLabel}',
+      'Vellum · $outcomeLabel',
       'Начало (UTC): ${startedAt.toUtc().toIso8601String()}',
       'Длительность: ${elapsed.inMilliseconds} мс',
       if(outcome==SyncRunOutcome.failed)
         [if(status!=null)'HTTP $status' else if(reason.isNotEmpty)reason,
-          if(verb!=null)verb,if(d!=null)'Depth: $d'].join(' · ')
+          ?verb,if(d!=null)'Depth: $d'].join(' · ')
       else
         'Загружено: $downloaded · отправлено: $uploaded · только в облаке: $deferred · конфликтов: $conflicts',
     ].join('\n');
