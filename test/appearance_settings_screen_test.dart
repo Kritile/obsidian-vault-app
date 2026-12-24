@@ -29,6 +29,10 @@ void main(){
       sessionControllerProvider.overrideWith((ref)=>session),
     ],child:const MaterialApp(home:SettingsScreen())));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Разделы настроек'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Оформление').last);
+    await tester.pumpAndSettle();
     final dark=find.widgetWithText(ChoiceChip,'Тёмная');
     await tester.scrollUntilVisible(dark,180,scrollable:find.byType(Scrollable).first);
     await tester.ensureVisible(dark);await tester.pumpAndSettle();
