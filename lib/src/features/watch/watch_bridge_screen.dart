@@ -81,10 +81,12 @@ class _WatchBridgeScreenState extends ConsumerState<WatchBridgeScreen> {
         });
       }
     } finally {
-      if (mounted) setState(() {
-        _busy = false;
-        if (_server == null) _enabled = false;
-      });
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          if (_server == null) _enabled = false;
+        });
+      }
     }
   }
 
