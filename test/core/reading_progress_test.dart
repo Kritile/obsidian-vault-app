@@ -11,9 +11,10 @@ ParsedNote entry(String id,int pages,int? total,String when,{String? created,Str
   final fields=<String,Object?>{
     'type':'vault-action','section':'books','action':readingProgressAction,
     'target_path':targetPath,'target_title':'Book',
-    'day':when.substring(0,10),'occurred_at':when,'created':created??'${when}:00',
-    'current_page':pages,if(total!=null)'total_pages':total,'comment':comment,
+    'day':when.substring(0,10),'occurred_at':when,'created':created??'$when:00',
+    'current_page':pages,'comment':comment,
   };
+  if(total!=null) fields['total_pages']=total;
   return ObsidianParser().parse(VaultDocument(path:'$actionJournalFolder/$id.md',
     bytes:Uint8List.fromList(utf8.encode(lifeMarkdown(fields,readingProgressAction))),modifiedAt:DateTime(2026,12,24)));
 }
