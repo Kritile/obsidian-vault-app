@@ -720,6 +720,15 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                             time = e.hasTime
                                 ? lifeLocalTime(e.date).substring(11)
                                 : '—:—';
+                        // Care titles contain the recorded action and actual
+                        // specimen identity. Keep both visible even on a narrow
+                        // compact row instead of ellipsizing the identity.
+                        final careParts = compact && e.type == 'care'
+                            ? e.title.split(' · ') : const <String>[];
+                        final compactCare = careParts.length == 2 &&
+                            careParts.every((part) => part.trim().isNotEmpty);
+                        final rowTitle = compactCare ? careParts.last : e.title;
+                        final rowSubtitle = compactCare ? careParts.first : (_types[e.type] ?? e.type);
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -768,13 +777,15 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                                     ],
                                   ),
                                   title: Text(
-                                    e.title,
+                                    rowTitle,
                                     style: compact?Theme.of(context).textTheme.bodyMedium:Theme.of(context).textTheme.titleMedium,
                                     maxLines: compact?1:2,
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                   subtitle: Text(
-                                    _types[e.type] ?? e.type,
+                                    rowSubtitle,
+                                    maxLines: compact ? 1 : null,
+                                    overflow: compact ? TextOverflow.ellipsis : null,
                                     style: TextStyle(
                                       color: accent,
                                       fontWeight: FontWeight.w600,
