@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/app/providers.dart';
+import 'package:pavel_vault/src/app/pavel_vault_app.dart';
+import 'package:pavel_vault/src/features/life_hub/life_log_screen.dart';
 import 'package:pavel_vault/src/app/report_controller.dart';
 import 'package:pavel_vault/src/app/session_controller.dart';
 import 'package:pavel_vault/src/app/settings_controller.dart';
@@ -50,6 +52,32 @@ void main(){
     await tester.tap(typewriter);await tester.pumpAndSettle();
     expect(settings.appAccent,AppAccentPreference.typewriter);
     expect(await store.readAppAccent(),AppAccentPreference.typewriter);
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('application controls use restrained elevation for readable Typewriter surfaces',(tester)async{
+    FlutterSecureStorage.setMockInitialValues({});
+    final store=CredentialStore(),vault=VaultController();
+    final settings=SettingsController(store,vault)
+      ..appTheme=AppThemePreference.light..appAccent=AppAccentPreference.typewriter;
+    final sync=SyncController(vault);
+    final reports=ReportController(vault);
+    final session=SessionController(credentials:store,vault:vault,sync:sync,settings:settings,reports:reports)
+      ..activeProfileId=localWorkspaceId..initialized=true;
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      settingsControllerProvider.overrideWith((ref)=>settings),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+      reportControllerProvider.overrideWith((ref)=>reports),
+    ],child:const PavelVaultApp()));
+    await tester.pumpAndSettle();
+    final theme=Theme.of(tester.element(find.byType(LifeLogScreen)));
+    expect(theme.searchBarTheme.elevation?.resolve({}),0);
+    final shape=theme.searchBarTheme.shape?.resolve({}) as RoundedRectangleBorder;
+    expect(shape.borderRadius,BorderRadius.circular(14));
+    expect(theme.floatingActionButtonTheme.elevation,0);
+    expect(theme.floatingActionButtonTheme.shape,isA<RoundedRectangleBorder>());
     expect(tester.takeException(),isNull);
   });
 }
