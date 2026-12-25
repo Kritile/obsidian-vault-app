@@ -81,6 +81,22 @@ void main(){
       expect(editor.dirty,isFalse);expect(editor.canUndo,isFalse);
     });
   });
+  testWidgets('new project filters remain usable with a short Fold viewport',(tester)async{
+    final vault=VaultController();
+    final task=TaskController(vault,SyncController(vault),_Notifications());
+    vault.index.rebuild([_doc(vault,'Tasks/Sample.md','---\ntype: task\nid: sample\nstatus: todo\npriority: high\n---\n# Sample')]);
+    await tester.binding.setSurfaceSize(const Size(240,420));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),taskControllerProvider.overrideWith((ref)=>task),
+    ],child:const MaterialApp(home:Scaffold(body:TasksScreen()))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Поиск задач'));await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'Sample');await tester.pumpAndSettle();
+    expect(find.text('Найдено: 1'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('large synthetic task list still filters exact single result on compact width',(tester)async{
     final vault=VaultController();
     final documents=[
