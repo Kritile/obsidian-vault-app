@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -77,7 +76,7 @@ void main(){
     });
     _timed('100 next matches using cached ranges',(){
       editor.text.selection=const TextSelection.collapsed(offset:0);
-      for(var i=0;i<100;i++)editor.findNext('marker');
+      for(var i=0;i<100;i++){editor.findNext('marker');}
       expect(editor.searchCurrentIndex('marker'),100);
       expect(editor.dirty,isFalse);expect(editor.canUndo,isFalse);
     });
