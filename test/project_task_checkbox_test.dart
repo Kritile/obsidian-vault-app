@@ -63,6 +63,12 @@ void main(){
     expect(find.text('Рабочее пространство проекта'),findsOneWidget);
     expect(find.byTooltip('Открыть исходную заметку проекта'),findsOneWidget);
     expect(find.textContaining('1 из 2'),findsOneWidget);
+    // The IME or landscape can reduce the usable Fold viewport drastically.
+    await tester.binding.setSurfaceSize(const Size(240,420));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(),isNull,reason:'Short workspace viewport');
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    await tester.pumpAndSettle();
     final search=find.widgetWithText(TextField,'Поиск в проекте');
     await tester.enterText(search,'needle');await tester.pumpAndSettle();
     expect(tester.takeException(),isNull,reason:'Filtered tasks layout');

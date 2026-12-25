@@ -84,13 +84,14 @@ class _ProjectWorkspaceScreenState extends ConsumerState<ProjectWorkspaceScreen>
         ],
       ),
       body:project==null?const Center(child:Text('Проект больше недоступен.')):
-        Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          Padding(padding:EdgeInsets.fromLTRB(narrow?10:20,8,narrow?10:20,4),
-            child:Text('Рабочее пространство проекта',style:Theme.of(context).textTheme.titleMedium)),
+        CustomScrollView(slivers:[
+          SliverToBoxAdapter(child:Padding(padding:EdgeInsets.fromLTRB(narrow?10:20,8,narrow?10:20,4),
+            child:Text('Рабочее пространство проекта',style:Theme.of(context).textTheme.titleMedium))),
           if(scope.ambiguous)
-            const Expanded(child:Padding(padding:EdgeInsets.all(14),child:Text(
+            const SliverToBoxAdapter(child:Padding(padding:EdgeInsets.all(14),child:Text(
               'Несколько проектов с таким именем или имя отсутствует. Откройте исходную заметку: задачи и материалы не распределены автоматически.')))
           else ...[
+            SliverToBoxAdapter(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
             Padding(padding:EdgeInsets.symmetric(horizontal:narrow?10:20),child:Card(
               child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
                 Text('${scope.completedCount} из ${scope.tasks.length} задач выполнено',style:Theme.of(context).textTheme.titleSmall),
@@ -122,8 +123,10 @@ class _ProjectWorkspaceScreenState extends ConsumerState<ProjectWorkspaceScreen>
                   Padding(padding:const EdgeInsets.only(right:5),child:ChoiceChip(label:Text(item.$2),selected:filter==item.$1,
                     onSelected:(_)=>setState(()=>filter=item.$1))),
               ])),
-            Expanded(child:items.isEmpty?const Center(child:Text('Нет записей по выбранным условиям')):
-              ListView.builder(padding:EdgeInsets.fromLTRB(narrow?8:16,6,narrow?8:16,18),
+            ])),
+            if(items.isEmpty)const SliverFillRemaining(hasScrollBody:false,child:Center(child:Text('Нет записей по выбранным условиям')))
+            else SliverPadding(padding:EdgeInsets.fromLTRB(narrow?8:16,6,narrow?8:16,18),
+              sliver:SliverList.builder(
                 itemCount:items.length,itemBuilder:(context,index){
                   final note=items[index];
                   final task=view=='tasks';
