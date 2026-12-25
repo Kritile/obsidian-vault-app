@@ -128,7 +128,7 @@ class ObsidianParser {
   /// A repeated heading or repeated matching line is not a stable identity.
   String replaceUniqueSectionLine(String source,String heading,String original,String replacement) {
     if(original.isEmpty || RegExp(r'[\r\n]').hasMatch(original) ||
-        RegExp(r'[\r\n]').hasMatch(replacement)) throw ArgumentError('Ожидается одна строка');
+        RegExp(r'[\r\n]').hasMatch(replacement)) {throw ArgumentError('Ожидается одна строка');}
     final outline=markdownOutline(source);
     final matches=outline.where((item)=>item.title.toLowerCase()==heading.toLowerCase()).toList();
     if(matches.length!=1) throw StateError('Раздел не определён однозначно');
