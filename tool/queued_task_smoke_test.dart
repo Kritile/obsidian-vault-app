@@ -1,3 +1,5 @@
+// Diagnostic-only test file under tool/ intentionally uses real test storage APIs.
+// ignore_for_file: invalid_use_of_visible_for_testing_member
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
