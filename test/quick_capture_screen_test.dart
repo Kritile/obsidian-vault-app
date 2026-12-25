@@ -16,6 +16,91 @@ import 'package:pavel_vault/src/features/quick_capture/capture_routes.dart';
 import 'package:pavel_vault/src/features/quick_capture/capture_bridge.dart';
 
 void main() {
+  testWidgets('locking while a capture picker is open hides its contents and defers the draft',(tester)async{
+    final fixture=_Fixture();
+    fixture.vault.seedCatalogue(['Notes/PrivateFolder/Existing.md']);
+    await tester.pumpWidget(fixture.app());
+    await tester.tap(find.text('Capture'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Папка заметки'));await tester.pumpAndSettle();
+    expect(find.text('Notes/PrivateFolder'),findsOneWidget);
+    fixture.session.lock();await tester.pumpAndSettle();
+    expect(find.text('Notes/PrivateFolder'),findsNothing);
+    expect(find.text('External body'),findsNothing);
+    expect(fixture.handled,isFalse);
+    expect(fixture.vault.files,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    final template=_Fixture();
+    template.vault.seedTemplates({'Templates/Private.md':'## Synthetic private preview'});
+    await tester.pumpWidget(template.app(shared:false));
+    await tester.tap(find.text('Capture'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Вставить шаблон'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Private'));await tester.pumpAndSettle();
+    expect(find.textContaining('Synthetic private preview'),findsOneWidget);
+    template.session.lock();await tester.pumpAndSettle();
+    expect(find.textContaining('Synthetic private preview'),findsNothing);
+    expect(find.text('External body'),findsNothing);
+    expect(template.handled,isFalse);
+    expect(template.vault.files,isEmpty);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('static local template is explicitly previewed and appended without importing YAML or executing scripts',(tester)async{
+    final fixture=_Fixture();
+    fixture.vault.seedTemplates({
+      'Templates/Meeting.md':'---\ntags: [template-only]\n---\n# {{title}}\n\n## План\n- [ ] Обсудить\nДата: {{date}}',
+      'Templates/Dynamic.md':'<%* await tp.file.rename("example") %>\n## Dynamic',
+    });
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(fixture.app(shared:false));
+    await tester.tap(find.text('Capture'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Вставить шаблон'));await tester.pumpAndSettle();
+    expect(find.text('Meeting'),findsOneWidget);
+    expect(find.text('Dynamic'),findsOneWidget);
+    expect(tester.widget<ListTile>(find.widgetWithText(ListTile,'Dynamic')).onTap,isNull);
+    await tester.tap(find.text('Meeting'));await tester.pumpAndSettle();
+    expect(find.text('Предпросмотр шаблона'),findsOneWidget);
+    expect(find.textContaining('## План'),findsOneWidget);
+    await tester.tap(find.text('Вставить в заметку'));await tester.pumpAndSettle();
+    final body=find.widgetWithText(TextFormField,'Текст заметки');
+    final content=tester.widget<TextFormField>(body).controller!.text;
+    expect(content,startsWith('External body\n\n## План'));
+    expect(content,isNot(contains('{{date}}')));
+    expect(content,isNot(contains('template-only')));
+    expect(content,isNot(contains('# Shared subject')));
+    final submit=find.widgetWithText(FilledButton,'Сохранить');
+    await tester.ensureVisible(submit);await tester.tap(submit);await tester.pumpAndSettle();
+    final note=fixture.vault.files.values.single;
+    expect(note.text,contains(content));
+    expect(note.text,isNot(contains('template-only')));
+    expect(fixture.vault.templateFiles['Templates/Meeting.md']!.text,contains('{{date}}'));
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a changed template is not silently inserted after preview and shared notes cannot apply templates',(tester)async{
+    final fixture=_Fixture();
+    fixture.vault.seedTemplates({'Templates/Meeting.md':'## Before'});
+    await tester.pumpWidget(fixture.app(shared:false));
+    await tester.tap(find.text('Capture'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Вставить шаблон'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Meeting'));await tester.pumpAndSettle();
+    fixture.vault.seedTemplates({'Templates/Meeting.md':'## After'});
+    await tester.tap(find.text('Вставить в заметку'));await tester.pumpAndSettle();
+    expect(find.textContaining('Шаблон изменился'),findsOneWidget);
+    expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField,'Текст заметки')).controller!.text,'External body');
+    expect(fixture.vault.files,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    final shared=_Fixture();
+    shared.vault.seedTemplates({'Templates/Meeting.md':'## Before'});
+    await tester.pumpWidget(shared.app());
+    await tester.tap(find.text('Capture'));await tester.pumpAndSettle();
+    expect(find.text('Вставить шаблон'),findsNothing);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('folder removed during async path lookup cannot receive a quick note',(tester)async{
     final fixture=_Fixture();
     fixture.vault.seedCatalogue(['Notes/Technical/Existing.md']);
@@ -236,7 +321,7 @@ class _Fixture {
     body:TextButton(onPressed:()=>openQrScanner(context,ref,QuickCaptureBridge()),child:const Text('QR')),
   ))));
 
-  Widget app() => ProviderScope(
+  Widget app({bool shared=true}) => ProviderScope(
     overrides: [
       vaultControllerProvider.overrideWith((ref) => vault),
       syncControllerProvider.overrideWith((ref) => sync),
@@ -251,7 +336,7 @@ class _Fixture {
                 context,
                 initialTitle: 'Shared subject',
                 initialText: 'External body',
-                shared: true,
+                shared: shared,
               );
             },
             child: const Text('Capture'),
@@ -271,12 +356,20 @@ class _MemoryVault extends VaultController {
     notifyListeners();
   }
   final files = <String, VaultDocument>{};
+  final templateFiles=<String,VaultDocument>{};
+  void seedTemplates(Map<String,String> sources){
+    templateFiles.clear();
+    for(final entry in sources.entries){
+      templateFiles[entry.key]=VaultDocument(path:entry.key,bytes:parser.encode(entry.value),modifiedAt:DateTime(2026));
+    }
+    index.rebuild(templateFiles.values);notifyListeners();
+  }
 
   VoidCallback? beforeRead;
   @override
   Future<VaultDocument?> read(String path) async {
     final callback=beforeRead;beforeRead=null;callback?.call();
-    return files[path];
+    return files[path]??templateFiles[path];
   }
 
   @override
