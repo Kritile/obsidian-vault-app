@@ -32,6 +32,54 @@ Widget _app(_Vault vault) {
 }
 void main() {
   setUpAll(()=>initializeDateFormatting('ru'));
+  testWidgets('offline task search respects selected view and searches checkbox source', (tester) async {
+    final vault=_Vault();
+    VaultDocument note(String path,String content)=>VaultDocument(
+      path:path,bytes:vault.parser.encode(content),modifiedAt:DateTime.now());
+    vault.replace([
+      note('Tasks/InboxOne.md','---\ntype: task\nstatus: todo\n---\n# Проверить насос\n'),
+      note('Tasks/InboxTwo.md','---\ntype: task\nstatus: todo\n---\n# Заменить фильтр\n'),
+      note('Projects/Alpha/Task.md','---\ntype: task\nstatus: todo\nproject: Alpha\n---\n# Промыть насос\n'),
+      note('Notes/Мастерская.md','# Мастерская\n- [ ] Купить винты\n- [x] Закрытая задача'),
+    ]);
+    await tester.binding.setSurfaceSize(const Size(800,900));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app(vault));
+    expect(find.text('Проверить насос'),findsOneWidget);
+    await tester.tap(find.byTooltip('Поиск задач'));await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'НАСОС');await tester.pumpAndSettle();
+    expect(find.text('Проверить насос'),findsOneWidget);
+    expect(find.text('Заменить фильтр'),findsNothing);
+    expect(find.text('Промыть насос'),findsNothing);
+    await tester.enterText(find.byType(TextField),'мастерская винты');await tester.pumpAndSettle();
+    expect(find.text('Купить винты'),findsOneWidget);
+    expect(find.text('Закрытая задача'),findsNothing);
+    expect(find.text('Проверить насос'),findsNothing);
+    await tester.tap(find.text('Все'));await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'alpha насос');await tester.pumpAndSettle();
+    expect(find.text('Промыть насос'),findsOneWidget);
+    expect(find.text('Проверить насос'),findsNothing);
+    await tester.tap(find.byTooltip('Очистить поиск задач'));await tester.pumpAndSettle();
+    expect(find.text('Промыть насос'),findsOneWidget);
+    expect(find.text('Проверить насос'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('task search can be opened and cleared at Fold width', (tester) async {
+    final vault=_Vault();
+    vault.replace([VaultDocument(path:'Tasks/Example.md',
+      bytes:vault.parser.encode('---\ntype: task\nstatus: todo\n---\n# Example'),
+      modifiedAt:DateTime.now())]);
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app(vault));
+    await tester.tap(find.byTooltip('Поиск задач'));await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'not found');await tester.pumpAndSettle();
+    expect(find.text('По запросу ничего не найдено'),findsOneWidget);
+    expect(find.text('Example'),findsNothing);
+    await tester.tap(find.byTooltip('Очистить поиск задач'));await tester.pumpAndSettle();
+    expect(find.text('Example'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('calendar shows both planned days and separate deadlines without duplicates on 240px', (tester) async{
     final vault=_Vault();
     final now=DateTime.now(),today=DateFormat('yyyy-MM-dd').format(now),yesterday=DateFormat('yyyy-MM-dd').format(now.subtract(const Duration(days:1)));
