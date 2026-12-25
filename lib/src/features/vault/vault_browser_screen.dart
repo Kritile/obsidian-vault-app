@@ -7,6 +7,7 @@ import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/vault/native_entity.dart';
 import '../../core/sync/attachment_policy.dart';
 import '../../core/vault/vault_models.dart';
+import '../../core/vault/vault_tags.dart';
 import '../../shared/entity_form_sheet.dart';
 import '../../shared/page_scaffold.dart';
 import '../../shared/cached_vault_image.dart';
@@ -23,6 +24,7 @@ class VaultBrowserScreen extends ConsumerStatefulWidget {
 class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
   var _query = '';
   var _folder = '';
+  VaultTagFilter? _tag;
   Object? _folderStore;
   String? _folderProfile;
   var _category = 'Все';
@@ -44,20 +46,24 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
   Widget build(BuildContext context) {
     final controller = ref.watch(vaultControllerProvider);
     final sync=ref.watch(syncControllerProvider);
+    final session=ref.watch(sessionControllerProvider);
+    if(session.locked)return const SizedBox.shrink();
     final store=controller.ready?controller.store:null;
     final profile=sync.activeProfile?.id;
     if(!identical(store,_folderStore)||profile!=_folderProfile){
       _folderStore=store;
       _folderProfile=profile;
       _folder='';
+      _tag=null;
       _query='';
       _category='Все';
     }
     final searched = controller.index.search(_query);
-    final notes = searched.where((note)=>_withinFolder(note.document.path)&&_matchesCategory(note)).toList()
+    final scope = searched.where((note)=>_withinFolder(note.document.path)&&_matchesCategory(note));
+    final notes = scope.where((note)=>_tag?.matches(note)??true).toList()
       ..sort(_compareNotes);
     final files =
-        (const ['Все', 'Файлы', 'В облаке', 'Файлы офлайн'].contains(_category)
+        (_tag==null && const ['Все', 'Файлы', 'В облаке', 'Файлы офлайн'].contains(_category)
               ? controller.index
                     .searchFiles(_query)
                     .where((file)=>_withinFolder(file.path))
@@ -117,7 +123,10 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
                 categories: _categories,
                 category: _category,
                 sort: _sort,
-                onCategory: (value) => setState(() => _category = value),
+                onCategory: (value) => setState(() {
+                  _category=value;
+                  if(const ['Файлы','В облаке','Файлы офлайн'].contains(value))_tag=null;
+                }),
                 onSort: (value) => setState(() => _sort = value),
               ),
             ),
@@ -136,6 +145,24 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
               )),
             ),
           ),
+          if(!const ['Файлы','В облаке','Файлы офлайн'].contains(_category))
+            SliverToBoxAdapter(child:Padding(
+              padding:EdgeInsets.fromLTRB(narrow?12:20,6,narrow?12:20,0),
+              child:Row(children:[
+                Expanded(child:Tooltip(message:'Теги',child:OutlinedButton(
+                  onPressed:_chooseTag,
+                  child:Row(children:[
+                    const Icon(Icons.tag,size:20),
+                    const SizedBox(width:8),
+                    Expanded(child:Text(_tag==null?'Все теги':'#${_tag!.tag}${_tag!.includeNested?' + вложенные':''}',
+                      maxLines:1,overflow:TextOverflow.ellipsis)),
+                    const Icon(Icons.arrow_drop_down),
+                  ]),
+                ))),
+                if(_tag!=null)IconButton(tooltip:'Очистить тег',icon:const Icon(Icons.close),
+                  onPressed:()=>setState(()=>_tag=null)),
+              ]),
+            )),
           const SliverToBoxAdapter(child: SizedBox(height: 12)),
           if (notes.isEmpty && files.isEmpty)
             const SliverFillRemaining(
@@ -175,8 +202,24 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
 
   bool _withinFolder(String path)=>_folder.isEmpty||path.startsWith('$_folder/');
 
+  Future<void> _chooseTag()async{
+    final vault=ref.read(vaultControllerProvider),sync=ref.read(syncControllerProvider);
+    final session=ref.read(sessionControllerProvider);
+    if(session.locked)return;
+    final store=vault.ready?vault.store:null,profile=sync.activeProfile?.id;
+    final facets=VaultTagFilter.facets(vault.index.search(_query)
+      .where((note)=>_withinFolder(note.document.path)&&_matchesCategory(note)));
+    final selected=await showDialog<VaultTagFilter>(context:context,
+      builder:(_)=>_VaultPickerGuard(store:store,profile:profile,
+        child:_VaultTagPicker(facets:facets,selected:_tag)));
+    if(!mounted||selected==null||session.locked||!identical(vault.ready?vault.store:null,store)||sync.activeProfile?.id!=profile)return;
+    setState(()=>_tag=selected);
+  }
+
   Future<void> _chooseFolder()async{
     final vault=ref.read(vaultControllerProvider),sync=ref.read(syncControllerProvider);
+    final session=ref.read(sessionControllerProvider);
+    if(session.locked)return;
     final store=vault.ready?vault.store:null,profile=sync.activeProfile?.id;
     final folders=<String,int>{};
     for(final path in {
@@ -192,8 +235,8 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
     }
     final ordered=folders.keys.toList()..sort((a,b)=>a.toLowerCase().compareTo(b.toLowerCase()));
     final selected=await showDialog<String>(context:context,
-      builder:(_)=>_VaultFolderPicker(folders:ordered,counts:folders,selected:_folder));
-    if(!mounted||selected==null||!identical(vault.ready?vault.store:null,store)||sync.activeProfile?.id!=profile)return;
+      builder:(_)=>_VaultPickerGuard(store:store,profile:profile,child:_VaultFolderPicker(folders:ordered,counts:folders,selected:_folder)));
+    if(!mounted||selected==null||session.locked||!identical(vault.ready?vault.store:null,store)||sync.activeProfile?.id!=profile)return;
     setState(()=>_folder=selected);
   }
 
@@ -307,6 +350,69 @@ class _VaultBrowserScreenState extends ConsumerState<VaultBrowserScreen> {
   void _open(ParsedNote note) => Navigator.of(
     context,
   ).push(MaterialPageRoute(builder: (_) => NoteScreen(note: note)));
+}
+
+/// Do not leave a snapshot of the previous profile visible above a lock screen.
+class _VaultPickerGuard extends ConsumerWidget{
+  const _VaultPickerGuard({required this.store,required this.profile,required this.child});
+  final Object? store;
+  final String? profile;
+  final Widget child;
+  @override
+  Widget build(BuildContext context,WidgetRef ref){
+    final vault=ref.watch(vaultControllerProvider),sync=ref.watch(syncControllerProvider);
+    final session=ref.watch(sessionControllerProvider);
+    if(session.locked||!identical(vault.ready?vault.store:null,store)||sync.activeProfile?.id!=profile){
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        if(context.mounted&&ModalRoute.of(context)?.isCurrent==true)Navigator.of(context).pop();
+      });
+      return const SizedBox.shrink();
+    }
+    return child;
+  }
+}
+
+class _VaultTagPicker extends StatefulWidget{
+  const _VaultTagPicker({required this.facets,required this.selected});
+  final List<VaultTagFacet> facets;
+  final VaultTagFilter? selected;
+  @override
+  State<_VaultTagPicker> createState()=>_VaultTagPickerState();
+}
+
+class _VaultTagPickerState extends State<_VaultTagPicker>{
+  var _query='';
+  late bool _nested=widget.selected?.includeNested??false;
+  @override
+  Widget build(BuildContext context){
+    final query=_query.trim().toLowerCase().replaceFirst('#','');
+    final matches=widget.facets.where((facet)=>facet.tag.contains(query)).toList();
+    return Dialog(child:ConstrainedBox(
+      constraints:const BoxConstraints(maxWidth:480,maxHeight:500),
+      child:Padding(padding:const EdgeInsets.all(14),child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text('Теги',style:Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height:8),
+        TextField(decoration:const InputDecoration(hintText:'Найти тег',prefixIcon:Icon(Icons.search)),
+          onChanged:(value)=>setState(()=>_query=value)),
+        CheckboxListTile(
+          dense:true,contentPadding:EdgeInsets.zero,
+          title:const Text('Включать вложенные теги'),
+          value:_nested,onChanged:(value)=>setState(()=>_nested=value??false)),
+        Flexible(child:matches.isEmpty
+          ? const Center(child:Text('Нет подходящих тегов'))
+          : ListView.builder(shrinkWrap:true,itemCount:matches.length,itemBuilder:(context,index){
+              final facet=matches[index];
+              return ListTile(dense:true,contentPadding:EdgeInsets.zero,
+                title:Text('#${facet.tag}',maxLines:2,overflow:TextOverflow.ellipsis),
+                subtitle:Text('${facet.exactCount} точно · ${facet.nestedCount} с вложенными'),
+                selected:widget.selected?.tag==facet.tag&&widget.selected?.includeNested==_nested,
+                enabled:_nested||facet.exactCount>0,
+                onTap:()=>Navigator.of(context).pop(VaultTagFilter(facet.tag,includeNested:_nested)));
+            })),
+        Align(alignment:Alignment.centerRight,child:TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Отмена'))),
+      ])),
+    ));
+  }
 }
 
 class _VaultFolderPicker extends StatefulWidget {
@@ -536,6 +642,7 @@ class _EntityCard extends ConsumerWidget {
     final kind = _kind(note.document.path);
     final details = _details(note, kind);
     final image = _image(note, kind);
+    final compact=MediaQuery.sizeOf(context).width<300;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -543,7 +650,7 @@ class _EntityCard extends ConsumerWidget {
         child: Row(
           children: [
             SizedBox(
-              width: 92,
+              width: compact?52:92,
               height: double.infinity,
               child: image == null
                   ? ColoredBox(
@@ -559,12 +666,13 @@ class _EntityCard extends ConsumerWidget {
             ),
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: EdgeInsets.all(compact?10:14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       _label(kind),
+                      maxLines:1,overflow:TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.labelMedium,
                     ),
                     const SizedBox(height: 5),
