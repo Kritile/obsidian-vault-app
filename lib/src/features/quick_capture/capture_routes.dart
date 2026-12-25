@@ -669,7 +669,8 @@ class _QuickTemplatePickerState extends State<_QuickTemplatePicker>{
     final selected=chosen;
     final needle=query.trim().toLowerCase().replaceAll('ё','е');
     final matches=widget.choices.where((item)=>item.path.toLowerCase().replaceAll('ё','е').contains(needle)).toList();
-    return Dialog(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:520,maxHeight:600),
+    return Dialog(insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:20),
+      child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:520,maxHeight:600),
       child:Padding(padding:const EdgeInsets.all(14),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Text(selected==null?'Шаблоны заметок':'Предпросмотр шаблона',style:Theme.of(context).textTheme.titleLarge),
         const SizedBox(height:8),
@@ -683,8 +684,9 @@ class _QuickTemplatePickerState extends State<_QuickTemplatePicker>{
             ListView.builder(shrinkWrap:true,itemCount:matches.length,itemBuilder:(context,index){
               final item=matches[index];
               return ListTile(dense:true,contentPadding:EdgeInsets.zero,
-                title:Text(item.name),subtitle:Text(item.problem??item.path),
-                leading:Icon(item.available?Icons.description_outlined:Icons.code_off),
+                title:Text(item.name,maxLines:2,overflow:TextOverflow.ellipsis),
+                subtitle:Tooltip(message:item.problem??item.path,child:Text(item.problem??item.path,maxLines:2,overflow:TextOverflow.ellipsis)),
+                leading:MediaQuery.sizeOf(context).width<380?null:Icon(item.available?Icons.description_outlined:Icons.code_off),
                 enabled:item.available,onTap:item.available?()=>setState(()=>chosen=item):null);
             })),
           Align(alignment:Alignment.centerRight,child:TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Отмена'))),
