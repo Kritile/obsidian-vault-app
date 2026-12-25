@@ -67,6 +67,7 @@ bool isLocalVaultPreferenceKey(String key) =>
     key == '__attachment_offline_policy_v1__' ||
     key == '__vellum_life_device_v1__' ||
     key == '__vellum_workspace_pins_v1__' ||
+    key == '__vellum_workspace_recent_v1__' ||
     key == '__vellum_sync_history_v1__' ||
     (key.startsWith(syncOutboxQuarantinePrefix)&&!key.contains('/')&&!key.contains('.')) ||
     (!key.contains('/') &&

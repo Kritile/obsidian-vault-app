@@ -13,6 +13,7 @@ import '../../core/crypto/encrypted_object_store.dart';
 import '../../core/sync/attachment_policy.dart';
 import '../../core/vault/vault_models.dart';
 import '../../core/vault/workspace_navigation.dart';
+import '../../core/vault/workspace_recent_history.dart';
 import 'attachment_inspector_screen.dart';
 import '../../core/editor/note_editing_controller.dart';
 import '../../core/editor/markdown_toolbar.dart';
@@ -59,6 +60,11 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
     _note = widget.note;
     final vault = ref.read(vaultControllerProvider);
     _originStore = vault.ready ? vault.store : null;
+    final historyStore=_originStore;
+    if(historyStore!=null){
+      unawaited(WorkspaceRecentHistory(historyStore).record(_note,
+        current:()=>vault.ready&&identical(vault.store,historyStore)).catchError((Object _){}));
+    }
     _editor = NoteEditingController(
       path: _note.document.path,
       source: _note.document.text,
