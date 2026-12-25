@@ -129,6 +129,8 @@ class LifeLogScreen extends ConsumerStatefulWidget {
 class _LifeLogState extends ConsumerState<LifeLogScreen> {
   String period = 'Последние', kind = '', query = '', mode = 'events';
   int limit = 30;
+  String? _objectPath;
+  final _scroll = ScrollController();
   bool compact = false;
   bool _filtersExpanded = true;
   bool _settingsLoaded = false, _preferenceSaving = false;
@@ -139,6 +141,29 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
   final _history=LifeHistoryCache();
   EncryptedObjectStore? _settingsStore;
   int _settingsGeneration = 0;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _openObjectHistory(String path) {
+    if (path.isEmpty) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _objectPath = path;
+      mode = 'all';
+      kind = '';
+      period = 'Последние';
+      range = null;
+      query = '';
+      _searchRevision++;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
+    });
+  }
 
   void _observeStore(EncryptedObjectStore? store) {
     if (identical(_settingsStore, store)) return;
@@ -153,6 +178,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
     _settingsLoaded=false;
     _preferenceSaving=false;
     query = '';
+    _objectPath = null;
     kind = '';
     mode = 'events';
     period = 'Последние';
@@ -246,20 +272,20 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
     try{
       final existing=LifeLogPreset.decode(await store.read(lifeLogPresetsKey));
       if(!mounted||!current())return;
-      final pick=await showLifeLogPresetPicker(context,existing,kindLabels:_types);
+      final pick=await showLifeLogPresetPicker(context,existing,kindLabels:_types,canSave:_objectPath==null);
       if(pick==null||!current())return;
       if(pick.$1==PresetChoice.apply){
         final selected=pick.$2;
         if(selected==null)return;
         setState((){
           period=selected.period;mode=selected.mode;kind=selected.kind;
-          limit=selected.limit;query='';_searchRevision++;
+          limit=selected.limit;query='';_objectPath=null;_searchRevision++;
           range=selected.range;
         });
         return;
       }
       if(pick.$1==PresetChoice.save){
-        if(!mounted)return;
+        if(!mounted||_objectPath!=null)return;
         final name=await showLifeLogPresetName(context,
           initial:kind.isEmpty?period:'${_types[kind]??kind} · $period');
         if(name==null||!current())return;
@@ -348,6 +374,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
     final matching = all
         .where(
           (e) =>
+              (_objectPath == null || _objectPath == e.path) &&
               (mode == 'all' ||
                   (mode == 'edits' && e.type == 'edit') ||
                   (mode == 'events' && e.type != 'edit')) &&
@@ -394,6 +421,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
       ),
       body: SafeArea(
         child: CustomScrollView(
+          controller: _scroll,
           slivers: [
             SliverToBoxAdapter(child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
@@ -572,6 +600,21 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                       ]),
                     ),
                   ),
+                  if (_objectPath != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Tooltip(
+                        message: _objectPath!,
+                        child: InputChip(
+                          label: Text(
+                            'Объект: ${_objectPath!.split('/').last.replaceFirst(RegExp(r'\.md$', caseSensitive: false), '')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onDeleted: () => setState(() => _objectPath = null),
+                        ),
+                      ),
+                    ),
                   Row(
                     children: [
                       Expanded(child: Text(
@@ -590,7 +633,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                           onPressed: widget.onOpenQuickActions,
                         ),
                       if (period != 'Последние' || kind.isNotEmpty ||
-                          query.isNotEmpty || mode != 'events')
+                          query.isNotEmpty || mode != 'events' || _objectPath != null)
                         IconButton(
                           tooltip: 'Сбросить фильтры',
                           icon: const Icon(Icons.filter_alt_off_outlined),
@@ -599,6 +642,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                             range = null;
                             kind = '';
                             query = '';
+                            _objectPath = null;
                             mode = 'events';
                             _searchRevision++;
                           }),
@@ -718,6 +762,12 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                                       child: Wrap(
                                         spacing: 6, runSpacing: 4,
                                         children: [
+                                          if (e.path.isNotEmpty && _objectPath != e.path)
+                                            TextButton.icon(
+                                              onPressed: () => _openObjectHistory(e.path),
+                                              icon: const Icon(Icons.history),
+                                              label: const Text('История объекта'),
+                                            ),
                                           if (e.sourcePath != e.path)
                                             TextButton.icon(
                                               onPressed: () => openLifeNote(context, ref, e.path),
