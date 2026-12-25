@@ -5,6 +5,7 @@ import 'package:pavel_vault/src/app/sync_controller.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/daily_note_service.dart';
+import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 const path='Daily/24 December 2026.md';
 final date=DateTime(2026,12,24);
@@ -78,6 +79,30 @@ void main(){
     expect((await vault.read(path))!.text,original);
     expect((await vault.read('Daily/duplicate.md'))!.text,original);
     await expectLater(service.updateMetrics(date:date.add(const Duration(days:1)),original:snapshot,changes:{'step':'1'},expectedStore:vault.store),throwsStateError);
+  });
+  test('work correction touches exactly one real line and preserves a concurrent append, YAML and code blocks',()async{
+    final (vault,sync,service)=await fixture();
+    final source=original.replaceFirst('### Tomorrow','```text\n- Before - 1ч\n```\n\n### Tomorrow').replaceAll('\n','\r\n');
+    await vault.saveLocal(path,source);
+    final entry=vault.index.workEntries(ReportPeriod(start:date,end:date,type:'daily')).single;
+    final newer=source.replaceFirst('step: 100','step: 200').replaceFirst('### Tomorrow','- Concurrent - 2ч\r\n\r\n### Tomorrow');
+    sync.race=newer;
+    await (service as dynamic).updateWorkEntry(original:entry,description:'Corrected',hours:1.5,projects:['Project'],expectedStore:vault.store);
+    final saved=(await vault.read(path))!.text;
+    expect(saved,newer.replaceFirst('- Before - 1ч','- Corrected - 1.5ч - #Project'));
+    await expectLater((service as dynamic).updateWorkEntry(original:entry,description:'Stale',hours:1,projects:[],expectedStore:vault.store),throwsStateError);
+    expect((await vault.read(path))!.text,saved);
+  });
+  test('work correction rejects duplicate, stale and invalid lines rather than overwriting',()async{
+    final (vault,sync,service)=await fixture();
+    await vault.saveLocal(path,original);
+    final entry=vault.index.workEntries(ReportPeriod(start:date,end:date,type:'daily')).single;
+    sync.race=original.replaceFirst('- Before - 1ч','- Before - 1ч\n- Before - 1ч');
+    await expectLater((service as dynamic).updateWorkEntry(original:entry,description:'Corrected',hours:2,projects:[],expectedStore:vault.store),throwsStateError);
+    final current=(await vault.read(path))!.text;
+    expect(current,contains('- Before - 1ч\n- Before - 1ч'));
+    await expectLater((service as dynamic).updateWorkEntry(original:entry,description:'Corrected',hours:0,projects:[],expectedStore:vault.store),throwsArgumentError);
+    expect((await vault.read(path))!.text,current);
   });
   test('invalid daily health values do not create a note or queue invalid data',()async{
     final (vault,_,service)=await fixture();

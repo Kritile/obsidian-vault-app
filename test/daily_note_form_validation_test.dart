@@ -52,6 +52,34 @@ void main(){
     expect(vault.index.byPath(path)?.document.text,source);
     expect(tester.takeException(),isNull);
   });
+  testWidgets('day work correction opens prefilled form and cancel leaves note unchanged',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    final now=DateTime.now(),vault=VaultController()..ready=true..store=EncryptedObjectStore();
+    final path='Daily/${DateFormat('dd MMMM yyyy','en').format(now)}.md';
+    final source='---\ncreated: ${DateFormat('yyyy-MM-dd').format(now)}\n---\n# Day\n\n### Что было сделано\n\n- Existing - 1.5ч - #Project\n';
+    final doc=VaultDocument(path:path,bytes:vault.parser.encode(source),modifiedAt:now);
+    vault.index.rebuild([doc]);
+    final credential=CredentialStore(),sync=SyncController(vault);
+    final session=SessionController(credentials:credential,vault:vault,sync:sync,
+      settings:SettingsController(credential,vault),reports:ReportController(vault))
+      ..activeProfileId=localWorkspaceId..initialized=true;
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:const MaterialApp(home:Scaffold(body:DailyScreen()))));
+    await tester.pumpAndSettle();
+    final edit=find.byTooltip('Изменить запись о работе');
+    await tester.scrollUntilVisible(edit,150,scrollable:find.byType(Scrollable).first);
+    await tester.tap(edit);await tester.pumpAndSettle();
+    expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField,'Что сделано')).controller!.text,'Existing');
+    expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField,'Часы')).controller!.text,'1.5');
+    expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField,'Проекты через запятую')).controller!.text,'Project');
+    await tester.tap(find.text('Отмена'));await tester.pumpAndSettle();
+    expect(vault.index.byPath(path)?.document.text,source);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('daily note form explains local-first saving and rejects negative steps offscreen',(tester)async{
     await tester.binding.setSurfaceSize(const Size(240,600));
     addTearDown(()=>tester.binding.setSurfaceSize(null));
