@@ -70,9 +70,13 @@ void main(){
       sessionControllerProvider.overrideWith((ref)=>session),
     ],child:const MaterialApp(home:Scaffold(body:DailyScreen()))));
     await tester.pumpAndSettle();
-    final edit=find.byTooltip('Изменить запись о работе');
-    await tester.scrollUntilVisible(edit,150,scrollable:find.byType(Scrollable).first);
-    await tester.tap(edit);await tester.pumpAndSettle();
+    final edit=find.byWidgetPredicate((widget)=>widget is IconButton && widget.tooltip=='Изменить запись о работе');
+    for(var attempt=0;attempt<6 && edit.hitTestable().evaluate().isEmpty;attempt++){
+      await tester.drag(find.byType(ListView),const Offset(0,-260));
+      await tester.pumpAndSettle();
+    }
+    expect(edit.hitTestable(),findsOneWidget);
+    await tester.tap(edit.hitTestable());await tester.pumpAndSettle();
     expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField,'Что сделано')).controller!.text,'Existing');
     expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField,'Часы')).controller!.text,'1.5');
     expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField,'Проекты через запятую')).controller!.text,'Project');
