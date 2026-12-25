@@ -45,6 +45,46 @@ Widget _app(_Vault vault,{TaskController? controller}) {
 }
 void main() {
   setUpAll(()=>initializeDateFormatting('ru'));
+  testWidgets('project chips combine exact source association and search with no inferred checkbox project',(tester)async{
+    final vault=_Vault();
+    VaultDocument note(String path,String content)=>VaultDocument(
+      path:path,bytes:vault.parser.encode(content),modifiedAt:DateTime.now());
+    vault.replace([
+      vault.project('Projects/Alpha/Index.md','Alpha'),
+      note('Tasks/AlphaOne.md','---\ntype: task\nid: a\nstatus: todo\nproject: Alpha\npriority: high\n---\n# Alpha work'),
+      note('Tasks/AlphabetOne.md','---\ntype: task\nid: b\nstatus: todo\nproject: Alphabet\npriority: high\n---\n# Alphabet work'),
+      note('Projects/Alpha/Unassigned.md','---\ntype: task\nid: c\nstatus: todo\npriority: low\n---\n# Unassigned work'),
+      note('Notes/Source.md','# Source\n- [ ] Embedded item'),
+    ]);
+    await tester.binding.setSurfaceSize(const Size(240,900));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app(vault));await tester.pumpAndSettle();
+    final all=find.widgetWithText(ChoiceChip,'Все');
+    for(var i=0;i<5&&all.hitTestable().evaluate().isEmpty;i++){
+      await tester.drag(find.byType(ListView).first,const Offset(-180,0));await tester.pumpAndSettle();
+    }
+    await tester.tap(all.hitTestable());await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Поиск задач'));await tester.pumpAndSettle();
+    final alpha=find.byKey(const ValueKey('task-project:Alpha'));
+    await tester.ensureVisible(alpha);await tester.tap(alpha);await tester.pumpAndSettle();
+    expect(find.text('Alpha work'),findsOneWidget);
+    expect(find.text('Alphabet work'),findsNothing);
+    expect(find.text('Unassigned work'),findsNothing);
+    await tester.enterText(find.byType(TextField),'not found');await tester.pumpAndSettle();
+    expect(find.text('Alpha work'),findsNothing);
+    await tester.tap(find.byTooltip('Очистить поиск задач'));await tester.pumpAndSettle();
+    expect(find.text('Alpha work'),findsOneWidget);
+    final none=find.byKey(const ValueKey('task-project-unassigned'));
+    await tester.ensureVisible(none);await tester.tap(none);await tester.pumpAndSettle();
+    expect(find.text('Unassigned work'),findsOneWidget);
+    expect(find.text('Alpha work'),findsNothing);
+    final allProjects=find.byKey(const ValueKey('task-project-all'));
+    await tester.ensureVisible(allProjects);await tester.tap(allProjects);await tester.pumpAndSettle();
+    expect(find.text('Alpha work'),findsOneWidget);
+    expect(find.text('Alphabet work'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('changes priority from list action and filters tasks without network', (tester) async {
     final vault=_Vault();
     VaultDocument task(String id,String priority)=>VaultDocument(

@@ -26,12 +26,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   bool _searchVisible=false;
   String _query='';
   String _priorityFilter='all';
+  String? _projectFilter;
   int _searchRevision=0;
 
   void _resetSearch({bool close=false}) {
     _query='';
     _searchRevision++;
-    if(close) {_searchVisible=false;_priorityFilter='all';}
+    if(close) {_searchVisible=false;_priorityFilter='all';_projectFilter=null;}
   }
 
   String _normalizeSearch(String value)=>value.toLowerCase().replaceAll('ё','е');
@@ -45,6 +46,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   @override
   Widget build(BuildContext context) {
     final vault = ref.watch(vaultControllerProvider);
+    final session=ref.watch(sessionControllerProvider);
+    if(session.locked)return const SizedBox.shrink();
     final controller = ref.watch(taskControllerProvider);
     final activeStore=vault.ready?vault.store:null;
     if(!identical(activeStore,_searchStore)){
@@ -135,10 +138,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
   Widget _list(TaskController controller, List<String> projects) {
     final terms=_searchTerms;
-    final tasks=controller.select(_view).where((task)=>_priorityMatches(task)&&_matches(terms,[
+    final candidates=controller.select(_view).where((task)=>_priorityMatches(task)&&_matches(terms,[
       task.title,task.project??'',task.path,task.note.body,
     ])).toList(growable:false);
-    final embedded=_view==TaskView.inbox&&_priorityFilter=='all'
+    final tasks=candidates.where((task)=>_projectFilter==null||(task.project??'')==_projectFilter).toList(growable:false);
+    final projectNames={...projects,...controller.tasks.map((task)=>task.project).whereType<String>().where((name)=>name.isNotEmpty),
+      if(_projectFilter!=null&&_projectFilter!.isNotEmpty)_projectFilter!}.toList()..sort((a,b)=>a.toLowerCase().compareTo(b.toLowerCase()));
+    final counts=<String,int>{};
+    for(final task in candidates){counts.update(task.project??'',(value)=>value+1,ifAbsent:()=>1);}
+    final embedded=_view==TaskView.inbox&&_priorityFilter=='all'&&_projectFilter==null
         ? controller.embedded.where((item)=>!item.task.completed && _matches(terms,[
             item.task.text,item.note.title,item.note.document.path,
           ])).toList(growable:false)
@@ -189,7 +197,24 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ],
             onChanged:(value)=>setState(()=>_priorityFilter=value??'all'),
           )),
-        if(terms.isNotEmpty||_priorityFilter!='all')
+        if(_searchVisible)
+          Padding(padding:const EdgeInsets.fromLTRB(12,0,12,4),child:SingleChildScrollView(
+            scrollDirection:Axis.horizontal,child:Row(children:[
+              ChoiceChip(key:const ValueKey('task-project-all'),label:Text('Все проекты · ${candidates.length}'),
+                selected:_projectFilter==null,onSelected:(_)=>setState(()=>_projectFilter=null)),
+              const SizedBox(width:6),
+              ChoiceChip(key:const ValueKey('task-project-unassigned'),label:Text('Без проекта · ${counts['']??0}'),
+                selected:_projectFilter=='',onSelected:(_)=>setState(()=>_projectFilter='')),
+              for(final project in projectNames)...[
+                const SizedBox(width:6),
+                Tooltip(message:projects.contains(project)?project:'$project · нет активной карточки проекта',
+                  child:ChoiceChip(key:ValueKey('task-project:$project'),
+                    label:ConstrainedBox(constraints:const BoxConstraints(maxWidth:180),
+                      child:Text('$project · ${counts[project]??0}',overflow:TextOverflow.ellipsis,maxLines:1)),
+                    selected:_projectFilter==project,onSelected:(_)=>setState(()=>_projectFilter=project))),
+              ],
+            ]))),
+        if(terms.isNotEmpty||_priorityFilter!='all'||_projectFilter!=null)
           Padding(padding:const EdgeInsets.fromLTRB(16,0,16,6),
             child:Align(alignment:Alignment.centerLeft,child:Text('Найдено: ${tasks.length+embedded.length}',
               style:Theme.of(context).textTheme.labelMedium))),
@@ -200,7 +225,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               if (tasks.isEmpty && embedded.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(28),
-                  child: Center(child: Text(terms.isNotEmpty?'По запросу ничего не найдено':_priorityFilter!='all'?'По фильтру ничего не найдено':'В этом представлении задач нет')),
+                  child: Center(child: Text(terms.isNotEmpty?'По запросу ничего не найдено':_priorityFilter!='all'||_projectFilter!=null?'По фильтру ничего не найдено':'В этом представлении задач нет')),
                 ),
               for (final task in tasks)
                 _TaskTile(task: task, projects: projects),
