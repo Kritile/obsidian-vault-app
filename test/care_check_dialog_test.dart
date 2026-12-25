@@ -22,8 +22,18 @@ class _LocalVault extends VaultController {
 class _RecordingSync extends SyncController {
   _RecordingSync(super.vault);
   final writes=<String,String>{};
+  final newPaths=<String>[];
+  int unsafeWrites=0;
+  String? editedHash;
+  EncryptedObjectStore? expectedStoreUsed;
   @override
-  Future<void> saveNote(String path,String source) async { writes[path]=source; }
+  Future<void> saveNote(String path,String source) async { unsafeWrites++;writes[path]=source; }
+  @override Future<String> saveNewNoteQueued(String path,String source,{required EncryptedObjectStore expectedStore})async{
+    newPaths.add(path);expectedStoreUsed=expectedStore;writes[path]=source;return 'new-revision';
+  }
+  @override Future<String> saveEditedNoteQueued(String path,String source,{required String expectedHash,required EncryptedObjectStore expectedStore})async{
+    editedHash=expectedHash;expectedStoreUsed=expectedStore;writes[path]=source;return 'edited-revision';
+  }
 }
 
 void main() {
@@ -61,6 +71,9 @@ void main() {
     final expected=await carePlanPath(const CareCheckPlan(section:'arachnids',targetPath:target,
       action:'Вода проверена',intervalDays:7,firstCheck:'2026-12-24'));
     expect(sync.writes.keys,[expected]);
+    expect(sync.newPaths,[expected]);
+    expect(sync.unsafeWrites,0);
+    expect(sync.expectedStoreUsed,same(vault.store));
     expect(sync.writes[expected],contains('care-check-plan'));
     expect(vault.files[target]?.text,doc.text);
     expect(sync.writes.containsKey(careJournalPath),isFalse);
@@ -70,6 +83,44 @@ void main() {
     await tester.tap(find.text('Сохранить план'));
     await tester.pumpAndSettle();
     expect(sync.writes,isEmpty);
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('existing plan uses exact conditional queued revision when edited',(tester)async{
+    final vault=_LocalVault()..ready=true..store=EncryptedObjectStore();
+    const target='Areas/Паукообразные/Животные/A.md';
+    final doc=VaultDocument(path:target,bytes:vault.parser.encode('---\ntype: specimen\n---\n# A'),
+      modifiedAt:DateTime(2026,12,24));
+    vault.files[target]=doc;
+    final note=vault.parser.parse(doc);
+    final section=lifeSections.firstWhere((s)=>s.key=='arachnids');
+    const plan=CareCheckPlan(section:'arachnids',targetPath:target,action:'Вода проверена',
+      intervalDays:7,firstCheck:'2026-12-24');
+    final path=await carePlanPath(plan);
+    final planDoc=VaultDocument(path:path,bytes:vault.parser.encode(serializeCareCheckPlan(plan)),
+      modifiedAt:DateTime(2026,12,24),contentHash:'exact-base-revision');
+    vault.files[path]=planDoc;
+    vault.index.rebuild([doc,planDoc]);
+    final credential=CredentialStore(),sync=_RecordingSync(vault);
+    final session=SessionController(credentials:credential,vault:vault,sync:sync,
+      settings:SettingsController(credential,vault),reports:ReportController(vault))
+      ..activeProfileId=localWorkspaceId;
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:MaterialApp(home:Consumer(builder:(context,ref,_)=>Scaffold(
+      body:FilledButton(onPressed:()=>editCareCheckPlan(context,ref,section,note,plan.action,[(vault.parser.parse(planDoc),plan)]),
+        child:const Text('Редактировать')),
+    )))));
+    await tester.tap(find.text('Редактировать'));await tester.pumpAndSettle();
+    await tester.enterText(find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.labelText=='Интервал, дней'),'9');
+    await tester.tap(find.text('Сохранить план'));await tester.pumpAndSettle();
+    expect(sync.unsafeWrites,0);
+    expect(sync.editedHash,'exact-base-revision');
+    expect(sync.expectedStoreUsed,same(vault.store));
+    expect(sync.writes.keys,[path]);
+    expect(sync.writes[path],contains('interval_days: 9'));
     expect(tester.takeException(),isNull);
   });
 
