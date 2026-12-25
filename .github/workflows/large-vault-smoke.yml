@@ -1,0 +1,20 @@
+name: Day 3 synthetic scale smoke
+on:
+  push:
+    branches: ['diag/day3-large-vault-smoke']
+permissions:
+  contents: read
+jobs:
+  synthetic-scale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test tool/large_vault_smoke_test.dart --reporter expanded
