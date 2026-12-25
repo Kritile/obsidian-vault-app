@@ -57,12 +57,15 @@ void main(){
       taskControllerProvider.overrideWith((ref)=>controller),
     ],child:const MaterialApp(home:Scaffold(body:ProjectsScreen()))));
     await tester.pumpAndSettle();
+    expect(tester.takeException(),isNull,reason:'Project list layout');
     await tester.tap(find.text('Alpha'));await tester.pumpAndSettle();
+    expect(tester.takeException(),isNull,reason:'Workspace layout');
     expect(find.text('Рабочее пространство проекта'),findsOneWidget);
     expect(find.byTooltip('Открыть исходную заметку проекта'),findsOneWidget);
     expect(find.textContaining('1 из 2'),findsOneWidget);
     final search=find.widgetWithText(TextField,'Поиск в проекте');
     await tester.enterText(search,'needle');await tester.pumpAndSettle();
+    expect(tester.takeException(),isNull,reason:'Filtered tasks layout');
     expect(find.text('Open needle'),findsOneWidget);
     expect(find.text('Completed other'),findsNothing);
     expect(find.text('Foreign needle'),findsNothing);
@@ -72,6 +75,7 @@ void main(){
     expect(controller.tasks.singleWhere((task)=>task.note.document.path=='Projects/Alpha/One.md').completed,isTrue);
     final writes=vault.saved.length;
     await tester.tap(find.text('Материалы'));await tester.pumpAndSettle();
+    expect(tester.takeException(),isNull,reason:'Filtered materials layout');
     expect(find.text('Material needle'),findsOneWidget);
     expect(find.text('Open needle'),findsNothing);
     vault.add('Archive/Alpha/_Project.md','---\ntype: project\nproject: Alpha\n---\n# Alpha');

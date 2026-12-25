@@ -61,6 +61,49 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
             : (aDone ? 1 : -1);
       });
     final narrow = MediaQuery.sizeOf(context).width < 380;
+    Widget buildProjectCard(BuildContext context,int index){
+                  final project=projects[index];
+                  final scope=controller.index.projectWorkspace(project.document.path);
+                  return _ProjectCard(
+                  project: project,
+                  tasks: scope.tasks,
+                  ambiguous:scope.ambiguous,
+                  onOpen: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ProjectWorkspaceScreen(path:project.document.path),
+                    ),
+                  ),
+                  onTask: !scope.canCreate?null:() => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => CreateTaskScreen(
+                        projects: [scope.name],
+                        initialProject: scope.name,
+                        expectedProjectPath:project.document.path,
+                      ),
+                    ),
+                  ),
+                  onNote: !scope.canCreate?null:() => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => CreateProjectNoteScreen(
+                        projects: [scope.name],
+                        initialProject: scope.name,
+                        expectedProjectPath:project.document.path,
+                      ),
+                    ),
+                  ),
+                  onArchive: () async {
+                    try {
+                      if (store == null || !controller.ready || !identical(controller.store, store)) {
+                        throw StateError('Хранилище было переключено');
+                      }
+                      await projectService.setArchived(project, !_archived(project), expectedStore: store);
+                    } catch (error) {
+                      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось изменить проект: $error')));
+                    }
+                  },
+                );
+
+    }
     return PageScaffold(
       title: 'Проекты',
       subtitle:
@@ -224,57 +267,13 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                 narrow ? 8 : 16,
                 28,
               ),
-              sliver: SliverGrid.builder(
-                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: narrow ? 500 : 420,
-                  mainAxisExtent: narrow ? 244 : 220,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 10,
-                ),
-                itemCount: projects.length,
-                itemBuilder: (context, index) {
-                  final project=projects[index];
-                  final scope=controller.index.projectWorkspace(project.document.path);
-                  return _ProjectCard(
-                  project: project,
-                  tasks: scope.tasks,
-                  ambiguous:scope.ambiguous,
-                  onOpen: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => ProjectWorkspaceScreen(path:project.document.path),
-                    ),
+              sliver: narrow || MediaQuery.textScalerOf(context).scale(16)>20
+                  ? SliverList.builder(itemCount:projects.length,itemBuilder:buildProjectCard)
+                  : SliverGrid.builder(
+                    gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent:420,mainAxisExtent:240,crossAxisSpacing:10,mainAxisSpacing:10,
+                    ),itemCount:projects.length,itemBuilder:buildProjectCard,
                   ),
-                  onTask: !scope.canCreate?null:() => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => CreateTaskScreen(
-                        projects: [scope.name],
-                        initialProject: scope.name,
-                        expectedProjectPath:project.document.path,
-                      ),
-                    ),
-                  ),
-                  onNote: !scope.canCreate?null:() => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => CreateProjectNoteScreen(
-                        projects: [scope.name],
-                        initialProject: scope.name,
-                        expectedProjectPath:project.document.path,
-                      ),
-                    ),
-                  ),
-                  onArchive: () async {
-                    try {
-                      if (store == null || !controller.ready || !identical(controller.store, store)) {
-                        throw StateError('Хранилище было переключено');
-                      }
-                      await projectService.setArchived(projects[index], !_archived(projects[index]), expectedStore: store);
-                    } catch (error) {
-                      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось изменить проект: $error')));
-                    }
-                  },
-                );
-                },
-              ),
             ),
         ],
       ),
@@ -531,7 +530,7 @@ class _ProjectCard extends StatelessWidget {
               LinearProgressIndicator(
                 value: tasks.isEmpty ? 0 : done / tasks.length,
               ),
-              const Spacer(),
+              const SizedBox(height:8),
               Row(
                 children: [
                   IconButton(
