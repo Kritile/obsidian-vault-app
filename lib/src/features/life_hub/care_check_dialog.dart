@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/vault/care_check_plan.dart';
+import '../../core/vault/care_plan_service.dart';
 import '../../core/vault/life_hub.dart';
 import '../../core/vault/vault_models.dart';
 
@@ -154,22 +155,13 @@ Future<void> editCareCheckPlan(
   );
   if (result == null || !current()) return;
   try {
-    final path = await carePlanPath(result);
-    if (!current()) return;
-    final liveTarget = await vault.read(target.document.path);
-    if (!current()) return;
-    if (liveTarget == null || !section.includes(vault.parser.parse(liveTarget))) {
-      throw StateError('Карточка больше не существует');
+    await CarePlanService(vault,sync).save(result,target:target,
+      expectedPlan:existing?.$1,expectedStore:store,current:current);
+    if(current()){
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('План сохранён локально')));
     }
-    final livePlan = await vault.read(path);
-    if (!current()) return;
-    if (existing == null ? livePlan != null
-        : existing.$1.document.path != path || livePlan?.text != existing.$1.document.text) {
-      throw StateError('План изменился или повреждён. Обновите список перед сохранением.');
-    }
-    await sync.saveNote(path, serializeCareCheckPlan(result));
   } catch (e) {
-    if (context.mounted) {
+    if (current()) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось сохранить план: $e')));
     }
   }
