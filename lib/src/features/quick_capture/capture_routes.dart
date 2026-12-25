@@ -9,6 +9,8 @@ import '../projects/project_forms.dart';
 import '../vault/note_screen.dart';
 import 'capture_bridge.dart';
 import 'capture_model.dart';
+import 'capture_templates.dart';
+import '../../core/vault/workspace_navigation.dart';
 
 /// Route returns true once the request is explicitly handled or dismissed.
 /// A lock or profile change leaves external requests queued for later.
@@ -364,6 +366,7 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
   String _folder=quickNoteInbox;
   String? _savedPath;
   var _saving = false;
+  var _loadingTemplate=false;
   String? _error;
 
   @override
@@ -376,12 +379,24 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
   bool _folderAvailable(String folder)=>quickNoteFolders(
     ref.read(vaultControllerProvider).index.notes).contains(folder);
 
+  void _deferIfUnavailable(){
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(mounted&&!_saving&&!_loadingTemplate&&!_sameWorkspace(ref,_profile,_originStore)&&
+          ModalRoute.of(context)?.isCurrent==true){
+        Navigator.of(context).pop(false);
+      }
+    });
+  }
+
   Future<void> _chooseFolder()async{
-    if(_saving||_originStore==null||!_sameWorkspace(ref,_profile,_originStore))return;
+    if(_saving||_loadingTemplate||_originStore==null||!_sameWorkspace(ref,_profile,_originStore))return;
     final folders=quickNoteFolders(ref.read(vaultControllerProvider).index.notes);
     final selected=await showDialog<String>(context:context,
-      builder:(_)=>_QuickNoteFolderPicker(folders:folders,selected:_folder));
-    if(!mounted||selected==null||!_sameWorkspace(ref,_profile,_originStore))return;
+      builder:(_)=>_CaptureDialogGuard(profile:_profile,store:_originStore,
+        child:_QuickNoteFolderPicker(folders:folders,selected:_folder)));
+    if(!mounted)return;
+    if(!_sameWorkspace(ref,_profile,_originStore)){_deferIfUnavailable();return;}
+    if(selected==null)return;
     if(!_folderAvailable(selected)){
       setState(()=>_error='Выбранная папка больше недоступна. Выберите другую.');
       return;
@@ -392,8 +407,40 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
     });
   }
 
+  Future<void> _chooseTemplate()async{
+    if(widget.shared||_saving||_loadingTemplate||_originStore==null||
+        !_sameWorkspace(ref,_profile,_originStore)){
+      return;
+    }
+    final vault=ref.read(vaultControllerProvider);
+    final at=_created??DateTime.now();
+    final choices=quickTemplateChoices(vault.index.notes,title:_title.text,at:at);
+    final selected=await showDialog<QuickTemplateChoice>(context:context,
+      builder:(_)=>_CaptureDialogGuard(profile:_profile,store:_originStore,
+        child:_QuickTemplatePicker(choices:choices)));
+    if(!mounted)return;
+    if(!_sameWorkspace(ref,_profile,_originStore)){_deferIfUnavailable();return;}
+    if(selected==null||!selected.available)return;
+    setState((){_loadingTemplate=true;_error=null;});
+    try{
+      final live=await vault.read(selected.path);
+      if(!mounted||!_sameWorkspace(ref,_profile,_originStore))return;
+      final indexed=vault.index.byPath(selected.path);
+      if(live==null||live.remoteOnly||live.metadataOnly||live.text!=selected.source||
+          indexed==null||!workspaceNoteVisible(indexed)||indexed.document.text!=selected.source){
+        throw StateError('Шаблон изменился или больше недоступен. Откройте предпросмотр заново.');
+      }
+      _created??=at;
+      _body.text=appendQuickTemplate(_body.text,selected.body);
+    }catch(error){
+      if(mounted)setState(()=>_error=error.toString());
+    }finally{
+      if(mounted){setState(()=>_loadingTemplate=false);_deferIfUnavailable();}
+    }
+  }
+
   Future<void> _save() async {
-    if (_saving || !_form.currentState!.validate()) return;
+    if (_saving || _loadingTemplate || !_form.currentState!.validate()) return;
     if (_originStore == null || !_sameWorkspace(ref,_profile,_originStore)) return;
     setState(() {
       _saving=true;
@@ -446,7 +493,7 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
     ref.watch(vaultControllerProvider);
     if (_originStore == null || !_sameWorkspace(ref,_profile,_originStore)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_saving && ModalRoute.of(context)?.isCurrent == true) {
+        if (mounted && !_saving && !_loadingTemplate && ModalRoute.of(context)?.isCurrent == true) {
           Navigator.of(context).pop(false);
         }
       });
@@ -455,7 +502,7 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
       );
     }
     return PopScope(
-      canPop: !_saving,
+      canPop: !_saving&&!_loadingTemplate,
       child: Scaffold(
         appBar: AppBar(title: const Text('Быстрая заметка')),
         body: SafeArea(
@@ -476,12 +523,12 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
                           title:const Text('Папка заметки'),
                           subtitle:Text(_folder,maxLines:2,overflow:TextOverflow.ellipsis),
                           trailing:const Icon(Icons.chevron_right),
-                          onTap:_saving?null:_chooseFolder,
+                          onTap:_saving||_loadingTemplate?null:_chooseFolder,
                         ),
                         const SizedBox(height: 12),
                         TextFormField(
                           controller: _title,
-                          enabled: !_saving,
+                          enabled: !_saving&&!_loadingTemplate,
                           autofocus: _title.text.isEmpty,
                           maxLength: quickNoteMaxTitle,
                           textInputAction: TextInputAction.next,
@@ -493,10 +540,18 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
                               ? 'Введите название'
                               : null,
                         ),
+                        if(!widget.shared)...[
+                          const SizedBox(height:8),
+                          OutlinedButton.icon(
+                            onPressed:_saving||_loadingTemplate?null:_chooseTemplate,
+                            icon:const Icon(Icons.note_add_outlined),
+                            label:Text(_loadingTemplate?'Загрузка шаблона…':'Вставить шаблон'),
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         TextFormField(
                           controller: _body,
-                          enabled: !_saving,
+                          enabled: !_saving&&!_loadingTemplate,
                           minLines: 5,
                           maxLines: 14,
                           decoration: const InputDecoration(
@@ -522,7 +577,7 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
                         ],
                         const SizedBox(height: 20),
                         FilledButton.icon(
-                          onPressed: _saving ? null : _save,
+                          onPressed: _saving||_loadingTemplate ? null : _save,
                           icon: _saving
                               ? const SizedBox.square(
                                   dimension: 18,
@@ -577,6 +632,76 @@ class _QuickNoteFolderPickerState extends State<_QuickNoteFolderPicker>{
               onTap:()=>Navigator.of(context).pop(folder));
           })),
         Align(alignment:Alignment.centerRight,child:TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Отмена'))),
+      ])),
+    ));
+  }
+}
+
+class _CaptureDialogGuard extends ConsumerWidget{
+  const _CaptureDialogGuard({required this.profile,required this.store,required this.child});
+  final String? profile;
+  final EncryptedObjectStore? store;
+  final Widget child;
+  @override
+  Widget build(BuildContext context,WidgetRef ref){
+    ref.watch(sessionControllerProvider);ref.watch(vaultControllerProvider);
+    if(_sameWorkspace(ref,profile,store))return child;
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(context.mounted&&ModalRoute.of(context)?.isCurrent==true){
+        Navigator.of(context).pop();
+      }
+    });
+    return const Dialog(child:Padding(padding:EdgeInsets.all(16),child:Text('Хранилище заблокировано')));
+  }
+}
+
+class _QuickTemplatePicker extends StatefulWidget{
+  const _QuickTemplatePicker({required this.choices});
+  final List<QuickTemplateChoice> choices;
+  @override
+  State<_QuickTemplatePicker> createState()=>_QuickTemplatePickerState();
+}
+class _QuickTemplatePickerState extends State<_QuickTemplatePicker>{
+  String query='';
+  QuickTemplateChoice? chosen;
+  @override
+  Widget build(BuildContext context){
+    final selected=chosen;
+    final needle=query.trim().toLowerCase().replaceAll('ё','е');
+    final matches=widget.choices.where((item)=>item.path.toLowerCase().replaceAll('ё','е').contains(needle)).toList();
+    return Dialog(insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:20),
+      child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:520,maxHeight:600),
+      child:Padding(padding:const EdgeInsets.all(14),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Text(selected==null?'Шаблоны заметок':'Предпросмотр шаблона',style:Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height:8),
+        if(selected==null)...[
+          const Text('Статический текст из локальных шаблонов. YAML и скрипты не копируются.'),
+          const SizedBox(height:8),
+          TextField(decoration:const InputDecoration(labelText:'Найти шаблон',prefixIcon:Icon(Icons.search)),
+            onChanged:(value)=>setState(()=>query=value)),
+          const SizedBox(height:6),
+          Flexible(child:matches.isEmpty?const Center(child:Text('Нет подходящих шаблонов')):
+            ListView.builder(shrinkWrap:true,itemCount:matches.length,itemBuilder:(context,index){
+              final item=matches[index];
+              return ListTile(dense:true,contentPadding:EdgeInsets.zero,
+                title:Text(item.name,maxLines:2,overflow:TextOverflow.ellipsis),
+                subtitle:Tooltip(message:item.problem??item.path,child:Text(item.problem??item.path,maxLines:2,overflow:TextOverflow.ellipsis)),
+                leading:MediaQuery.sizeOf(context).width<380?null:Icon(item.available?Icons.description_outlined:Icons.code_off),
+                enabled:item.available,onTap:item.available?()=>setState(()=>chosen=item):null);
+            })),
+          Align(alignment:Alignment.centerRight,child:TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Отмена'))),
+        ]else...[
+          Text(selected.path,style:Theme.of(context).textTheme.labelSmall),
+          const SizedBox(height:8),
+          Flexible(child:SingleChildScrollView(child:Text(selected.body))),
+          const SizedBox(height:8),
+          const Text('Добавится в конец текущего текста заметки.'),
+          Wrap(alignment:WrapAlignment.end,spacing:4,children:[
+            TextButton(onPressed:()=>setState(()=>chosen=null),child:const Text('Назад')),
+            TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Отмена')),
+            FilledButton(onPressed:()=>Navigator.of(context).pop(selected),child:const Text('Вставить в заметку')),
+          ]),
+        ],
       ])),
     ));
   }
