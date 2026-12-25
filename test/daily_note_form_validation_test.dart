@@ -2,12 +2,56 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:intl/intl.dart';
 import 'package:pavel_vault/src/app/providers.dart';
+import 'package:pavel_vault/src/app/report_controller.dart';
+import 'package:pavel_vault/src/app/session_controller.dart';
+import 'package:pavel_vault/src/app/settings_controller.dart';
+import 'package:pavel_vault/src/app/sync_controller.dart';
+import 'package:pavel_vault/src/core/crypto/credential_store.dart';
+import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
+import 'package:pavel_vault/src/core/vault/vault_models.dart';
+import 'package:pavel_vault/src/features/daily/daily_screen.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/features/daily/create_daily_note_screen.dart';
 
 void main(){
   setUpAll(()=>initializeDateFormatting('ru'));
+  testWidgets('day screen edits existing factual metrics and distinguishes zero from missing on Fold',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    final now=DateTime.now(),vault=VaultController()..ready=true..store=EncryptedObjectStore();
+    final path='Daily/${DateFormat('dd MMMM yyyy','en').format(now)}.md';
+    final source='---\ncreated: ${DateFormat('yyyy-MM-dd').format(now)}\nstep: 0\nsleep: 7.5\ncalories:\n---\n# Day\n';
+    final doc=VaultDocument(path:path,bytes:vault.parser.encode(source),modifiedAt:now);
+    vault.index.rebuild([doc]);
+    final credential=CredentialStore(),sync=SyncController(vault);
+    final session=SessionController(credentials:credential,vault:vault,sync:sync,
+      settings:SettingsController(credential,vault),reports:ReportController(vault))
+      ..activeProfileId=localWorkspaceId..initialized=true;
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:const MaterialApp(home:Scaffold(body:DailyScreen()))));
+    await tester.pumpAndSettle();
+    expect(find.text('Показатели дня'),findsOneWidget);
+    expect(find.text('0'),findsOneWidget);
+    expect(find.text('—'),findsOneWidget);
+    await tester.tap(find.byTooltip('Изменить показатели'));await tester.pumpAndSettle();
+    final steps=find.widgetWithText(TextFormField,'Шаги');
+    final sleep=find.widgetWithText(TextFormField,'Сон, часы');
+    final calories=find.widgetWithText(TextFormField,'Калории');
+    expect(tester.widget<TextFormField>(steps).controller!.text,'0');
+    expect(tester.widget<TextFormField>(sleep).controller!.text,'7.5');
+    expect(tester.widget<TextFormField>(calories).controller!.text,isEmpty);
+    await tester.enterText(steps,'-1');
+    await tester.tap(find.text('Сохранить показатели'));await tester.pumpAndSettle();
+    expect(find.text('Введите неотрицательное целое число'),findsOneWidget);
+    await tester.tap(find.text('Отмена'));await tester.pumpAndSettle();
+    expect(vault.index.byPath(path)?.document.text,source);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('daily note form explains local-first saving and rejects negative steps offscreen',(tester)async{
     await tester.binding.setSurfaceSize(const Size(240,600));
     addTearDown(()=>tester.binding.setSurfaceSize(null));

@@ -4,6 +4,9 @@ import 'package:intl/intl.dart';
 
 import '../../app/providers.dart';
 import '../../core/vault/vault_models.dart';
+import '../../core/vault/daily_note_service.dart';
+import 'create_daily_note_screen.dart';
+import 'daily_metrics_dialog.dart';
 import '../../shared/page_scaffold.dart';
 import '../vault/note_screen.dart';
 import 'training_form_screen.dart';
@@ -20,9 +23,9 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = ref.watch(vaultControllerProvider);
-    final end = _selected
-        .add(const Duration(days: 1))
+    final end = DateTime(_selected.year,_selected.month,_selected.day+1)
         .subtract(const Duration(milliseconds: 1));
+    final candidates = DailyNoteService.candidatesForDate(controller.index.notes,_selected);
     final entries = controller.index.workEntries(
       ReportPeriod(start: _selected, end: end, type: 'daily'),
     );
@@ -91,6 +94,8 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          _metrics(candidates),
           const SizedBox(height: 12),
           _SectionCard(
             title: 'Выполненная работа',
@@ -176,8 +181,82 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
     );
   }
 
-  void _shift(int days) =>
-      setState(() => _selected = _selected.add(Duration(days: days)));
+  Widget _metrics(List<ParsedNote> candidates) {
+    final note = candidates.length == 1 && DailyNoteService.matchesDate(candidates.single,_selected)
+        ? candidates.single : null;
+    final downloadable = note != null && !note.document.remoteOnly && !note.document.metadataOnly;
+    final vault = ref.watch(vaultControllerProvider);
+    final session = ref.watch(sessionControllerProvider);
+    final available = vault.ready && !session.locked && !session.busy;
+    return _SectionCard(
+      title:'Показатели дня',icon:Icons.monitor_heart_outlined,empty:'',
+      trailing:downloadable ? IconButton(
+        tooltip:'Изменить показатели',icon:const Icon(Icons.edit_outlined),
+        onPressed:available ? ()=>_editMetrics(note) : null,
+      ) : null,
+      children:[
+        if (note != null) ...[
+          for (final entry in DailyNoteService.metricLabels.entries)
+            Padding(padding:const EdgeInsets.only(top:10),child:Row(
+              children:[
+                Expanded(child:Text(entry.value)),
+                Flexible(child:Text(
+                  DailyNoteService.metricValue(note,entry.key).isEmpty
+                      ? '—' : DailyNoteService.metricValue(note,entry.key),
+                  textAlign:TextAlign.end,
+                  style:Theme.of(context).textTheme.titleMedium,
+                )),
+              ],
+            )),
+          TextButton.icon(
+            onPressed:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>NoteScreen(note:note))),
+            icon:const Icon(Icons.description_outlined),
+            label:const Text('Открыть заметку'),
+          ),
+          if(!downloadable) const Text('Сначала загрузите заметку.'),
+        ] else if(candidates.isNotEmpty) ...[
+          const Text('Дата не определена однозначно. Проверьте заметки:'),
+          for(final candidate in candidates)
+            TextButton(
+              onPressed:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>NoteScreen(note:candidate))),
+              child:Text(candidate.document.path),
+            ),
+        ] else ...[
+          const Text('За этот день нет ежедневной заметки.'),
+          TextButton.icon(
+            onPressed:available ? ()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>CreateDailyNoteScreen(date:_selected))) : null,
+            icon:const Icon(Icons.add),label:const Text('Создать заметку'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _editMetrics(ParsedNote note) async {
+    final vault = ref.read(vaultControllerProvider);
+    final session = ref.read(sessionControllerProvider);
+    if (!vault.ready || session.locked || session.busy) return;
+    final store = vault.store, date = _selected;
+    final profile = session.activeProfileId;
+    final service = ref.read(dailyNoteServiceProvider);
+    void guard() {
+      if (!mounted || !vault.ready || !identical(vault.store,store) ||
+          session.locked || session.busy || session.activeProfileId != profile) {
+        throw StateError('Хранилище было переключено. Откройте форму заново.');
+      }
+    }
+    await showDialog<void>(
+      context:context, barrierDismissible:false,
+      builder:(_)=>DailyMetricsDialog(note:note,save:(changes){
+        guard();
+        return service.updateMetrics(date:date,original:note,changes:changes,
+            expectedStore:store,ensureAvailable:guard);
+      }),
+    );
+  }
+
+  void _shift(int days) => setState(() => _selected =
+      DateTime(_selected.year,_selected.month,_selected.day+days));
 
   Future<void> _pickDate() async {
     final value = await showDatePicker(
@@ -186,7 +265,7 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
       firstDate: DateTime(2020),
       lastDate: DateTime.now().add(const Duration(days: 3650)),
     );
-    if (value != null) setState(() => _selected = _day(value));
+    if (mounted && value != null) setState(() => _selected = _day(value));
   }
 
   Future<void> _addWork() async {
