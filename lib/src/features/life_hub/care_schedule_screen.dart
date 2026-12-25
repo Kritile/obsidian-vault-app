@@ -8,6 +8,7 @@ import '../../core/vault/life_history_cache.dart';
 import '../../core/vault/life_hub.dart';
 import '../vault/note_screen.dart';
 import 'collections_hub_screen.dart';
+import 'care_check_dialog.dart';
 
 class CareScheduleScreen extends ConsumerStatefulWidget {
   const CareScheduleScreen({super.key});
@@ -68,6 +69,13 @@ class _CareScheduleScreenState extends ConsumerState<CareScheduleScreen>{
     await showCollectionAction(context,ref,section,target,initialAction:plan.action);
   }
 
+  Future<void> _editPlan(CareScheduleEntry entry,Object? origin)async{
+    if(!_current(origin)||entry.issue!=null||entry.target==null||entry.plan==null||entry.sources.length!=1)return;
+    final plan=entry.plan!;
+    final section=lifeSections.firstWhere((s)=>s.key==plan.section);
+    await editCareCheckPlan(context,ref,section,entry.target!.note,plan.action,[(entry.sources.single,plan)]);
+  }
+
   String _title(CareScheduleEntry entry){
     final note=entry.target?.note;
     if(note==null)return entry.plan?.targetPath??entry.sources.first.document.path;
@@ -95,9 +103,12 @@ class _CareScheduleScreenState extends ConsumerState<CareScheduleScreen>{
               onPressed:origin==null?null:()=>_openExact(entry.sources[i].document.path,origin),
               icon:const Icon(Icons.description_outlined),
             ),
-          if(entry.issue==null&&entry.target!=null)
+          if(entry.issue==null&&entry.target!=null)...[
+            IconButton(tooltip:'Изменить план',icon:const Icon(Icons.event_repeat),
+              onPressed:origin==null?null:()=>_editPlan(entry,origin)),
             IconButton(tooltip:'Записать уход',icon:const Icon(Icons.add_task),
               onPressed:origin==null?null:()=>_record(entry,origin)),
+          ],
         ]),
       ],
     )));
