@@ -82,10 +82,12 @@ class TaskController extends ChangeNotifier {
     return store;
   }
 
-  Future<String> _saveRevision(VaultDocument document,String source,EncryptedObjectStore store) async {
+  Future<String> _saveRevision(VaultDocument document,String source,EncryptedObjectStore store,{bool background=true}) async {
     final hash = document.contentHash ?? base64UrlEncode((await Sha256().hash(document.bytes)).bytes);
     if (!identical(_vault.store,store)) throw StateError('Хранилище изменилось');
-    return _sync.saveEditedNote(document.path, source, expectedHash:hash, expectedStore:store);
+    return background
+        ? _sync.saveEditedNoteQueued(document.path, source, expectedHash:hash, expectedStore:store)
+        : _sync.saveEditedNote(document.path, source, expectedHash:hash, expectedStore:store);
   }
 
   List<EmbeddedTask> get embedded => [
@@ -239,7 +241,7 @@ ${description?.trim() ?? ''}
     for (var attempt=0;attempt<1000;attempt++) {
       if (!identical(_vault.store,store)) throw StateError('Хранилище изменилось');
       try {
-        await _sync.saveNewNoteIfAbsent(path,text,expectedStore:store);
+        await _sync.saveNewNoteQueued(path,text,expectedStore:store);
         saved=true;
         break;
       } on NoteRevisionChanged {
@@ -373,7 +375,8 @@ ${description?.trim() ?? ''}
       ['project'],
       project,
     );
-    final revision=await _saveRevision(task.note.document,source,store);
+    // Preserve upload-before-move ordering for path changes.
+    final revision=await _saveRevision(task.note.document,source,store,background:false);
     if (!identical(_vault.store, store)) {
       throw StateError('Задача сохранена, но перенос не выполнен: хранилище изменилось');
     }

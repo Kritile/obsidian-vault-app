@@ -22,6 +22,7 @@ class _Sync extends SyncController{
   int stopped=0;
   @override bool get fullSyncActive=>running;
   @override void stopFullSync(){stopped++;notifyListeners();}
+  void showBackground(){running=false;progress=const SyncProgress(message:'Private upload',completed:0,total:1);notifyListeners();}
   void show(bool value){running=value;progress=value?const SyncProgress(message:'Private file',completed:1,total:4):null;notifyListeners();}
 }
 class _Session extends SessionController{
@@ -32,6 +33,29 @@ class _Session extends SessionController{
 
 void main(){
   setUpAll(()=>initializeDateFormatting('ru'));
+  testWidgets('point upload does not block navigation or input', (tester) async {
+    final vault=VaultController(),store=CredentialStore();
+    final settings=SettingsController(store,vault),sync=_Sync(vault);
+    final session=_Session(vault,store,settings,sync)..initialized=true..activeProfileId=localWorkspaceId;
+    var viewed=0;
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      settingsControllerProvider.overrideWith((ref)=>settings),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:const PavelVaultApp()));
+    await tester.pumpAndSettle();
+    unawaited(Navigator.of(tester.element(find.byType(AppShell))).push<void>(MaterialPageRoute(builder:(_)=>
+      Scaffold(body:Center(child:TextButton(onPressed:()=>viewed++,child:const Text('Локальная заметка')))))));
+    await tester.pumpAndSettle();
+    sync.showBackground();await tester.pump();
+    expect(find.byType(SyncProgressOverlay),findsNothing);
+    expect(find.text('Private upload'),findsNothing);
+    await tester.tap(find.text('Локальная заметка'));expect(viewed,1);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('minimized full sync allows local viewing, restores controls, hides on lock and resets for next run',(tester)async{
     final vault=VaultController(),store=CredentialStore();
     final settings=SettingsController(store,vault),sync=_Sync(vault);

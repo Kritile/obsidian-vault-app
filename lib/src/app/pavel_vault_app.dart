@@ -56,7 +56,10 @@ class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindi
             child: child ?? const SizedBox.expand(),
           ),
         );
-        final progress = locked||!session.initialized?null:sync.progress;
+        // Only an explicitly requested full sync owns the modal progress UI.
+        // Point uploads (including the technical log and queued saves) run
+        // without intercepting input or exposing private filenames.
+        final progress = locked||!session.initialized||!sync.fullSyncActive?null:sync.progress;
         final notice = locked||!session.initialized?null:sync.operationNotice;
 
         // Keep this hierarchy stable even when progress/notice values change.

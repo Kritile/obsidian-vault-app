@@ -345,7 +345,7 @@ class SyncController extends ChangeNotifier {
   }
 
   Future<void> _lifeQueue = Future<void>.value();
-  Future<void> _captureLife(String type, String path, {String oldPath = ''}) {
+  Future<void> _captureLife(String type, String path, {String oldPath = '', bool queueOnly = false}) {
     final sourceStore = _vault.store;
     final operation = _lifeQueue.then((_) async {
       try {
@@ -357,12 +357,14 @@ class SyncController extends ChangeNotifier {
         );
         final engine = _engine;
         if (recorded != null && engine != null && identical(sourceStore, _vault.store)) {
-          final result = await engine.synchronizeFile(recorded);
-          if (!_disposed && identical(engine, _engine) && identical(sourceStore, _vault.store)) {
-            conflicts = [
-              ...conflicts.where((item) => item.path != recorded),
-              ...result.conflicts,
-            ];
+          final delivery = _finishLifeFile(engine, sourceStore, recorded);
+          if (queueOnly) {
+            // The journal entry itself is already durable. The user must
+            // not wait for its network upload before queueing the edited note.
+            unawaited(delivery);
+            await engine.persistPending();
+          } else {
+            await delivery;
           }
         }
       } catch (error) {
@@ -374,6 +376,23 @@ class SyncController extends ChangeNotifier {
     });
     _lifeQueue = operation;
     return operation;
+  }
+
+  Future<void> _finishLifeFile(
+    SyncEngine engine, EncryptedObjectStore sourceStore, String recorded,
+  ) async {
+    try {
+      final result = await engine.synchronizeFile(recorded);
+      if (!_disposed && identical(engine, _engine) && identical(sourceStore, _vault.store)) {
+        conflicts = [
+          ...conflicts.where((item) => item.path != recorded),
+          ...result.conflicts,
+        ];
+        notifyListeners();
+      }
+    } catch (error) {
+      AppLog.warning('LifeLog', 'Технический журнал остался локально: $error');
+    }
   }
 
   Future<void> saveNote(String path, String source) async {
@@ -422,7 +441,7 @@ class SyncController extends ChangeNotifier {
         throw StateError('Хранилище было переключено');
       }
       if (previous != null && previous.text != source) {
-        await _captureLife('edit', path);
+        await _captureLife('edit', path, queueOnly: queueOnly);
       }
       // The vault index is already refreshed by the local write. Do not
       // await derived report/notification hooks that may perform network IO
