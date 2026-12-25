@@ -41,6 +41,18 @@ class _BoundarySync extends SyncController {
     return super.saveEditedNote(path,source,expectedHash:expectedHash,expectedStore:expectedStore);
   }
   @override
+  Future<String> saveEditedNoteQueued(String path,String source,{
+    required String expectedHash,required EncryptedObjectStore expectedStore,
+  })async{
+    await _race(path);
+    return super.saveEditedNoteQueued(path,source,expectedHash:expectedHash,expectedStore:expectedStore);
+  }
+  @override
+  Future<String> saveNewNoteQueued(String path,String source,{required EncryptedObjectStore expectedStore})async{
+    await _race(path);
+    return super.saveNewNoteQueued(path,source,expectedStore:expectedStore);
+  }
+  @override
   Future<String> saveNewNoteIfAbsent(String path,String source,{required EncryptedObjectStore expectedStore})async{
     await _race(path);
     return super.saveNewNoteIfAbsent(path,source,expectedStore:expectedStore);

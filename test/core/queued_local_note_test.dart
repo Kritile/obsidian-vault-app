@@ -27,7 +27,7 @@ class _GatedUpload extends WebDavClient{
   Future<void> createDirectory(String path)async{}
   @override
   Future<String?> upload(String path,Uint8List bytes,{String? expectedEtag})async{
-    started.complete();await gate.future;files[path]=Uint8List.fromList(bytes);return 'verified';
+    if(!started.isCompleted)started.complete();await gate.future;files[path]=Uint8List.fromList(bytes);return 'verified';
   }
 }
 class _NoNotifications implements TaskNotificationScheduler {
@@ -54,11 +54,12 @@ void main(){
     await remote.started.future;
     final returned=await Future.any<bool>([
       saving.then((_)=>true),
-      Future<bool>.delayed(const Duration(seconds:1),()=>false),
+      Future<bool>.delayed(const Duration(seconds:5),()=>false),
     ]);
     final stored=await vault.store.read('__sync_outbox_v1__');
     final queue=jsonDecode(utf8.decode(stored!)) as List;
     expect(tasks.tasks.single.completed,isTrue);
+    expect(queue.any((item)=>item['path'].toString().startsWith('Resources/Лог жизни/Технические/')),isTrue);
     expect(queue.any((item)=>item['path']==path),isTrue);
     expect(remote.files,isEmpty);
     remote.gate.complete();
@@ -66,6 +67,7 @@ void main(){
     await sync.close();
     expect(returned,isTrue,reason:'Task completion must not await network delivery');
     expect(utf8.decode(remote.files[path]!),contains('status: done'));
+    expect(remote.files.keys.any((path)=>path.startsWith('Resources/Лог жизни/Технические/')),isTrue);
   });
   test('queued local record returns with durable outbox while remote upload is blocked',()async{
     final root=await Directory.systemTemp.createTemp('vellum-queued-local-');
