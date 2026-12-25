@@ -65,12 +65,17 @@ void main(){
     ],child:MaterialApp(home:NoteScreen(note:note,pickAttachment:()=>file.future))));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.edit_outlined));await tester.pumpAndSettle();
+    final originalController=tester.widget<TextField>(find.byType(TextField)).controller!;
     await tester.tap(find.byIcon(Icons.attach_file));await tester.pump();
     vault.store=_DraftStore();
     file.complete(FilePickerResult([PlatformFile(name:'sample.png',size:3,bytes:Uint8List.fromList([1,2,3]))]));
     await tester.pumpAndSettle();
     expect(sync.writes,isEmpty);
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,'# Original');
+    expect(originalController.text,'# Original');
+    // The old editor is retained unchanged but must no longer expose the
+    // previous workspace's text after the store has switched.
+    expect(find.byType(TextField),findsNothing);
+    expect(find.text('Хранилище закрыто или переключено'),findsOneWidget);
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox());await tester.pump();
   });
