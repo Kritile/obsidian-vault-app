@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +22,32 @@ class _LocalStore extends EncryptedObjectStore{
   @override Future<void> remove(String key)async{values.remove(key);}
 }
 void main(){
+ testWidgets('opening notes records exact recent paths locally and excludes private notes',(tester)async{
+   final local=_LocalStore();
+   final vault=VaultController()..ready=true..store=local;
+   final credentials=CredentialStore(),sync=SyncController(vault);
+   final settings=SettingsController(credentials,vault);
+   final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+     settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+   Future<void> open(String path,String content)async{
+     final note=vault.parser.parse(VaultDocument(path:path,bytes:vault.parser.encode(content),modifiedAt:DateTime.utc(2026,12,25)));
+     await tester.pumpWidget(ProviderScope(overrides:[
+       vaultControllerProvider.overrideWith((ref)=>vault),
+       syncControllerProvider.overrideWith((ref)=>sync),
+       sessionControllerProvider.overrideWith((ref)=>session),
+     ],child:MaterialApp(home:NoteScreen(key:ValueKey(path),note:note))));
+     await tester.pumpAndSettle();
+   }
+   await open('A/First.md','# First');
+   await open('B/Second.md','# Second');
+   await open('A/First.md','# First');
+   await open('Archive/Old.md','# Old');
+   await open('Notes/Secret.md','---\ntags: [secret]\n---\n# Secret');
+   const key='__vellum_workspace_recent_v1__';
+   expect(local.values[key],isNotNull);
+   expect(jsonDecode(utf8.decode(local.values[key]!)),['A/First.md','B/Second.md']);
+   expect(tester.takeException(),isNull);
+ });
  test('wiki links preserve full folder path and reject broken syntax',(){
    expect(workspaceWikiLink('A/Note.md'),'[[A/Note]]');
    expect(workspaceWikiLink('A/Table.base'),'[[A/Table.base]]');
