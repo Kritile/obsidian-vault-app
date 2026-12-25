@@ -1,4 +1,4 @@
-import '../../core/markdown/markdown_fences.dart';
+import '../../core/vault/markdown_fences.dart';
 import '../../core/markdown/obsidian_parser.dart';
 import '../../core/vault/life_hub.dart';
 import '../../core/vault/vault_models.dart';
