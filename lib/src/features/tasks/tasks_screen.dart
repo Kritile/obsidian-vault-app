@@ -22,11 +22,35 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   var _mode = 'list';
   var _calendarDay = DateTime.now();
   String? _kanbanProject;
+  Object? _searchStore;
+  bool _searchVisible=false;
+  String _query='';
+  int _searchRevision=0;
+
+  void _resetSearch({bool close=false}) {
+    _query='';
+    _searchRevision++;
+    if(close) _searchVisible=false;
+  }
+
+  String _normalizeSearch(String value)=>value.toLowerCase().replaceAll('ё','е');
+  List<String> get _searchTerms=>_normalizeSearch(_query).trim().split(RegExp(r'\s+')).where((part)=>part.isNotEmpty).toList(growable:false);
+  bool _matches(List<String> terms,Iterable<String> fields){
+    if(terms.isEmpty)return true;
+    final text=_normalizeSearch(fields.join(' '));
+    return terms.every(text.contains);
+  }
 
   @override
   Widget build(BuildContext context) {
     final vault = ref.watch(vaultControllerProvider);
     final controller = ref.watch(taskControllerProvider);
+    final activeStore=vault.ready?vault.store:null;
+    if(!identical(activeStore,_searchStore)){
+      _searchStore=activeStore;
+      _resetSearch(close:true);
+      _kanbanProject=null;
+    }
     final projects = vault.index.projects
         .where((note) => note.frontmatter['archived'] != true)
         .map((note) => note.frontmatter['project']?.toString() ?? note.title)
@@ -37,6 +61,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       subtitle:
           '${controller.select(TaskView.all).length} открытых · ${controller.embedded.where((item) => !item.task.completed).length} чекбоксов',
       actions: [
+        if(_mode=='list') IconButton(
+          tooltip:_searchVisible?'Закрыть поиск задач':'Поиск задач',
+          onPressed:()=>setState((){
+            if(_searchVisible){_resetSearch(close:true);}else{_searchVisible=true;}
+          }),
+          icon:Icon(_searchVisible?Icons.search_off:Icons.search),
+        ),
         IconButton(
           tooltip: 'Новая задача',
           onPressed: () => Navigator.of(context).push(
@@ -96,8 +127,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   }
 
   Widget _list(TaskController controller, List<String> projects) {
-    final tasks = controller.select(_view);
-    final embedded = controller.embedded;
+    final terms=_searchTerms;
+    final tasks=controller.select(_view).where((task)=>_matches(terms,[
+      task.title,task.project??'',task.path,task.note.body,
+    ])).toList(growable:false);
+    final embedded=_view==TaskView.inbox
+        ? controller.embedded.where((item)=>!item.task.completed && _matches(terms,[
+            item.task.text,item.note.title,item.note.document.path,
+          ])).toList(growable:false)
+        : const <EmbeddedTask>[];
     return Column(
       children: [
         SizedBox(
@@ -118,19 +156,35 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ],
           ),
         ),
+        if(_searchVisible)
+          Padding(padding:const EdgeInsets.fromLTRB(12,4,12,8),child:TextFormField(
+            key:ValueKey((_searchStore,_searchRevision)),initialValue:_query,
+            textInputAction:TextInputAction.search,
+            decoration:InputDecoration(
+              hintText:'Поиск по задачам',
+              prefixIcon:const Icon(Icons.search),
+              suffixIcon:_query.isEmpty?null:IconButton(
+                tooltip:'Очистить поиск задач',
+                onPressed:()=>setState(_resetSearch),icon:const Icon(Icons.clear)),
+            ),
+            onChanged:(value)=>setState(()=>_query=value),
+          )),
+        if(terms.isNotEmpty)
+          Padding(padding:const EdgeInsets.fromLTRB(16,0,16,6),
+            child:Align(alignment:Alignment.centerLeft,child:Text('Найдено: ${tasks.length+embedded.length}',
+              style:Theme.of(context).textTheme.labelMedium))),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(10, 4, 10, 28),
             children: [
-              if (tasks.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(28),
-                  child: Center(child: Text('В этом представлении задач нет')),
+              if (tasks.isEmpty && embedded.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Center(child: Text(terms.isNotEmpty?'По запросу ничего не найдено':'В этом представлении задач нет')),
                 ),
               for (final task in tasks)
                 _TaskTile(task: task, projects: projects),
-              if (_view == TaskView.inbox &&
-                  embedded.any((item) => !item.task.completed)) ...[
+              if (embedded.isNotEmpty) ...[
                 const Padding(
                   padding: EdgeInsets.fromLTRB(8, 20, 8, 8),
                   child: Text(
@@ -138,9 +192,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
-                for (final item in embedded.where(
-                  (item) => !item.task.completed,
-                ))
+                for (final item in embedded)
                   Card(
                     child: ListTile(
                       leading: const Icon(Icons.check_box_outline_blank),
