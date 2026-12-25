@@ -23,8 +23,21 @@ class _Notifications implements TaskNotificationScheduler {
   @override Future<void> reconcile(Iterable<TaskDefinition> tasks) async {}
   @override void dispose(){}
 }
-Widget _app(_Vault vault) {
-  final task=TaskController(vault,SyncController(vault),_Notifications());
+class _PriorityTasks extends TaskController {
+  _PriorityTasks(this.vault):super(vault,SyncController(vault),_Notifications());
+  final _Vault vault;
+  final changes=<String>[];
+  @override
+  Future<void> setPriority(TaskDefinition task,String priority)async {
+    changes.add('${task.id}:$priority');
+    vault.replace(tasks.map((item)=>item.id==task.id
+      ? VaultDocument(path:item.path,bytes:vault.parser.encode(vault.parser.updateFrontmatter(item.note.document.text,['priority'],priority)),modifiedAt:DateTime.now())
+      : item.note.document).toList());
+    notifyListeners();
+  }
+}
+Widget _app(_Vault vault,{TaskController? controller}) {
+  final task=controller??TaskController(vault,SyncController(vault),_Notifications());
   return ProviderScope(overrides:[
     vaultControllerProvider.overrideWith((ref)=>vault),
     taskControllerProvider.overrideWith((ref)=>task),
@@ -32,6 +45,30 @@ Widget _app(_Vault vault) {
 }
 void main() {
   setUpAll(()=>initializeDateFormatting('ru'));
+  testWidgets('changes priority from list action and filters tasks without network', (tester) async {
+    final vault=_Vault();
+    VaultDocument task(String id,String priority)=>VaultDocument(
+      path:'Tasks/$id.md',
+      bytes:vault.parser.encode('---\ntype: task\nid: $id\nstatus: todo\npriority: $priority\n---\n# $id'),
+      modifiedAt:DateTime.now());
+    vault.replace([task('First','medium'),task('Second','low')]);
+    final controller=_PriorityTasks(vault);
+    await tester.binding.setSurfaceSize(const Size(800,900));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app(vault,controller:controller));await tester.pumpAndSettle();
+    final tile=find.widgetWithText(ListTile,'First');
+    await tester.tap(find.descendant(of:tile,matching:find.byTooltip('Действия задачи')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Приоритет: высокий'));await tester.pumpAndSettle();
+    expect(controller.changes,['First:high']);
+    expect(find.textContaining('Приоритет: высокий'),findsOneWidget);
+    await tester.tap(find.byTooltip('Поиск задач'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Все приоритеты'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Высокий').last);await tester.pumpAndSettle();
+    expect(find.text('First'),findsOneWidget);
+    expect(find.text('Second'),findsNothing);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('offline task search respects selected view and searches checkbox source', (tester) async {
     final vault=_Vault();
     VaultDocument note(String path,String content)=>VaultDocument(

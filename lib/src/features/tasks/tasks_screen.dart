@@ -25,12 +25,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   Object? _searchStore;
   bool _searchVisible=false;
   String _query='';
+  String _priorityFilter='all';
   int _searchRevision=0;
 
   void _resetSearch({bool close=false}) {
     _query='';
     _searchRevision++;
-    if(close) _searchVisible=false;
+    if(close) {_searchVisible=false;_priorityFilter='all';}
   }
 
   String _normalizeSearch(String value)=>value.toLowerCase().replaceAll('ё','е');
@@ -126,12 +127,18 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     );
   }
 
+  bool _priorityMatches(TaskDefinition task)=>switch(_priorityFilter){
+    'all'=>true,
+    'other'=>!const {'high','medium','low'}.contains(task.priority),
+    _=>task.priority==_priorityFilter,
+  };
+
   Widget _list(TaskController controller, List<String> projects) {
     final terms=_searchTerms;
-    final tasks=controller.select(_view).where((task)=>_matches(terms,[
+    final tasks=controller.select(_view).where((task)=>_priorityMatches(task)&&_matches(terms,[
       task.title,task.project??'',task.path,task.note.body,
     ])).toList(growable:false);
-    final embedded=_view==TaskView.inbox
+    final embedded=_view==TaskView.inbox&&_priorityFilter=='all'
         ? controller.embedded.where((item)=>!item.task.completed && _matches(terms,[
             item.task.text,item.note.title,item.note.document.path,
           ])).toList(growable:false)
@@ -169,7 +176,20 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ),
             onChanged:(value)=>setState(()=>_query=value),
           )),
-        if(terms.isNotEmpty)
+        if(_searchVisible)
+          Padding(padding:const EdgeInsets.fromLTRB(12,0,12,8),child:DropdownButtonFormField<String>(
+            key:ValueKey((_searchStore,_priorityFilter)),initialValue:_priorityFilter,isExpanded:true,
+            decoration:const InputDecoration(prefixIcon:Icon(Icons.flag_outlined),labelText:'Приоритет'),
+            items:const [
+              DropdownMenuItem(value:'all',child:Text('Все приоритеты')),
+              DropdownMenuItem(value:'high',child:Text('Высокий')),
+              DropdownMenuItem(value:'medium',child:Text('Средний')),
+              DropdownMenuItem(value:'low',child:Text('Низкий')),
+              DropdownMenuItem(value:'other',child:Text('Другой')),
+            ],
+            onChanged:(value)=>setState(()=>_priorityFilter=value??'all'),
+          )),
+        if(terms.isNotEmpty||_priorityFilter!='all')
           Padding(padding:const EdgeInsets.fromLTRB(16,0,16,6),
             child:Align(alignment:Alignment.centerLeft,child:Text('Найдено: ${tasks.length+embedded.length}',
               style:Theme.of(context).textTheme.labelMedium))),
@@ -180,7 +200,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               if (tasks.isEmpty && embedded.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(28),
-                  child: Center(child: Text(terms.isNotEmpty?'По запросу ничего не найдено':'В этом представлении задач нет')),
+                  child: Center(child: Text(terms.isNotEmpty?'По запросу ничего не найдено':_priorityFilter!='all'?'По фильтру ничего не найдено':'В этом представлении задач нет')),
                 ),
               for (final task in tasks)
                 _TaskTile(task: task, projects: projects),
@@ -623,6 +643,7 @@ class _TaskTile extends ConsumerWidget {
         subtitle: Text(
           [
             task.project ?? 'Inbox',
+            'Приоритет: ${_priorityLabel(task.priority)}',
             if(task.scheduled!=null)'План: ${DateFormat('d MMM','ru').format(task.scheduled!)}',
             if(task.due!=null)'Срок: ${DateFormat('d MMM','ru').format(task.due!)}',
             if (blocked) 'заблокирована',
@@ -637,6 +658,11 @@ class _TaskTile extends ConsumerWidget {
                 onSave:(due,scheduled)=>controller.setSchedule(task,due:due,scheduled:scheduled)));
               return;
             }
+            if(value.startsWith('priority:')){
+              try{await controller.setPriority(task,value.substring(9));}
+              catch(error){if(context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось изменить приоритет: $error')));}
+              return;
+            }
             if(value.startsWith('project:')){
               try{await controller.assignProject(task,value.substring(8));}
               catch(error){if(context.mounted)ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось назначить проект: $error')));}
@@ -644,6 +670,10 @@ class _TaskTile extends ConsumerWidget {
           },
           itemBuilder:(_)=>[
             const PopupMenuItem(value:'dates',child:Text('План и срок')),
+            const PopupMenuDivider(),
+            for(final priority in ['high','medium','low'])
+              PopupMenuItem(value:'priority:$priority',enabled:task.priority!=priority,
+                child:Text('Приоритет: ${_priorityLabel(priority)}')),
             if(projects.isNotEmpty)const PopupMenuDivider(),
             for(final project in projects)PopupMenuItem(value:'project:$project',child:Text('Проект: $project')),
           ],
@@ -752,6 +782,10 @@ class _KanbanCard extends StatelessWidget {
     ])),
   ));
 }
+
+String _priorityLabel(String priority)=>switch(priority){
+  'high'=>'высокий','medium'=>'средний','low'=>'низкий',_=>priority,
+};
 
 String _viewLabel(TaskView view) => switch (view) {
   TaskView.inbox => 'Inbox',
