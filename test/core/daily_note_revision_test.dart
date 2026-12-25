@@ -51,7 +51,7 @@ void main(){
     final newer=source.replaceFirst('sleep: 6.5','sleep: 7').replaceFirst('### Tomorrow\nkeep','### Tomorrow\nkeep newer');
     await vault.saveLocal(path,newer);
     sync.race=newer.replaceFirst('- Before - 1ч','- Before - 1ч\n- Concurrent - 2ч');
-    await (service as dynamic).updateMetrics(date:date,original:snapshot,changes:{'step':'0'},expectedStore:vault.store);
+    await service.updateMetrics(date:date,original:snapshot,changes:{'step':'0'},expectedStore:vault.store);
     final latest=vault.index.byPath(path)!;
     expect(latest.frontmatter['step'].toString(),'0');
     expect(latest.frontmatter['sleep'].toString(),'7');
@@ -59,15 +59,25 @@ void main(){
     expect(latest.frontmatter['vellum_watch_import'],'retained');
     expect(latest.body,contains('keep newer'));
     expect(latest.body,contains('Concurrent'));
-    await expectLater((service as dynamic).updateMetrics(date:date,original:snapshot,changes:{'sleep':'8'},expectedStore:vault.store),throwsStateError);
+    await expectLater(service.updateMetrics(date:date,original:snapshot,changes:{'sleep':'8'},expectedStore:vault.store),throwsStateError);
     sync.race=vault.parser.updateFrontmatter(latest.document.text,['step'],777);
-    await expectLater((service as dynamic).updateMetrics(date:date,original:latest,changes:{'step':'123'},expectedStore:vault.store),throwsStateError);
+    await expectLater(service.updateMetrics(date:date,original:latest,changes:{'step':'123'},expectedStore:vault.store),throwsStateError);
     expect(vault.index.byPath(path)!.frontmatter['step'].toString(),'777');
     final after=vault.index.byPath(path)!;
-    await (service as dynamic).updateMetrics(date:date,original:after,changes:{'calories':''},expectedStore:vault.store);
+    await service.updateMetrics(date:date,original:after,changes:{'calories':''},expectedStore:vault.store);
     expect(vault.index.byPath(path)!.frontmatter['calories'],isNull);
-    await expectLater((service as dynamic).updateMetrics(date:date,original:vault.index.byPath(path)!,changes:{'step':'-1'},expectedStore:vault.store),throwsArgumentError);
+    await expectLater(service.updateMetrics(date:date,original:vault.index.byPath(path)!,changes:{'step':'-1'},expectedStore:vault.store),throwsArgumentError);
     expect(vault.index.byPath(path)!.frontmatter['step'].toString(),'777');
+  });
+  test('ambiguous and mismatched date notes cannot receive metric edits',()async{
+    final (vault,_,service)=await fixture();
+    await vault.saveLocal(path,original);
+    final snapshot=vault.index.byPath(path)!;
+    await vault.saveLocal('Daily/duplicate.md',original);
+    await expectLater(service.updateMetrics(date:date,original:snapshot,changes:{'step':'1'},expectedStore:vault.store),throwsStateError);
+    expect((await vault.read(path))!.text,original);
+    expect((await vault.read('Daily/duplicate.md'))!.text,original);
+    await expectLater(service.updateMetrics(date:date.add(const Duration(days:1)),original:snapshot,changes:{'step':'1'},expectedStore:vault.store),throwsStateError);
   });
   test('invalid daily health values do not create a note or queue invalid data',()async{
     final (vault,_,service)=await fixture();

@@ -22,6 +22,126 @@ final class DailyNoteService extends VaultCreationService {
     return vault.store;
   }
 
+  static String canonicalPath(DateTime date) =>
+      'Daily/${DateFormat('dd MMMM yyyy', 'en').format(date)}.md';
+
+  static bool matchesDate(ParsedNote note, DateTime date) {
+    if (note.type != VaultEntityType.daily) return false;
+    final value = note.date;
+    if (value != null) {
+      return value.year == date.year && value.month == date.month &&
+          value.day == date.day;
+    }
+    final rawDate = note.frontmatter['date'] ?? note.frontmatter['created'];
+    return (rawDate == null || rawDate.toString().trim().isEmpty) &&
+        note.document.path == canonicalPath(date);
+  }
+
+  /// Include an occupied canonical path even when its metadata disagrees.
+  /// Never create another file or edit an arbitrary candidate in that case.
+  static List<ParsedNote> candidatesForDate(Iterable<ParsedNote> notes, DateTime date) =>
+      notes.where((note) => note.document.path == canonicalPath(date) ||
+          matchesDate(note,date)).toList(growable:false);
+
+  static String metricValue(ParsedNote note, String key) =>
+      note.frontmatter[key]?.toString().trim() ?? '';
+
+  static const metricLabels = <String,String>{
+    'step':'Шаги', 'sleep':'Сон, часы', 'calories':'Калории',
+  };
+
+  static String? metricError(String key, String input) {
+    final value = input.trim();
+    if (value.isEmpty) return null;
+    if (key == 'sleep') {
+      final hours = double.tryParse(value.replaceAll(',','.'));
+      if (hours == null || !hours.isFinite || hours < 0 || hours > 24) {
+        return 'Введите число от 0 до 24';
+      }
+    } else {
+      final number = int.tryParse(value);
+      if (number == null || number < 0) return 'Введите неотрицательное целое число';
+    }
+    return null;
+  }
+
+  static Object? _metricTyped(String key, String value) {
+    if (value.trim().isEmpty) return null;
+    return key == 'sleep'
+        ? double.parse(value.trim().replaceAll(',','.'))
+        : int.parse(value.trim());
+  }
+
+  static bool _sameMetric(String key, String a, String b) {
+    if (a == b) return true;
+    if (metricError(key,a) != null || metricError(key,b) != null) return false;
+    return _metricTyped(key,a) == _metricTyped(key,b);
+  }
+
+  /// Only explicitly changed fields are patched. An unrelated newer edit
+  /// (including work text or imported metrics) survives a revision race.
+  Future<void> updateMetrics({
+    required DateTime date,
+    required ParsedNote original,
+    required Map<String,String> changes,
+    required EncryptedObjectStore expectedStore,
+    void Function()? ensureAvailable,
+  }) async {
+    final patch = <String,Object?>{};
+    for (final entry in changes.entries) {
+      if (!metricLabels.containsKey(entry.key)) throw ArgumentError('Неизвестный показатель');
+      final error = metricError(entry.key,entry.value);
+      if (error != null) throw ArgumentError(error);
+      if (!_sameMetric(entry.key,metricValue(original,entry.key),entry.value.trim())) {
+        patch[entry.key] = _metricTyped(entry.key,entry.value);
+      }
+    }
+    if (!matchesDate(original,date)) throw StateError('Дата заметки не совпадает');
+    final path = original.document.path;
+    void guard() {
+      _store(expectedStore);
+      ensureAvailable?.call();
+      final candidates = candidatesForDate(vault.index.notes,date);
+      if (candidates.length != 1 || candidates.single.document.path != path ||
+          !matchesDate(candidates.single,date)) {
+        throw StateError('Ежедневная заметка не определена однозначно');
+      }
+    }
+    guard();
+    if (patch.isEmpty) return;
+    for (var attempt=0;attempt<5;attempt++) {
+      guard();
+      final live = await vault.read(path);
+      guard();
+      if (live == null || live.remoteOnly || live.metadataOnly) {
+        throw StateError('Сначала загрузите ежедневную заметку');
+      }
+      final current = vault.parser.validate(live);
+      if (!matchesDate(current,date)) throw StateError('Дата заметки изменилась');
+      var source = live.text;
+      for (final entry in patch.entries) {
+        final key = entry.key;
+        final currentValue = metricValue(current,key);
+        final desired = entry.value?.toString() ?? '';
+        if (_sameMetric(key,currentValue,desired)) continue;
+        if (!_sameMetric(key,currentValue,metricValue(original,key))) {
+          throw StateError('${metricLabels[key]}: значение уже изменилось. Откройте форму заново.');
+        }
+        source = vault.parser.updateFrontmatter(source,[key],entry.value);
+      }
+      if (source == live.text) return;
+      final hash = live.contentHash ?? base64UrlEncode((await Sha256().hash(live.bytes)).bytes);
+      guard();
+      try {
+        await sync.saveEditedNoteQueued(path,source,expectedHash:hash,expectedStore:expectedStore);
+        return;
+      } on NoteRevisionChanged {
+        // Retry only after comparing edited fields against the original.
+      }
+    }
+    throw StateError('Ежедневник меняется на другом устройстве. Повторите запись позже.');
+  }
+
   Future<void> addWorkEntry({
     required DateTime date,
     required String description,
@@ -138,8 +258,7 @@ final class DailyNoteService extends VaultCreationService {
     return number.toString();
   }
 
-  String _path(DateTime date) =>
-      'Daily/${DateFormat('dd MMMM yyyy', 'en').format(date)}.md';
+  String _path(DateTime date) => canonicalPath(date);
 
   Future<String> _templateFromVault(DateTime date) async {
     final template = await vault.read('Templates/Daily note.md');
