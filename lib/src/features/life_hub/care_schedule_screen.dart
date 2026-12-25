@@ -6,7 +6,6 @@ import '../../core/vault/care_check_plan.dart';
 import '../../core/vault/care_schedule.dart';
 import '../../core/vault/life_history_cache.dart';
 import '../../core/vault/life_hub.dart';
-import '../../core/vault/vault_models.dart';
 import '../vault/note_screen.dart';
 import 'collections_hub_screen.dart';
 
