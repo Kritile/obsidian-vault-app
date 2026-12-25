@@ -6,6 +6,7 @@ import 'package:yaml_edit/yaml_edit.dart';
 
 import '../vault/vault_models.dart';
 import '../vault/markdown_fences.dart';
+import 'markdown_outline.dart';
 
 class ObsidianParser {
   static final _frontmatter = RegExp(r'^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)');
@@ -121,6 +122,32 @@ class ObsidianParser {
   String readSection(String source, String heading) {
     final range = _sectionRange(source, heading);
     return range == null ? '' : source.substring(range.start, range.end);
+  }
+
+  /// Replace one exact top-level prose line without reformatting the section.
+  /// A repeated heading or repeated matching line is not a stable identity.
+  String replaceUniqueSectionLine(String source,String heading,String original,String replacement) {
+    if(original.isEmpty || RegExp(r'[\r\n]').hasMatch(original) ||
+        RegExp(r'[\r\n]').hasMatch(replacement)) {throw ArgumentError('Ожидается одна строка');}
+    final outline=markdownOutline(source);
+    final matches=outline.where((item)=>item.title.toLowerCase()==heading.toLowerCase()).toList();
+    if(matches.length!=1) throw StateError('Раздел не определён однозначно');
+    final selected=matches.single;
+    final newline=source.indexOf('\n',selected.offset);
+    if(newline<0 || !RegExp(r'^ {0,3}#{1,6}[ \t]+').hasMatch(source.substring(selected.offset,newline))) {
+      throw StateError('Раздел не содержит редактируемых записей');
+    }
+    final start=newline+1;
+    final end=outline.where((item)=>item.offset>selected.offset).firstOrNull?.offset??source.length;
+    final region=source.substring(start,end);
+    var semantic=markdownWithoutFenceContent(region);
+    String mask(Match match)=>match.group(0)!.replaceAll(RegExp(r'[^\r\n]'),' ');
+    semantic=semantic.replaceAllMapped(RegExp(r'^ {0,3}<!--[\s\S]*?(?:-->|(?![\s\S]))',multiLine:true),mask);
+    semantic=semantic.replaceAllMapped(RegExp(r'^ {0,3}%%[\s\S]*?(?:%%|(?![\s\S]))',multiLine:true),mask);
+    final lines=RegExp(r'[^\r\n]+').allMatches(semantic)
+        .where((line)=>line.group(0)==original && region.substring(line.start,line.end)==original).toList();
+    if(lines.length!=1) throw StateError('Запись о работе изменилась или повторяется');
+    return source.replaceRange(start+lines.single.start,start+lines.single.end,replacement);
   }
 
   String replaceSection(String source, String heading, String content) {

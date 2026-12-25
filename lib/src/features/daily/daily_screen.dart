@@ -29,6 +29,8 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
     final entries = controller.index.workEntries(
       ReportPeriod(start: _selected, end: end, type: 'daily'),
     );
+    final session = ref.watch(sessionControllerProvider);
+    final canEdit = controller.ready && !session.locked && !session.busy;
     final trainings =
         controller.index.trainings
             .where((note) => _sameDay(note.date, _selected))
@@ -114,9 +116,18 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
                     ),
                     title: Text(entry.description),
                     subtitle: Text(
-                      entry.projects.map((item) => '#$item').join(' '),
+                      [ '${entry.hours} ч',...entry.projects.map((item) => '#$item') ].join(' · '),
                     ),
-                    trailing: const Text('ч'),
+                    trailing: controller.workCodec.canEdit(entry) ?
+                      IconButton(
+                        tooltip:'Изменить запись о работе',
+                        icon:const Icon(Icons.edit_outlined),
+                        onPressed:canEdit?()=>_editWork(entry):null,
+                      ) : IconButton(
+                        tooltip:'Открыть исходную заметку',
+                        icon:const Icon(Icons.description_outlined),
+                        onPressed:()=>_openWorkSource(entry),
+                      ),
                   ),
                 )
                 .toList(growable: false),
@@ -268,6 +279,34 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
     if (mounted && value != null) setState(() => _selected = _day(value));
   }
 
+  void _openWorkSource(WorkEntry entry) {
+    final note=ref.read(vaultControllerProvider).index.byPath(entry.sourcePath);
+    if(note!=null) Navigator.of(context).push(MaterialPageRoute(builder:(_)=>NoteScreen(note:note)));
+  }
+
+  Future<void> _editWork(WorkEntry entry) async {
+    final vault=ref.read(vaultControllerProvider);
+    final session=ref.read(sessionControllerProvider);
+    if(!vault.ready || session.locked || session.busy) return;
+    final store=vault.store,profile=session.activeProfileId;
+    final service=ref.read(dailyNoteServiceProvider);
+    void guard(){
+      if(!mounted || !vault.ready || !identical(vault.store,store) ||
+          session.locked || session.busy || session.activeProfileId!=profile){
+        throw StateError('Хранилище было переключено. Откройте форму заново.');
+      }
+    }
+    await showDialog<void>(
+      context:context,barrierDismissible:false,
+      builder:(_)=>_WorkEntryDialog(date:entry.date,initial:entry,
+        save:(description,hours,projects){
+          guard();
+          return service.updateWorkEntry(original:entry,description:description,hours:hours,
+            projects:projects,expectedStore:store,ensureAvailable:guard);
+        }),
+    );
+  }
+
   Future<void> _addWork() async {
     final vault = ref.read(vaultControllerProvider);
     final session = ref.read(sessionControllerProvider);
@@ -363,14 +402,17 @@ class _SectionCard extends StatelessWidget {
 }
 
 class _WorkEntryDialog extends StatefulWidget {
-  const _WorkEntryDialog({required this.date, required this.save});
+  const _WorkEntryDialog({required this.date, required this.save,this.initial});
+  final WorkEntry? initial;
   final DateTime date;
   final Future<void> Function(String description,double hours,List<String> projects) save;
   @override
   State<_WorkEntryDialog> createState()=>_WorkEntryDialogState();
 }
 class _WorkEntryDialogState extends State<_WorkEntryDialog> {
-  final description=TextEditingController(),hours=TextEditingController(),projects=TextEditingController();
+  late final description=TextEditingController(text:widget.initial?.description??'');
+  late final hours=TextEditingController(text:widget.initial==null?'':widget.initial!.hours.toString());
+  late final projects=TextEditingController(text:widget.initial?.projects.join(', ')??'');
   final form=GlobalKey<FormState>();
   bool busy=false;
   String? error;
@@ -389,7 +431,7 @@ class _WorkEntryDialogState extends State<_WorkEntryDialog> {
   }
   @override
   Widget build(BuildContext context)=>PopScope(canPop:!busy,child:AlertDialog(
-    title:Text('Работа · ${DateFormat('dd.MM.yyyy').format(widget.date)}'),
+    title:Text('${widget.initial==null?'Работа':'Изменить работу'} · ${DateFormat('dd.MM.yyyy').format(widget.date)}'),
     content:SizedBox(width:440,child:SingleChildScrollView(child:Form(key:form, child:Column(
       mainAxisSize:MainAxisSize.min,children:[
         TextFormField(controller:description,enabled:!busy,autofocus:true,

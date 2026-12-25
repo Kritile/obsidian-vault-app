@@ -142,6 +142,63 @@ final class DailyNoteService extends VaultCreationService {
     throw StateError('Ежедневник меняется на другом устройстве. Повторите запись позже.');
   }
 
+  Future<void> updateWorkEntry({
+    required WorkEntry original,
+    required String description,
+    required double hours,
+    required List<String> projects,
+    required EncryptedObjectStore expectedStore,
+    void Function()? ensureAvailable,
+  }) async {
+    final name=description.trim();
+    final tags=projects.map((item)=>item.trim().replaceAll(' ','-')).toList();
+    if(name.isEmpty || RegExp(r'[\r\n]').hasMatch(name) ||
+        !hours.isFinite || hours<=0 || hours>1000000000 ||
+        double.parse(hours.toStringAsFixed(2))!=hours ||
+        tags.any((tag)=>!RegExp(r'^[\p{L}\p{N}_-]+$',unicode:true).hasMatch(tag))) {
+      throw ArgumentError('Укажите описание, положительные часы (до двух знаков) и корректные теги проектов');
+    }
+    final path=original.sourcePath;
+    final codec=vault.workCodec;
+    if(!codec.canEdit(original)) throw StateError('Откройте исходную заметку для правки этой записи');
+    final raw=original.sourceLine!;
+    final encoded=codec.encode(name,hours,tags);
+    final parsed=codec.parse(encoded,path:path,date:original.date);
+    if(parsed==null || parsed.description!=name || parsed.hours!=hours ||
+        parsed.projects.join('\u0000')!=tags.join('\u0000')) {
+      throw ArgumentError('Описание и теги должны однозначно читаться как запись о работе');
+    }
+    final prefix=raw.substring(0,raw.length-raw.trimLeft().length);
+    final suffix=raw.substring(raw.trimRight().length);
+    final replacement='$prefix$encoded$suffix';
+    void guard(){
+      _store(expectedStore);
+      ensureAvailable?.call();
+      final note=vault.index.byPath(path);
+      if(note==null || !matchesDate(note,original.date)) {
+        throw StateError('Исходная ежедневная заметка изменилась');
+      }
+    }
+    for(var attempt=0;attempt<5;attempt++){
+      guard();
+      final live=await vault.read(path);
+      guard();
+      if(live==null || live.remoteOnly || live.metadataOnly) throw StateError('Сначала загрузите заметку');
+      if(!matchesDate(vault.parser.validate(live),original.date)) throw StateError('Дата заметки изменилась');
+      final source=vault.parser.replaceUniqueSectionLine(live.text,'Что было сделано',raw,replacement);
+      if(source==live.text) return;
+      final hash=live.contentHash??base64UrlEncode((await Sha256().hash(live.bytes)).bytes);
+      guard();
+      try{
+        await sync.saveEditedNoteQueued(path,source,expectedHash:hash,expectedStore:expectedStore);
+        return;
+      } on NoteRevisionChanged {
+        // Re-read and retry only if the exact original line is still unique.
+      }
+    }
+    throw StateError('Запись меняется на другом устройстве. Повторите позже.');
+  }
+
   Future<void> addWorkEntry({
     required DateTime date,
     required String description,
