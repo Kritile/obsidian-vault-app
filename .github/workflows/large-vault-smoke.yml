@@ -17,4 +17,4 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter test tool/large_vault_smoke_test.dart --reporter expanded
+      - run: flutter test tool/large_vault_smoke_test.dart tool/queued_task_smoke_test.dart --reporter expanded
