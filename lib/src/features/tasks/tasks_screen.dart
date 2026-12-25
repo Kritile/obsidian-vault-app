@@ -28,6 +28,20 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   String _priorityFilter='all';
   String? _projectFilter;
   int _searchRevision=0;
+  final _taskListScroll=ScrollController();
+
+  @override
+  void dispose(){
+    _taskListScroll.dispose();
+    super.dispose();
+  }
+
+  void _toggleSearch(){
+    if(_taskListScroll.hasClients)_taskListScroll.jumpTo(0);
+    setState((){
+      if(_searchVisible){_resetSearch(close:true);}else{_searchVisible=true;}
+    });
+  }
 
   void _resetSearch({bool close=false}) {
     _query='';
@@ -54,6 +68,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       _searchStore=activeStore;
       _resetSearch(close:true);
       _kanbanProject=null;
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        if(mounted&&identical(_searchStore,activeStore)&&_taskListScroll.hasClients){_taskListScroll.jumpTo(0);}
+      });
     }
     final projects = vault.index.projects
         .where((note) => note.frontmatter['archived'] != true)
@@ -67,9 +84,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       actions: [
         if(_mode=='list') IconButton(
           tooltip:_searchVisible?'Закрыть поиск задач':'Поиск задач',
-          onPressed:()=>setState((){
-            if(_searchVisible){_resetSearch(close:true);}else{_searchVisible=true;}
-          }),
+          onPressed:_toggleSearch,
           icon:Icon(_searchVisible?Icons.search_off:Icons.search),
         ),
         IconButton(
@@ -151,8 +166,14 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             item.task.text,item.note.title,item.note.document.path,
           ])).toList(growable:false)
         : const <EmbeddedTask>[];
-    return Column(
-      children: [
+    // Filters and result cards share one vertical scroll surface. Keeping
+    // fixed filter rows outside an Expanded list overflowed when the Fold
+    // keyboard reduced available height; one sliver tree preserves focus.
+    return CustomScrollView(
+      controller:_taskListScroll,
+      keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers:[
+        SliverToBoxAdapter(child:Column(mainAxisSize:MainAxisSize.min,children:[
         SizedBox(
           height: 48,
           child: ListView(
@@ -218,10 +239,10 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           Padding(padding:const EdgeInsets.fromLTRB(16,0,16,6),
             child:Align(alignment:Alignment.centerLeft,child:Text('Найдено: ${tasks.length+embedded.length}',
               style:Theme.of(context).textTheme.labelMedium))),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(10, 4, 10, 28),
-            children: [
+        ])),
+        SliverPadding(
+          padding:const EdgeInsets.fromLTRB(10,4,10,28),
+          sliver:SliverList(delegate:SliverChildListDelegate([
               if (tasks.isEmpty && embedded.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(28),
@@ -253,8 +274,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     ),
                   ),
               ],
-            ],
-          ),
+            ])),
         ),
       ],
     );
