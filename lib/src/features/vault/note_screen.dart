@@ -51,8 +51,10 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   final _search = TextEditingController();
   final _replacement = TextEditingController();
   final _editorFocus = FocusNode();
+  final _searchFocus=FocusNode();
   final _editorFieldKey=GlobalKey();
   var _searching = false;
+  bool _searchSensitive=false,_showReplace=false;
 
   TextEditingController get _source => _editor.text;
 
@@ -86,6 +88,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
     _search.dispose();
     _replacement.dispose();
     _editorFocus.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -99,7 +102,12 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   }
 
   @override
-  Widget build(BuildContext context)=>LayoutBuilder(builder:(context,constraints){
+  Widget build(BuildContext context){
+    final session=ref.watch(sessionControllerProvider),vault=ref.watch(vaultControllerProvider);
+    if(session.locked||(_originStore!=null&&(!vault.ready||!identical(vault.store,_originStore)))){
+      return const Scaffold(body:Center(child:Text('Хранилище закрыто или переключено')));
+    }
+    return LayoutBuilder(builder:(context,constraints){
     final compact=constraints.maxWidth<640;
     return Scaffold(
     appBar: AppBar(
@@ -124,7 +132,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
           ),
           IconButton(
             tooltip: 'Поиск и замена',
-            onPressed: () => setState(() => _searching = !_searching),
+            onPressed: _toggleFind,
             icon: const Icon(Icons.find_replace),
           ),
           IconButton(
@@ -187,6 +195,10 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
               Expanded(
                 child: CallbackShortcuts(
                   bindings: {
+                    const SingleActivator(LogicalKeyboardKey.keyF,control:true):_startFind,
+                    const SingleActivator(LogicalKeyboardKey.keyF,meta:true):_startFind,
+                    const SingleActivator(LogicalKeyboardKey.f3):()=>_navigateFind(false),
+                    const SingleActivator(LogicalKeyboardKey.f3,shift:true):()=>_navigateFind(true),
                     const SingleActivator(
                       LogicalKeyboardKey.keyZ,
                       control: true,
@@ -325,6 +337,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
         : PeriodReportView(period: _reportPeriod!),
   );
   });
+  }
 
   Widget _noteActions(bool compact){
     final busy=_saving||_pickingAttachment;
@@ -338,6 +351,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
           item(_NoteAction.reading, _readingMode ? 'Обычный просмотр' : 'Режим чтения'),
         if(_reportPeriod==null&&markdownOutline(_source.text).isNotEmpty)
           item(_NoteAction.outline,'Оглавление',enabled:!busy),
+        if(!_editing&&_reportPeriod==null)item(_NoteAction.search,'Найти в заметке',enabled:!busy),
         item(_NoteAction.copyText,_editor.dirty?'Копировать текущий текст':'Копировать Markdown'),
         item(_NoteAction.copyPath,'Копировать путь'),
         item(_NoteAction.copyWiki,'Копировать Wiki-ссылку',enabled:workspaceWikiLink(_note.document.path)!=null),
@@ -375,7 +389,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       case _NoteAction.trainingYaml: await _copyTrainingYaml();return;
       case _NoteAction.undo: _editor.undo();return;
       case _NoteAction.redo: _editor.redo();return;
-      case _NoteAction.search: setState(()=>_searching=!_searching);return;
+      case _NoteAction.search: _toggleFind();return;
       case _NoteAction.properties: await _editProperties();return;
       case _NoteAction.attachment: await _insertAttachment();return;
       case _NoteAction.move: await _moveNote();return;
@@ -575,55 +589,95 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
     }
   }
 
-  Widget _buildSearchBar() => Material(
-    color: Theme.of(context).colorScheme.surfaceContainer,
-    child: Padding(
-      padding: const EdgeInsets.all(8),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          SizedBox(
-            width: 210,
-            child: TextField(
-              controller: _search,
-              decoration: const InputDecoration(
-                labelText: 'Найти',
-                isDense: true,
-              ),
-              onSubmitted: (value) => _editor.findNext(value),
-            ),
-          ),
-          SizedBox(
-            width: 210,
-            child: TextField(
-              controller: _replacement,
-              decoration: const InputDecoration(
-                labelText: 'Заменить',
-                isDense: true,
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: 'Следующее совпадение',
-            onPressed: () => _editor.findNext(_search.text),
-            icon: const Icon(Icons.keyboard_arrow_down),
-          ),
-          TextButton(
-            onPressed: () =>
-                _editor.replaceCurrent(_search.text, _replacement.text),
-            child: const Text('Заменить'),
-          ),
-          TextButton(
-            onPressed: () =>
-                _editor.replaceAll(_search.text, _replacement.text),
-            child: const Text('Заменить все'),
-          ),
-        ],
+  void _startFind(){
+    if(_saving||_pickingAttachment)return;
+    final session=ref.read(sessionControllerProvider);
+    if(session.locked||session.busy)return;
+    setState((){_editing=true;_searching=true;});
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(mounted&&_editing&&_searching&&!ref.read(sessionControllerProvider).locked)_searchFocus.requestFocus();
+    });
+  }
+
+  void _toggleFind(){
+    if(_editing&&_searching){
+      setState(()=>_searching=false);
+      _editorFocus.requestFocus();
+    }else{
+      _startFind();
+    }
+  }
+
+  void _navigateFind(bool previous){
+    if(!_searching){_startFind();return;}
+    if(_saving||_pickingAttachment||ref.read(sessionControllerProvider).locked)return;
+    final offset=previous?_editor.findPrevious(_search.text,caseSensitive:_searchSensitive):
+        _editor.findNext(_search.text,caseSensitive:_searchSensitive);
+    if(offset>=0)_revealFindSelection();
+  }
+
+  void _revealFindSelection(){
+    final source=_source.text,selection=_source.selection;
+    if(!selection.isValid)return;
+    final vault=ref.read(vaultControllerProvider),session=ref.read(sessionControllerProvider);
+    final store=_originStore,profile=session.activeProfileId;
+    bool current()=>mounted&&!session.locked&&!session.busy&&session.activeProfileId==profile&&
+        (store==null?!vault.ready:vault.ready&&identical(vault.store,store));
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(!current()||!_editing||_source.text!=source||_source.selection!=selection)return;
+      _editorFocus.requestFocus();
+      EditableTextState? editor;
+      void visit(Element element){
+        if(editor!=null)return;
+        if(element is StatefulElement&&element.state is EditableTextState){
+          editor=element.state as EditableTextState;return;
+        }
+        element.visitChildren(visit);
+      }
+      _editorFieldKey.currentContext?.visitChildElements(visit);
+      editor?.bringIntoView(TextPosition(offset:selection.extentOffset));
+    });
+  }
+
+  Widget _buildSearchBar(){
+    final count=_editor.searchMatches(_search.text,caseSensitive:_searchSensitive).length;
+    final current=_editor.searchCurrentIndex(_search.text,caseSensitive:_searchSensitive);
+    final media=MediaQuery.of(context);
+    final maxHeight=((media.size.height-media.viewInsets.bottom-100)*.52).clamp(72,260).toDouble();
+    Widget control(String tooltip,IconData icon,VoidCallback? onPressed,{bool? selected})=>IconButton(
+      tooltip:tooltip,icon:Icon(icon),onPressed:onPressed,isSelected:selected,
+      constraints:const BoxConstraints.tightFor(width:36,height:38),padding:EdgeInsets.zero,
+    );
+    final enabled=!_saving&&!_pickingAttachment;
+    return Material(color:Theme.of(context).colorScheme.surfaceContainer,child:ConstrainedBox(
+      constraints:BoxConstraints(maxHeight:maxHeight),child:SingleChildScrollView(
+        padding:const EdgeInsets.all(8),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          TextField(controller:_search,focusNode:_searchFocus,enabled:enabled,
+            decoration:const InputDecoration(labelText:'Найти',isDense:true,prefixIcon:Icon(Icons.search)),
+            onChanged:(_)=>setState((){}),onSubmitted:(_)=>_navigateFind(false)),
+          Wrap(spacing:4,runSpacing:2,crossAxisAlignment:WrapCrossAlignment.center,children:[
+            Text('$current из $count'),
+            control('Предыдущее совпадение',Icons.keyboard_arrow_up,enabled&&count>0?()=>_navigateFind(true):null),
+            control('Следующее совпадение',Icons.keyboard_arrow_down,enabled&&count>0?()=>_navigateFind(false):null),
+            control('Учитывать регистр',Icons.text_fields,enabled?()=>setState(()=>_searchSensitive=!_searchSensitive):null,selected:_searchSensitive),
+            TextButton(onPressed:enabled?()=>setState(()=>_showReplace=!_showReplace):null,child:Text(_showReplace?'Скрыть замену':'Замена')),
+            control('Закрыть поиск',Icons.close,_toggleFind),
+          ]),
+          if(_showReplace)...[
+            TextField(controller:_replacement,enabled:enabled,decoration:const InputDecoration(labelText:'Заменить',isDense:true)),
+            Wrap(spacing:4,children:[
+              TextButton(onPressed:enabled&&current>0?(){
+                if(_editor.replaceCurrent(_search.text,_replacement.text,caseSensitive:_searchSensitive))_revealFindSelection();
+              }:null,child:const Text('Заменить')),
+              TextButton(onPressed:enabled&&count>0?(){
+                _editor.replaceAll(_search.text,_replacement.text,caseSensitive:_searchSensitive);
+              }:null,child:const Text('Заменить все')),
+            ]),
+          ],
+        ]),
       ),
-    ),
-  );
+    ));
+  }
 
   Widget? _buildSuggestions() {
     final vault = ref.read(vaultControllerProvider);
