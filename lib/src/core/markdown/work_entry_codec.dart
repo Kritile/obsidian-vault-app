@@ -28,7 +28,16 @@ class WorkEntryCodec {
       projects: projects,
       sourcePath: path,
       date: date,
+      sourceLine: line.replaceFirst(RegExp(r'[\r\n]+$'),''),
     );
+  }
+
+  /// Only canonical top-level records are editable through structured fields.
+  bool canEdit(WorkEntry entry) {
+    final raw=entry.sourceLine;
+    if(raw==null || !RegExp(r'^ {0,3}-[ \t]+').hasMatch(raw) ||
+        !entry.hours.isFinite || entry.hours<=0) return false;
+    return raw.trim()==encode(entry.description,entry.hours,entry.projects);
   }
 
   String encode(String description, double hours, Iterable<String> projects) {

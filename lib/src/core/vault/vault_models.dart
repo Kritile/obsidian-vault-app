@@ -146,12 +146,15 @@ class WorkEntry {
     required this.projects,
     required this.sourcePath,
     required this.date,
+    this.sourceLine,
   });
   final String description;
   final double hours;
   final List<String> projects;
   final String sourcePath;
   final DateTime date;
+  /// Exact original prose line, excluding its line terminator.
+  final String? sourceLine;
 }
 
 class TrainingLog {

@@ -87,10 +87,10 @@ void main(){
     final entry=vault.index.workEntries(ReportPeriod(start:date,end:date,type:'daily')).single;
     final newer=source.replaceFirst('step: 100','step: 200').replaceFirst('### Tomorrow','- Concurrent - 2ч\r\n\r\n### Tomorrow');
     sync.race=newer;
-    await (service as dynamic).updateWorkEntry(original:entry,description:'Corrected',hours:1.5,projects:['Project'],expectedStore:vault.store);
+    await service.updateWorkEntry(original:entry,description:'Corrected',hours:1.5,projects:['Project'],expectedStore:vault.store);
     final saved=(await vault.read(path))!.text;
     expect(saved,newer.replaceFirst('- Before - 1ч','- Corrected - 1.5ч - #Project'));
-    await expectLater((service as dynamic).updateWorkEntry(original:entry,description:'Stale',hours:1,projects:[],expectedStore:vault.store),throwsStateError);
+    await expectLater(service.updateWorkEntry(original:entry,description:'Stale',hours:1,projects:[],expectedStore:vault.store),throwsStateError);
     expect((await vault.read(path))!.text,saved);
   });
   test('work correction rejects duplicate, stale and invalid lines rather than overwriting',()async{
@@ -98,11 +98,30 @@ void main(){
     await vault.saveLocal(path,original);
     final entry=vault.index.workEntries(ReportPeriod(start:date,end:date,type:'daily')).single;
     sync.race=original.replaceFirst('- Before - 1ч','- Before - 1ч\n- Before - 1ч');
-    await expectLater((service as dynamic).updateWorkEntry(original:entry,description:'Corrected',hours:2,projects:[],expectedStore:vault.store),throwsStateError);
+    await expectLater(service.updateWorkEntry(original:entry,description:'Corrected',hours:2,projects:[],expectedStore:vault.store),throwsStateError);
     final current=(await vault.read(path))!.text;
     expect(current,contains('- Before - 1ч\n- Before - 1ч'));
-    await expectLater((service as dynamic).updateWorkEntry(original:entry,description:'Corrected',hours:0,projects:[],expectedStore:vault.store),throwsArgumentError);
+    await expectLater(service.updateWorkEntry(original:entry,description:'Corrected',hours:0,projects:[],expectedStore:vault.store),throwsArgumentError);
     expect((await vault.read(path))!.text,current);
+  });
+  test('work correction refuses noncanonical and ambiguous sections; preserves comments',()async{
+    final (vault,_,service)=await fixture();
+    final source=original.replaceFirst('### Tomorrow','<!--\n- Before - 1ч\n-->\n\n### Tomorrow');
+    await vault.saveLocal(path,source);
+    final entry=vault.index.workEntries(ReportPeriod(start:date,end:date,type:'daily')).first;
+    await service.updateWorkEntry(original:entry,description:'Corrected',hours:2,projects:[],expectedStore:vault.store);
+    expect((await vault.read(path))!.text,source.replaceFirst('- Before - 1ч','- Corrected - 2ч'));
+    final duplicateHeading=original.replaceFirst('### Tomorrow','### Что было сделано\n\nOther\n\n### Tomorrow');
+    await vault.saveLocal(path,duplicateHeading);
+    final duplicate=vault.index.workEntries(ReportPeriod(start:date,end:date,type:'daily')).first;
+    await expectLater(service.updateWorkEntry(original:duplicate,description:'No',hours:2,projects:[],expectedStore:vault.store),throwsStateError);
+    expect((await vault.read(path))!.text,duplicateHeading);
+    final unusual=original.replaceFirst('- Before - 1ч','- Before, 1 ч');
+    await vault.saveLocal(path,unusual);
+    final legacy=vault.index.workEntries(ReportPeriod(start:date,end:date,type:'daily')).first;
+    expect(vault.workCodec.canEdit(legacy),isFalse);
+    await expectLater(service.updateWorkEntry(original:legacy,description:'No',hours:2,projects:[],expectedStore:vault.store),throwsStateError);
+    expect((await vault.read(path))!.text,unusual);
   });
   test('invalid daily health values do not create a note or queue invalid data',()async{
     final (vault,_,service)=await fixture();
