@@ -5,6 +5,8 @@ import 'package:intl/intl.dart';
 import '../../app/providers.dart';
 import '../../core/vault/vault_models.dart';
 import '../../core/vault/daily_note_service.dart';
+import '../../core/vault/tomorrow_plan.dart';
+import '../../core/crypto/encrypted_object_store.dart';
 import 'create_daily_note_screen.dart';
 import 'daily_metrics_dialog.dart';
 import '../../shared/page_scaffold.dart';
@@ -30,7 +32,8 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
       ReportPeriod(start: _selected, end: end, type: 'daily'),
     );
     final session = ref.watch(sessionControllerProvider);
-    final canEdit = controller.ready && !session.locked && !session.busy;
+    if(session.locked)return const Center(child:Text('Хранилище закрыто'));
+    final canEdit = controller.ready && !session.busy;
     final trainings =
         controller.index.trainings
             .where((note) => _sameDay(note.date, _selected))
@@ -133,6 +136,8 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
                 .toList(growable: false),
           ),
           const SizedBox(height: 12),
+          _tomorrow(candidates,canEdit),
+          const SizedBox(height:12),
           _SectionCard(
             title: 'Тренировки',
             icon: Icons.fitness_center,
@@ -243,6 +248,46 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
     );
   }
 
+  Widget _tomorrow(List<ParsedNote> candidates,bool canEdit){
+    final note=candidates.length==1&&DailyNoteService.matchesDate(candidates.single,_selected)?candidates.single:null;
+    if(note==null)return const _SectionCard(title:'Планы на завтра',icon:Icons.event_note_outlined,
+      empty:'Сначала выберите или создайте ежедневную заметку.',children:[]);
+    final local=!note.document.remoteOnly&&!note.document.metadataOnly;
+    final plan=local?tomorrowPlanSection(note.document.text):null;
+    return _SectionCard(title:'Планы на завтра',icon:Icons.event_note_outlined,
+      empty:'План пока не записан.',
+      trailing:plan!=null&&plan.problem==null?IconButton(
+        tooltip:'Изменить планы на завтра',icon:const Icon(Icons.edit_outlined),
+        onPressed:canEdit?()=>_editTomorrow(note,plan):null,
+      ):IconButton(tooltip:'Открыть исходную заметку',icon:const Icon(Icons.description_outlined),
+        onPressed:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>NoteScreen(note:note)))),
+      children:[
+        if(plan==null)const Text('Сначала загрузите заметку.'),
+        if(plan?.problem!=null)Text(plan!.problem!),
+        if(plan!=null&&plan.problem==null&&plan.text.isNotEmpty)
+          Padding(padding:const EdgeInsets.only(top:10),child:Text(plan.text,maxLines:5,overflow:TextOverflow.ellipsis)),
+      ]);
+  }
+
+  Future<void> _editTomorrow(ParsedNote note,TomorrowPlanSection plan)async{
+    final vault=ref.read(vaultControllerProvider),session=ref.read(sessionControllerProvider);
+    if(!vault.ready||session.locked||session.busy)return;
+    final store=vault.store,date=_selected,profile=session.activeProfileId;
+    final service=ref.read(dailyNoteServiceProvider);
+    void guard(){
+      if(!mounted||!vault.ready||!identical(vault.store,store)||session.locked||session.busy||session.activeProfileId!=profile){
+        throw StateError('Хранилище было переключено. Откройте форму заново.');
+      }
+    }
+    await showDialog<void>(context:context,barrierDismissible:false,
+      builder:(_)=>_DailyDialogGuard(profile:profile,store:store,child:_TomorrowPlanDialog(
+        plan:plan,save:(body){
+          guard();
+          return service.updateTomorrowPlan(date:date,original:note,body:body,expectedStore:store,ensureAvailable:guard);
+        },
+      )));
+  }
+
   Future<void> _editMetrics(ParsedNote note) async {
     final vault = ref.read(vaultControllerProvider);
     final session = ref.read(sessionControllerProvider);
@@ -258,11 +303,11 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
     }
     await showDialog<void>(
       context:context, barrierDismissible:false,
-      builder:(_)=>DailyMetricsDialog(note:note,save:(changes){
+      builder:(_)=>_DailyDialogGuard(profile:profile,store:store,child:DailyMetricsDialog(note:note,save:(changes){
         guard();
         return service.updateMetrics(date:date,original:note,changes:changes,
             expectedStore:store,ensureAvailable:guard);
-      }),
+      })),
     );
   }
 
@@ -298,12 +343,12 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
     }
     await showDialog<void>(
       context:context,barrierDismissible:false,
-      builder:(_)=>_WorkEntryDialog(date:entry.date,initial:entry,
+      builder:(_)=>_DailyDialogGuard(profile:profile,store:store,child:_WorkEntryDialog(date:entry.date,initial:entry,
         save:(description,hours,projects){
           guard();
           return service.updateWorkEntry(original:entry,description:description,hours:hours,
             projects:projects,expectedStore:store,ensureAvailable:guard);
-        }),
+        })),
     );
   }
 
@@ -316,13 +361,13 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
     final service = ref.read(dailyNoteServiceProvider);
     await showDialog<void>(
       context: context, barrierDismissible: false,
-      builder: (_) => _WorkEntryDialog(date:date, save:(description,hours,projects) {
+      builder: (_) => _DailyDialogGuard(profile:profile,store:store,child:_WorkEntryDialog(date:date, save:(description,hours,projects) {
         if (!mounted || !vault.ready || !identical(vault.store,store) ||
             session.locked || session.busy || session.activeProfileId != profile) {
           throw StateError('Хранилище было переключено. Откройте форму заново.');
         }
         return service.addWorkEntry(date:date,description:description,hours:hours,projects:projects,expectedStore:store);
-      }),
+      })),
     );
   }
 
@@ -453,6 +498,64 @@ class _WorkEntryDialogState extends State<_WorkEntryDialog> {
     actions:[
       TextButton(onPressed:busy?null:()=>Navigator.pop(context),child:const Text('Отмена')),
       FilledButton(onPressed:busy?null:submit,child:Text(busy?'Сохранение…':'Сохранить')),
+    ],
+  ));
+}
+
+class _DailyDialogGuard extends ConsumerWidget{
+  const _DailyDialogGuard({required this.profile,required this.store,required this.child});
+  final String? profile;
+  final EncryptedObjectStore store;
+  final Widget child;
+  @override
+  Widget build(BuildContext context,WidgetRef ref){
+    final vault=ref.watch(vaultControllerProvider),session=ref.watch(sessionControllerProvider);
+    if(vault.ready&&identical(vault.store,store)&&!session.locked&&!session.busy&&session.activeProfileId==profile)return child;
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(context.mounted&&ModalRoute.of(context)?.isCurrent==true)Navigator.of(context).pop();
+    });
+    return const Dialog(child:Padding(padding:EdgeInsets.all(16),child:Text('Хранилище закрыто')));
+  }
+}
+
+class _TomorrowPlanDialog extends StatefulWidget{
+  const _TomorrowPlanDialog({required this.plan,required this.save});
+  final TomorrowPlanSection plan;
+  final Future<void> Function(String) save;
+  @override
+  State<_TomorrowPlanDialog> createState()=>_TomorrowPlanDialogState();
+}
+class _TomorrowPlanDialogState extends State<_TomorrowPlanDialog>{
+  final form=GlobalKey<FormState>();
+  late final body=TextEditingController(text:widget.plan.text);
+  bool busy=false;
+  String? error;
+  @override
+  void dispose(){body.dispose();super.dispose();}
+  Future<void> submit()async{
+    if(busy||!form.currentState!.validate())return;
+    setState((){busy=true;error=null;});
+    try{
+      await widget.save(body.text);
+      if(mounted){setState(()=>busy=false);Navigator.pop(context);}
+    }catch(error){if(mounted)setState((){busy=false;this.error=error.toString();});}
+  }
+  @override
+  Widget build(BuildContext context)=>PopScope(canPop:!busy,child:AlertDialog(
+    title:const Text('Планы на завтра'),
+    content:SingleChildScrollView(child:SizedBox(width:440,child:Form(key:form,
+      child:Column(mainAxisSize:MainAxisSize.min,children:[
+        TextFormField(controller:body,enabled:!busy,minLines:4,maxLines:9,
+          decoration:const InputDecoration(labelText:'План на завтра',alignLabelWithHint:true),
+          validator:(value)=>tomorrowBodyError(normalizeTomorrowBody(value??''),widget.plan.level)),
+        const SizedBox(height:8),
+        const Text('Сохраняется только этот раздел. Пустое поле очищает его при сохранении.'),
+        if(error!=null)Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+      ]),
+    ))),
+    actions:[
+      TextButton(onPressed:busy?null:()=>Navigator.pop(context),child:const Text('Отмена')),
+      FilledButton(onPressed:busy?null:submit,child:Text(busy?'Сохранение…':'Сохранить планы')),
     ],
   ));
 }

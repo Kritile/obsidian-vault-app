@@ -114,6 +114,36 @@ void main(){
     expect(vault.index.byPath(path)?.document.text,source);
     expect(tester.takeException(),isNull);
   });
+  testWidgets('daily plan form and source text disappear on session lock',(tester)async{
+    final now=DateTime.now(),vault=VaultController()..ready=true..store=EncryptedObjectStore();
+    final path='Daily/${DateFormat('dd MMMM yyyy','en').format(now)}.md';
+    final source='---\ncreated: ${DateFormat('yyyy-MM-dd').format(now)}\n---\n# Day\n\n### Что нужно сделать завтра\n\nSynthetic private plan\n';
+    vault.index.rebuild([VaultDocument(path:path,bytes:vault.parser.encode(source),modifiedAt:now)]);
+    final credential=CredentialStore(),sync=SyncController(vault);
+    final session=SessionController(credentials:credential,vault:vault,sync:sync,
+      settings:SettingsController(credential,vault),reports:ReportController(vault))
+      ..activeProfileId=localWorkspaceId..initialized=true;
+    await tester.binding.setSurfaceSize(const Size(400,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:const MaterialApp(home:Scaffold(body:DailyScreen()))));
+    await tester.pumpAndSettle();
+    final edit=find.byWidgetPredicate((widget)=>widget is IconButton&&widget.tooltip=='Изменить планы на завтра');
+    for(var attempt=0;attempt<6&&edit.hitTestable().evaluate().isEmpty;attempt++){
+      await tester.drag(find.byType(ListView),const Offset(0,-260));await tester.pumpAndSettle();
+    }
+    await tester.tap(edit.hitTestable());await tester.pumpAndSettle();
+    expect(find.text('Сохранить планы'),findsOneWidget);
+    session.lock();await tester.pumpAndSettle();
+    expect(find.text('Сохранить планы'),findsNothing);
+    expect(find.text('Synthetic private plan'),findsNothing);
+    expect(find.text('Хранилище закрыто'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('daily note form explains local-first saving and rejects negative steps offscreen',(tester)async{
     await tester.binding.setSurfaceSize(const Size(240,600));
     addTearDown(()=>tester.binding.setSurfaceSize(null));
