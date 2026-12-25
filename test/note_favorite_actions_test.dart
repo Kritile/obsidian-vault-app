@@ -28,7 +28,7 @@ void main(){
    final local=_LocalStore(),vault=VaultController();
    vault.ready=true;vault.store=local;
    final long=List.generate(45,(i)=>'Paragraph $i with more text.').join('\n\n');
-   final source='---\ntags: [demo]\n# YAML hidden\n---\n# Top\n\n## Repeat\n\n${long}\n\n```md\n## Code hidden\n```\n\n## Repeat\n\nEnd.';
+   final source='---\ntags: [demo]\n# YAML hidden\n---\n# Top\n\n## Repeat\n\n$long\n\n```md\n## Code hidden\n```\n\n## Repeat\n\nEnd.';
    final note=vault.parser.parse(VaultDocument(path:'Notes/Outline.md',
      bytes:vault.parser.encode(source),modifiedAt:DateTime.utc(2026,12,25)));
    final credentials=CredentialStore(),sync=SyncController(vault);
