@@ -120,5 +120,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.drag(find.byType(CustomScrollView),const Offset(0,800));
     await _capture(tester,boundary,'04-cover-compact-log');
+    await tester.tap(find.byTooltip('Действия журнала'));
+    await _capture(tester,boundary,'05-cover-actions-menu');
   });
 }

@@ -346,6 +346,7 @@ class _AppShellState extends ConsumerState<AppShell>
       if(!state.locked){_scheduleExternalCapture();_openNotificationTask();}
     });
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    final cover = MediaQuery.sizeOf(context).width < 300;
     final visibleIndex = wide && _screenIndex == 8 ? 0 : _screenIndex;
     final screens = <Widget>[
       LifeLogScreen(onOpenQuickActions: _showQuickActions),
@@ -449,26 +450,28 @@ class _AppShellState extends ConsumerState<AppShell>
       bottomNavigationBar: wide
           ? null
           : NavigationBar(
+              labelBehavior: cover ? NavigationDestinationLabelBehavior.onlyShowSelected : NavigationDestinationLabelBehavior.alwaysShow,
               selectedIndex: _narrowIndex,
               onDestinationSelected: (value) =>
                   _selectScreen(const [0, 2, 1, 8][value]),
-              destinations: const [
-                NavigationDestination(
+              destinations: [
+                const NavigationDestination(
                   icon: Icon(Icons.timeline_outlined),
                   selectedIcon: Icon(Icons.timeline),
                   label: 'Лог',
                 ),
-                NavigationDestination(
+                const NavigationDestination(
                   icon: Icon(Icons.today_outlined),
                   selectedIcon: Icon(Icons.today),
                   label: 'День',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.collections_bookmark_outlined),
-                  selectedIcon: Icon(Icons.collections_bookmark),
-                  label: 'Коллекции',
+                  icon: const Icon(Icons.collections_bookmark_outlined),
+                  selectedIcon: const Icon(Icons.collections_bookmark),
+                  label: cover ? 'Колл.' : 'Коллекции',
+                  tooltip: 'Коллекции',
                 ),
-                NavigationDestination(
+                const NavigationDestination(
                   icon: Icon(Icons.more_horiz),
                   label: 'Ещё',
                 ),
