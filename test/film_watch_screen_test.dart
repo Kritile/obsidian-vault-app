@@ -34,6 +34,30 @@ class _FilmSync extends SyncController {
   }
 }
 void main(){
+  testWidgets('a film action dialog hides the film and cannot write after session lock',(tester)async{
+    final vault=_FilmVault(),sync=_FilmSync(vault);
+    final credential=CredentialStore();
+    final session=SessionController(credentials:credential,vault:vault,sync:sync,
+      settings:SettingsController(credential,vault),reports:ReportController(vault))
+      ..activeProfileId=localWorkspaceId..initialized=true;
+    vault.put('Areas/Фильмы/Private.md',lifeMarkdown({'title':'Synthetic private film','status':'planned'},'Synthetic private film'));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:MaterialApp(home:LifeSectionScreen(section:lifeSections.firstWhere((s)=>s.key=='films')))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('История просмотров'));await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Записать просмотр'));await tester.pumpAndSettle();
+    expect(find.text('Записать'),findsOneWidget);
+    session.lock();await tester.pumpAndSettle();
+    expect(find.text('Synthetic private film'),findsNothing);
+    expect(find.text('Записать'),findsNothing);
+    expect(sync.writes,isEmpty);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('film workspace shows explicit plans, records watches only after confirmation, and updates history on Fold',(tester)async{
     final vault=_FilmVault(),sync=_FilmSync(vault);
     final credential=CredentialStore();

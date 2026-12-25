@@ -21,6 +21,8 @@ import 'music_library_screen.dart';
 import 'life_log_screen.dart';
 import 'life_log_export_dialog.dart';
 import 'life_care_facts.dart';
+import 'film_watch_screen.dart';
+import '../../core/crypto/encrypted_object_store.dart';
 
 IconData _sectionIcon(String key) => switch (key) {
   'arachnids' => Icons.bug_report_outlined,
@@ -543,6 +545,9 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                   ? null
                   : () => showLabels(context, ref, all),
             ),
+          if(s.key=='films')
+            IconButton(icon:const Icon(Icons.movie_filter_outlined),tooltip:'История просмотров',
+              onPressed:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const FilmWatchScreen()))),
           if (hasActions)
             IconButton(
               icon: Icon(showJournal ? Icons.grid_view : Icons.history),
@@ -942,16 +947,16 @@ Future<void> showCollectionAction(
       !session.locked && !session.busy && session.activeProfileId == profile;
   final choice = initialAction??await showModalBottomSheet<String>(
     context: context, showDragHandle: true,
-    builder: (c) => SafeArea(child: ListView(shrinkWrap: true, children: [
+    builder: (c) => _CollectionDialogGuard(profile:profile,store:store,child:SafeArea(child: ListView(shrinkWrap: true, children: [
       Text('  ${lifeTitle(note)}', style: Theme.of(c).textTheme.titleLarge),
       for (final action in actions)
         ListTile(leading: Icon(_sectionIcon(s.key)), title: Text(action), onTap: () => Navigator.pop(c, action)),
-    ])),
+    ]))),
   );
   if (choice == null || !context.mounted || !current()) return;
   final saved = await showDialog<bool>(
     context: context, barrierDismissible: false,
-    builder: (_) => CollectionActionEditor(title: lifeTitle(note), action: choice,
+    builder: (_) => _CollectionDialogGuard(profile:profile,store:store,child:CollectionActionEditor(title: lifeTitle(note), action: choice,
       showResult: s.key == 'arachnids', save: (draft) async {
         if (!current()) throw StateError('Хранилище было переключено. Запись отменена.');
         if (s.key == 'arachnids') {
@@ -973,10 +978,26 @@ Future<void> showCollectionAction(
             'comment':draft.comment,
           },choice,draft.comment),expectedStore:store);
         }
-      }),
+      })),
   );
   if(saved==true&&context.mounted&&current()){
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Записано локально')));
+  }
+}
+
+class _CollectionDialogGuard extends ConsumerWidget {
+  const _CollectionDialogGuard({required this.profile,required this.store,required this.child});
+  final String? profile;
+  final EncryptedObjectStore store;
+  final Widget child;
+  @override
+  Widget build(BuildContext context,WidgetRef ref){
+    final vault=ref.watch(vaultControllerProvider),session=ref.watch(sessionControllerProvider);
+    if(vault.ready&&identical(vault.store,store)&&!session.locked&&!session.busy&&session.activeProfileId==profile)return child;
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(context.mounted&&ModalRoute.of(context)?.isCurrent==true)Navigator.of(context).pop();
+    });
+    return const SafeArea(child:Center(child:Text('Хранилище закрыто')));
   }
 }
 
