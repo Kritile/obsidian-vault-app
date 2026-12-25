@@ -25,6 +25,10 @@ class _RaceSync extends SyncController {
     await trigger(path);return super.saveEditedNote(path,source,expectedHash:expectedHash,expectedStore:expectedStore);
   }
   @override
+  Future<String> saveEditedNoteQueued(String path,String source,{required String expectedHash,required EncryptedObjectStore expectedStore})async{
+    await trigger(path);return super.saveEditedNoteQueued(path,source,expectedHash:expectedHash,expectedStore:expectedStore);
+  }
+  @override
   Future<String> saveNewNoteIfAbsent(String path,String source,{required EncryptedObjectStore expectedStore})async{
     await trigger(path);return super.saveNewNoteIfAbsent(path,source,expectedStore:expectedStore);
   }
@@ -39,6 +43,32 @@ Future<(VaultController,_RaceSync,DailyNoteService)> fixture()async{
 }
 void main(){
   setUpAll(()=>initializeDateFormatting('ru'));
+  test('native daily metric patch preserves other metrics, body and concurrent edits; detects same-field conflict',()async{
+    final (vault,sync,service)=await fixture();
+    final source=original.replaceFirst('step: 100','step: 100\nsleep: 6.5\ncalories: 1800\nvellum_watch_import: retained');
+    await vault.saveLocal(path,source);
+    final snapshot=vault.index.byPath(path)!;
+    final newer=source.replaceFirst('sleep: 6.5','sleep: 7').replaceFirst('### Tomorrow\nkeep','### Tomorrow\nkeep newer');
+    await vault.saveLocal(path,newer);
+    sync.race=newer.replaceFirst('- Before - 1ч','- Before - 1ч\n- Concurrent - 2ч');
+    await (service as dynamic).updateMetrics(date:date,original:snapshot,changes:{'step':'0'},expectedStore:vault.store);
+    final latest=vault.index.byPath(path)!;
+    expect(latest.frontmatter['step'].toString(),'0');
+    expect(latest.frontmatter['sleep'].toString(),'7');
+    expect(latest.frontmatter['calories'].toString(),'1800');
+    expect(latest.frontmatter['vellum_watch_import'],'retained');
+    expect(latest.body,contains('keep newer'));
+    expect(latest.body,contains('Concurrent'));
+    await expectLater((service as dynamic).updateMetrics(date:date,original:snapshot,changes:{'sleep':'8'},expectedStore:vault.store),throwsStateError);
+    sync.race=vault.parser.updateFrontmatter(latest.document.text,['step'],777);
+    await expectLater((service as dynamic).updateMetrics(date:date,original:latest,changes:{'step':'123'},expectedStore:vault.store),throwsStateError);
+    expect(vault.index.byPath(path)!.frontmatter['step'].toString(),'777');
+    final after=vault.index.byPath(path)!;
+    await (service as dynamic).updateMetrics(date:date,original:after,changes:{'calories':''},expectedStore:vault.store);
+    expect(vault.index.byPath(path)!.frontmatter['calories'],isNull);
+    await expectLater((service as dynamic).updateMetrics(date:date,original:vault.index.byPath(path)!,changes:{'step':'-1'},expectedStore:vault.store),throwsArgumentError);
+    expect(vault.index.byPath(path)!.frontmatter['step'].toString(),'777');
+  });
   test('invalid daily health values do not create a note or queue invalid data',()async{
     final (vault,_,service)=await fixture();
     await expectLater(service.create(date:date,steps:'-1'),throwsArgumentError);
