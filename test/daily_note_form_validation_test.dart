@@ -84,6 +84,36 @@ void main(){
     expect(vault.index.byPath(path)?.document.text,source);
     expect(tester.takeException(),isNull);
   });
+  testWidgets('day tomorrow plan opens the actual nested text on Fold and cancel leaves note unchanged',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    final now=DateTime.now(),vault=VaultController()..ready=true..store=EncryptedObjectStore();
+    final path='Daily/${DateFormat('dd MMMM yyyy','en').format(now)}.md';
+    final source='---\ncreated: ${DateFormat('yyyy-MM-dd').format(now)}\n---\n# Day\n\n### Что нужно сделать завтра\n\n- [ ] Existing plan\n#### Details\nKeep\n\n### Тренировки\nOther';
+    vault.index.rebuild([VaultDocument(path:path,bytes:vault.parser.encode(source),modifiedAt:now)]);
+    final credential=CredentialStore(),sync=SyncController(vault);
+    final session=SessionController(credentials:credential,vault:vault,sync:sync,
+      settings:SettingsController(credential,vault),reports:ReportController(vault))
+      ..activeProfileId=localWorkspaceId..initialized=true;
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:const MaterialApp(home:Scaffold(body:DailyScreen()))));
+    await tester.pumpAndSettle();
+    final edit=find.byWidgetPredicate((widget)=>widget is IconButton&&widget.tooltip=='Изменить планы на завтра');
+    for(var attempt=0;attempt<6&&edit.hitTestable().evaluate().isEmpty;attempt++){
+      await tester.drag(find.byType(ListView),const Offset(0,-260));await tester.pumpAndSettle();
+    }
+    expect(edit.hitTestable(),findsOneWidget);
+    await tester.tap(edit.hitTestable());await tester.pumpAndSettle();
+    final body=find.widgetWithText(TextFormField,'План на завтра');
+    expect(tester.widget<TextFormField>(body).controller!.text,'- [ ] Existing plan\n#### Details\nKeep');
+    await tester.enterText(body,'- [ ] Changed');
+    await tester.tap(find.text('Отмена'));await tester.pumpAndSettle();
+    expect(vault.index.byPath(path)?.document.text,source);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('daily note form explains local-first saving and rejects negative steps offscreen',(tester)async{
     await tester.binding.setSurfaceSize(const Size(240,600));
     addTearDown(()=>tester.binding.setSurfaceSize(null));
