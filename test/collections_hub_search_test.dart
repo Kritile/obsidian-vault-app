@@ -2,6 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/app/providers.dart';
+import 'package:pavel_vault/src/app/report_controller.dart';
+import 'package:pavel_vault/src/app/session_controller.dart';
+import 'package:pavel_vault/src/app/settings_controller.dart';
+import 'package:pavel_vault/src/app/sync_controller.dart';
+import 'package:pavel_vault/src/core/crypto/credential_store.dart';
+import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
+import 'package:pavel_vault/src/features/life_hub/care_schedule_screen.dart';
+import 'package:pavel_vault/src/features/life_hub/care_batch_dialog.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/core/vault/care_check_plan.dart';
@@ -9,6 +17,36 @@ import 'package:pavel_vault/src/core/vault/life_hub.dart';
 import 'package:pavel_vault/src/features/life_hub/collections_hub_screen.dart';
 
 void main(){
+ testWidgets('scheduled care opens the exact action editor and cancel records nothing',(tester)async{
+   final vault=VaultController()..ready=true..store=EncryptedObjectStore();
+   final now=DateTime.now();
+   const path='Areas/Паукообразные/Животные/A.md';
+   final plan=CareCheckPlan(section:'arachnids',targetPath:path,action:'Вода проверена',
+     intervalDays:7,firstCheck:lifeDay(now));
+   VaultDocument doc(String path,String content)=>VaultDocument(
+     path:path,bytes:vault.parser.encode(content),modifiedAt:now);
+   vault.index.rebuild([doc(path,'---\ntype: specimen\nid: A\n---\n# Паук A'),
+     doc(await carePlanPath(plan),serializeCareCheckPlan(plan))]);
+   final credentials=CredentialStore(),sync=SyncController(vault);
+   final settings=SettingsController(credentials,vault);
+   final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+     settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+   await tester.pumpWidget(ProviderScope(overrides:[
+     vaultControllerProvider.overrideWith((ref)=>vault),
+     syncControllerProvider.overrideWith((ref)=>sync),
+     sessionControllerProvider.overrideWith((ref)=>session),
+   ],child:const MaterialApp(home:CareScheduleScreen())));
+   await tester.pumpAndSettle();
+   await tester.tap(find.byTooltip('Записать уход'));await tester.pumpAndSettle();
+   final editor=tester.widget<CollectionActionEditor>(find.byType(CollectionActionEditor));
+   expect(editor.action,'Вода проверена');
+   expect(editor.title,'Паук A');
+   await tester.tap(find.text('Отмена'));await tester.pumpAndSettle();
+   expect(find.byType(CollectionActionEditor),findsNothing);
+   expect(vault.index.byPath(careJournalPath),isNull);
+   expect(vault.index.notes.length,2);
+   expect(tester.takeException(),isNull);
+ });
  testWidgets('combined care schedule shows only explicit due plans across both collections on narrow screen',(tester)async{
    await tester.binding.setSurfaceSize(const Size(240,800));
    addTearDown(()=>tester.binding.setSurfaceSize(null));
