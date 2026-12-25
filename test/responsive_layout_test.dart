@@ -126,6 +126,27 @@ void main() {
     expect(find.byType(LifeLogScreen),findsOneWidget);
     expect(tester.takeException(),isNull);
   });
+  testWidgets('Fold cover keeps log title and full actions with compact navigation', (tester) async {
+    tester.view.devicePixelRatio=1;
+    tester.view.physicalSize=const Size(240,720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>VaultController()),
+    ],child:const MaterialApp(home:AppShell())));
+    await tester.pumpAndSettle();
+    expect(find.text('Лог жизни'),findsOneWidget);
+    expect(find.byTooltip('Действия журнала'),findsOneWidget);
+    final navigation=tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(navigation.labelBehavior,NavigationDestinationLabelBehavior.onlyShowSelected);
+    expect(find.byType(NavigationDestination),findsNWidgets(4));
+    await tester.tap(find.byTooltip('Действия журнала'));await tester.pumpAndSettle();
+    expect(find.text('Компактный журнал'),findsOneWidget);
+    expect(find.text('Экспорт CSV'),findsOneWidget);
+    expect(find.text('Исключения и настройки'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('page header does not overflow on Fold cover width', (
     tester,
   ) async {
