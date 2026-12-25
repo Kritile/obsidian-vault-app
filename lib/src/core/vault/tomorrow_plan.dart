@@ -74,3 +74,40 @@ String writeTomorrowPlan(String source,TomorrowPlanSection section,String body){
   final replacement=value.isEmpty?'$prefix$eol':'$prefix$eol$value$eol${section.end<source.length?eol:''}';
   return source.replaceRange(section.start,section.end,replacement);
 }
+
+class TomorrowPlanTask {
+  const TomorrowPlanTask({required this.marker,required this.text,required this.completed});
+  final int marker;
+  final String text;
+  final bool completed;
+}
+
+/// Offsets refer to the unmodified raw section. Only ordinary checkboxes in
+/// Markdown prose are actionable; fenced/indented code and comments are not.
+List<TomorrowPlanTask> tomorrowPlanTasks(TomorrowPlanSection section){
+  if(!section.exists||section.problem!=null)return const [];
+  final raw=section.raw;
+  String mask(Match value)=>value.group(0)!.replaceAll(RegExp(r'[^\r\n]'),' ');
+  var semantic=markdownWithoutFenceContent(raw);
+  semantic=semantic.replaceAllMapped(RegExp(r'<!--[\s\S]*?(?:-->|(?![\s\S]))'),mask);
+  semantic=semantic.replaceAllMapped(RegExp(r'%%[\s\S]*?(?:%%|(?![\s\S]))'),mask);
+  final lines=RegExp(r'^([ ]{0,3}(?:[-+*]|\d+[.)])[ \t]+)\[([ xX])\][ \t]+([^\r\n]+)',multiLine:true);
+  return List.unmodifiable(lines.allMatches(semantic).where((m)=>m[3]!.trim().isNotEmpty).map((m){
+    final marker=m.start+m[1]!.length+1;
+    return TomorrowPlanTask(marker:marker,text:m[3]!.trim(),completed:m[2]!.toLowerCase()=='x');
+  }));
+}
+
+/// Replace only the explicitly selected marker, without reformatting the
+/// section, moving its headings or touching a neighbouring checkbox.
+String toggleTomorrowPlanTask(String source,TomorrowPlanSection section,TomorrowPlanTask selected,bool completed){
+  final match=tomorrowPlanTasks(section).where((task)=>task.marker==selected.marker&&
+    task.text==selected.text&&task.completed==selected.completed).firstOrNull;
+  if(match==null)throw StateError('Пункт плана изменился');
+  if(match.completed==completed)return source;
+  final offset=section.start+match.marker;
+  if(offset<0||offset>=source.length||source.substring(section.start,section.end)!=section.raw){
+    throw StateError('Раздел плана изменился');
+  }
+  return source.replaceRange(offset,offset+1,completed?'x':' ');
+}

@@ -21,6 +21,7 @@ class DailyScreen extends ConsumerStatefulWidget {
 
 class _DailyScreenState extends ConsumerState<DailyScreen> {
   late DateTime _selected = _day(DateTime.now());
+  bool _tomorrowSaving=false;
 
   @override
   Widget build(BuildContext context) {
@@ -254,19 +255,57 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
       empty:'Сначала выберите или создайте ежедневную заметку.',children:[]);}
     final local=!note.document.remoteOnly&&!note.document.metadataOnly;
     final plan=local?tomorrowPlanSection(note.document.text):null;
+    final tasks=plan==null?const <TomorrowPlanTask>[]:tomorrowPlanTasks(plan);
     return _SectionCard(title:'Планы на завтра',icon:Icons.event_note_outlined,
       empty:'План пока не записан.',
       trailing:plan!=null&&plan.problem==null?IconButton(
         tooltip:'Изменить планы на завтра',icon:const Icon(Icons.edit_outlined),
-        onPressed:canEdit?()=>_editTomorrow(note,plan):null,
+        onPressed:canEdit&&!_tomorrowSaving?()=>_editTomorrow(note,plan):null,
       ):IconButton(tooltip:'Открыть исходную заметку',icon:const Icon(Icons.description_outlined),
         onPressed:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>NoteScreen(note:note)))),
       children:[
         if(plan==null)const Text('Сначала загрузите заметку.'),
         if(plan?.problem!=null)Text(plan!.problem!),
-        if(plan!=null&&plan.problem==null&&plan.text.isNotEmpty)
+        if(tasks.isNotEmpty)...[
+          const SizedBox(height:8),
+          Text('${tasks.where((task)=>task.completed).length} из ${tasks.length} выполнено'),
+          const SizedBox(height:4),
+          LinearProgressIndicator(value:tasks.where((task)=>task.completed).length/tasks.length),
+          for(final task in tasks)CheckboxListTile(
+            key:ValueKey((note.document.path,task.marker)),dense:true,contentPadding:EdgeInsets.zero,
+            controlAffinity:ListTileControlAffinity.leading,
+            value:task.completed,title:Text(task.text),
+            onChanged:!canEdit||_tomorrowSaving?null:(value){
+              if(value!=null)_toggleTomorrowTask(note,task,value);
+            }),
+          ExpansionTile(tilePadding:EdgeInsets.zero,childrenPadding:const EdgeInsets.only(bottom:8),
+            title:const Text('Весь план'),children:[Align(alignment:Alignment.centerLeft,child:SelectableText(plan!.text))]),
+        ]else if(plan!=null&&plan.problem==null&&plan.text.isNotEmpty)
           Padding(padding:const EdgeInsets.only(top:10),child:Text(plan.text,maxLines:5,overflow:TextOverflow.ellipsis)),
       ]);
+  }
+
+  Future<void> _toggleTomorrowTask(ParsedNote note,TomorrowPlanTask task,bool completed)async{
+    final vault=ref.read(vaultControllerProvider),session=ref.read(sessionControllerProvider);
+    if(_tomorrowSaving||!vault.ready||session.locked||session.busy)return;
+    final store=vault.store,date=_selected,profile=session.activeProfileId;
+    void guard(){
+      if(!mounted||!vault.ready||!identical(vault.store,store)||session.locked||
+          session.busy||session.activeProfileId!=profile){
+        throw StateError('Хранилище было переключено.');
+      }
+    }
+    setState(()=>_tomorrowSaving=true);
+    try{
+      await ref.read(dailyNoteServiceProvider).toggleTomorrowTask(date:date,original:note,
+        task:task,completed:completed,expectedStore:store,ensureAvailable:guard);
+    }catch(error){
+      if(mounted&&!session.locked&&identical(vault.ready?vault.store:null,store)&&session.activeProfileId==profile){
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text('Не удалось изменить пункт плана: $error')));
+      }
+    }finally{
+      if(mounted)setState(()=>_tomorrowSaving=false);
+    }
   }
 
   Future<void> _editTomorrow(ParsedNote note,TomorrowPlanSection plan)async{
