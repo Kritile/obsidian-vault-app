@@ -45,6 +45,31 @@ Widget _app(_Vault vault,{TaskController? controller}) {
 }
 void main() {
   setUpAll(()=>initializeDateFormatting('ru'));
+  testWidgets('task search and project facets scroll with results on a short Fold viewport',(tester)async{
+    final vault=_Vault();
+    vault.replace([VaultDocument(path:'Tasks/Sample.md',
+      bytes:vault.parser.encode('---\ntype: task\nid: sample\nstatus: todo\npriority: high\n---\n# Sample'),
+      modifiedAt:DateTime.now())]);
+    await tester.binding.setSurfaceSize(const Size(240,420));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app(vault));await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Поиск задач'));await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'Sample');await tester.pumpAndSettle();
+    expect(find.text('Найдено: 1'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    final list=find.byType(CustomScrollView).first;
+    final card=find.widgetWithText(ListTile,'Sample');
+    for(var i=0;i<5&&card.hitTestable().evaluate().isEmpty;i++){
+      await tester.drag(list,const Offset(0,-150));await tester.pumpAndSettle();
+    }
+    expect(card.hitTestable(),findsOneWidget);
+    // Opening/closing the search affordance returns to the actual filter.
+    await tester.tap(find.byTooltip('Закрыть поиск задач'));await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Поиск задач'));await tester.pumpAndSettle();
+    expect(find.byType(TextField).hitTestable(),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('project chips combine exact source association and search with no inferred checkbox project',(tester)async{
     final vault=_Vault();
     VaultDocument note(String path,String content)=>VaultDocument(
