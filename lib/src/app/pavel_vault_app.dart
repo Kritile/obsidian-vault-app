@@ -138,6 +138,22 @@ class _PavelVaultAppState extends ConsumerState<PavelVaultApp> with WidgetsBindi
         },
       ),
       scaffoldBackgroundColor: scheme.surface,
+      searchBarTheme: SearchBarThemeData(
+        elevation: const WidgetStatePropertyAll<double>(0),
+        backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
+        side: WidgetStatePropertyAll(BorderSide(color: scheme.outlineVariant)),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        elevation: 0,
+        focusElevation: 1,
+        hoverElevation: 2,
+        highlightElevation: 1,
+        disabledElevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
       cardTheme: CardThemeData(
         elevation: 0,
         color: scheme.surfaceContainerLow,
