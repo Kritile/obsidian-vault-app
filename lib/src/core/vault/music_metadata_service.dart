@@ -36,7 +36,7 @@ class MusicMetadataService {
       note.frontmatter['type']=='music-track'&&lifeText(note.frontmatter['track_id'])==track.id).toList();
     if(manual.length!=1||manual.single.document.path!=path||manual.single.document.remoteOnly||
       manual.single.document.metadataOnly||
-      ['title','artist','album','genre'].any((key){final value=manual.single.frontmatter[key];return value!=null&&value is! String;}))return false;
+      ['title','artist','album','genre'].any((key){final value=manual.single.frontmatter[key];return value!=null&&value is! String;})){return false;}
     return !loadMusicLibrary(index.documents,const []).any((value)=>value.id==track.id);
   }
 
@@ -46,7 +46,7 @@ class MusicMetadataService {
     // confirmation again for already-existing copies of this track.
     if(musicMatchText(value.title)==musicMatchText(original.title)&&
         musicMatchText(value.artist)==musicMatchText(original.artist)&&
-        musicMatchText(value.album)==musicMatchText(original.album))return const [];
+        musicMatchText(value.album)==musicMatchText(original.album)){return const [];}
     final index=vault.index;
     return musicMatches(loadMusicLibrary(index.documents,index.notes).where((track)=>track.id!=original.id),
       title:value.title,artist:value.artist,album:value.album);

@@ -343,7 +343,7 @@ Future<void> showMusicTrackDetails(BuildContext context,WidgetRef ref,MusicTrack
           FilledButton(onPressed:()=>Navigator.of(dialogContext).pop(true),child:const Text('Изменить метаданные')),
       ],
     )));
-  if(edit!=true||!current()||store==null)return;
+  if(!context.mounted||edit!=true||!current()||store==null)return;
   final updated=await showDialog<String>(context:context,barrierDismissible:false,
     builder:(_)=>_MusicProfileGuard(store:store,profile:profile,child:_MusicAddDialog(
       initial:musicMetadata(track),changes:vault,
@@ -355,7 +355,7 @@ Future<void> showMusicTrackDetails(BuildContext context,WidgetRef ref,MusicTrack
         return track.path!;
       },
     )));
-  if(updated!=null&&current()){
+  if(context.mounted&&updated!=null&&current()){
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Метаданные сохранены')));
   }
 }
