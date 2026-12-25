@@ -17,6 +17,8 @@ import '../../core/vault/workspace_recent_history.dart';
 import 'attachment_inspector_screen.dart';
 import '../../core/editor/note_editing_controller.dart';
 import '../../core/editor/markdown_toolbar.dart';
+import '../../core/markdown/markdown_outline.dart';
+import 'markdown_outline_dialog.dart';
 import '../../shared/markdown_format_toolbar.dart';
 import '../../shared/obsidian_markdown_view.dart';
 import '../reports/reports_screen.dart';
@@ -33,7 +35,7 @@ class NoteScreen extends ConsumerStatefulWidget {
   ConsumerState<NoteScreen> createState() => _NoteScreenState();
 }
 
-enum _NoteAction {reading,copyText,copyPath,copyWiki,favorite,trainingYaml,undo,redo,search,properties,attachment,move,delete}
+enum _NoteAction {reading,outline,copyText,copyPath,copyWiki,favorite,trainingYaml,undo,redo,search,properties,attachment,move,delete}
 
 class _NoteScreenState extends ConsumerState<NoteScreen>
     with WidgetsBindingObserver {
@@ -49,6 +51,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
   final _search = TextEditingController();
   final _replacement = TextEditingController();
   final _editorFocus = FocusNode();
+  final _editorFieldKey=GlobalKey();
   var _searching = false;
 
   TextEditingController get _source => _editor.text;
@@ -201,6 +204,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
                     ): _editor.redo,
                   },
                   child: TextField(
+                    key:_editorFieldKey,
                     controller: _source,
                     focusNode: _editorFocus,
                     expands: true,
@@ -332,6 +336,8 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       itemBuilder:(_)=>[
         if (!_editing && _reportPeriod == null)
           item(_NoteAction.reading, _readingMode ? 'Обычный просмотр' : 'Режим чтения'),
+        if(_reportPeriod==null&&markdownOutline(_source.text).isNotEmpty)
+          item(_NoteAction.outline,'Оглавление',enabled:!busy),
         item(_NoteAction.copyText,_editor.dirty?'Копировать текущий текст':'Копировать Markdown'),
         item(_NoteAction.copyPath,'Копировать путь'),
         item(_NoteAction.copyWiki,'Копировать Wiki-ссылку',enabled:workspaceWikiLink(_note.document.path)!=null),
@@ -358,6 +364,7 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       case _NoteAction.reading:
         setState(() => _readingMode = !_readingMode);
         return;
+      case _NoteAction.outline: await _openOutline();return;
       case _NoteAction.copyText: await _copyNoteValue(_source.text,'Текст скопирован');return;
       case _NoteAction.copyPath: await _copyNoteValue(_note.document.path,'Путь скопирован');return;
       case _NoteAction.copyWiki:
@@ -374,6 +381,42 @@ class _NoteScreenState extends ConsumerState<NoteScreen>
       case _NoteAction.move: await _moveNote();return;
       case _NoteAction.delete: await _deleteNote();return;
     }
+  }
+
+  Future<void> _openOutline()async{
+    if(_saving||_pickingAttachment)return;
+    final source=_source.text;
+    final headings=markdownOutline(source);
+    if(headings.isEmpty)return;
+    final vault=ref.read(vaultControllerProvider),session=ref.read(sessionControllerProvider);
+    final store=_originStore,profile=session.activeProfileId;
+    bool current()=>mounted&&!session.locked&&!session.busy&&session.activeProfileId==profile&&
+      (store==null?!vault.ready:vault.ready&&identical(vault.store,store));
+    if(!current())return;
+    final selected=await showMarkdownOutline(context,headings);
+    if(!mounted||selected==null||!current())return;
+    if(_source.text!=source){
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Текст изменился. Откройте оглавление заново.')));
+      return;
+    }
+    setState(()=>_editing=true);
+    _source.selection=TextSelection.collapsed(offset:selected.offset);
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(!current()||!_editing||_source.text!=source)return;
+      _editorFocus.requestFocus();
+      // TextField hosts an EditableText. Ask its public caret-reveal method
+      // after the editor has actually been laid out.
+      EditableTextState? editor;
+      void visit(Element element){
+        if(editor!=null)return;
+        if(element is StatefulElement&&element.state is EditableTextState){
+          editor=element.state as EditableTextState;return;
+        }
+        element.visitChildren(visit);
+      }
+      _editorFieldKey.currentContext?.visitChildElements(visit);
+      editor?.bringIntoView(TextPosition(offset:selected.offset));
+    });
   }
 
   Future<void> _editFavorite()async{

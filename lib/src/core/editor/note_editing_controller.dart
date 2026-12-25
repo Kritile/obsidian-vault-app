@@ -87,6 +87,11 @@ class NoteEditingController extends ChangeNotifier {
     if (_applying) return;
     final current = text.value;
     if (current == _lastValue) return;
+    if(current.text==_lastValue.text){
+      _lastValue=current;
+      notifyListeners();
+      return;
+    }
     _undo.add(_lastValue);
     if (_undo.length > 100) _undo.removeAt(0);
     _redo.clear();
@@ -97,7 +102,8 @@ class NoteEditingController extends ChangeNotifier {
   }
 
   void replaceValue(TextEditingValue value, {bool recordUndo = true}) {
-    if (recordUndo) {
+    final changed=value.text!=text.text;
+    if (recordUndo&&changed) {
       _undo.add(text.value);
       if (_undo.length > 100) _undo.removeAt(0);
       _redo.clear();
@@ -106,8 +112,10 @@ class NoteEditingController extends ChangeNotifier {
     text.value = value;
     _lastValue = value;
     _applying = false;
-    _draftTimer?.cancel();
-    _draftTimer = Timer(const Duration(milliseconds: 750), () => unawaited(saveDraft().catchError((Object _) {})));
+    if(changed){
+      _draftTimer?.cancel();
+      _draftTimer = Timer(const Duration(milliseconds: 750), () => unawaited(saveDraft().catchError((Object _) {})));
+    }
     notifyListeners();
   }
 
