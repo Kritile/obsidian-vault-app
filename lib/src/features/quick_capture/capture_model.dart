@@ -196,8 +196,10 @@ List<String> quickNoteFolders(Iterable<ParsedNote> notes){
       slash=path.indexOf('/',slash+1);
     }
   }
+  final ambiguous=names.entries.where((entry)=>entry.value.length>1).map((entry)=>entry.key).toSet();
   final folders=names.entries.where((entry)=>entry.value.length==1&&
-      entry.key!=quickNoteInbox.toLowerCase()).map((entry)=>entry.value.single).toList()
+      entry.key!=quickNoteInbox.toLowerCase()&&
+      !ambiguous.any((parent)=>entry.key.startsWith('$parent/'))).map((entry)=>entry.value.single).toList()
       ..sort((a,b)=>a.toLowerCase().compareTo(b.toLowerCase()));
   return List.unmodifiable([quickNoteInbox,...folders]);
 }

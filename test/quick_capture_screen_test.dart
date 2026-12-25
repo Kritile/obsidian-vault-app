@@ -16,6 +16,24 @@ import 'package:pavel_vault/src/features/quick_capture/capture_routes.dart';
 import 'package:pavel_vault/src/features/quick_capture/capture_bridge.dart';
 
 void main() {
+  testWidgets('folder removed during async path lookup cannot receive a quick note',(tester)async{
+    final fixture=_Fixture();
+    fixture.vault.seedCatalogue(['Notes/Technical/Existing.md']);
+    await tester.pumpWidget(fixture.app());
+    await tester.tap(find.text('Capture'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Папка заметки'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Notes/Technical'));await tester.pumpAndSettle();
+    fixture.vault.beforeRead=()=>fixture.vault.seedCatalogue([]);
+    final submit=find.widgetWithText(FilledButton,'Сохранить');
+    await tester.ensureVisible(submit);await tester.tap(submit);await tester.pumpAndSettle();
+    expect(fixture.vault.files,isEmpty);
+    expect(find.textContaining('Выбранная папка больше недоступна'),findsOneWidget);
+    expect(find.text('External body'),findsOneWidget);
+    expect(fixture.handled,isNull);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('quick capture selects an existing ordinary folder offline and keeps shared text literal',(tester)async{
     final fixture=_Fixture();
     fixture.vault.seedCatalogue(['Notes/Technical/Existing.md','Archive/Old/Hidden.md','Templates/Example.md',
@@ -254,8 +272,12 @@ class _MemoryVault extends VaultController {
   }
   final files = <String, VaultDocument>{};
 
+  VoidCallback? beforeRead;
   @override
-  Future<VaultDocument?> read(String path) async => files[path];
+  Future<VaultDocument?> read(String path) async {
+    final callback=beforeRead;beforeRead=null;callback?.call();
+    return files[path];
+  }
 
   @override
   Future<void> saveLocal(String path, String source) async {

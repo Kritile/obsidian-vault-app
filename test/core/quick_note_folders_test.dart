@@ -12,6 +12,7 @@ void main(){
       note('Notes/Tech/One.md'),
       note('Notes/Tech/Sub/Two.md'),
       note('Notes/Case/One.md'),note('Notes/case/Two.md'),
+      note('Notes/Case/Child/One.md'),note('Notes/case/Different/Two.md'),
       note('Archive/Old/One.md'),note('Templates/One.md'),note('Projects/Alpha/One.md'),
       note('Areas/Книги/Book.md'),note('Areas/Музыкальная библиотека/Треки/One.md'),
       note('Daily/One.md'),note('Resources/One.md'),note('Attachments/One.md'),
@@ -21,6 +22,8 @@ void main(){
     expect(folders,containsAll(['Входящие','Notes','Notes/Tech','Notes/Tech/Sub']));
     expect(folders, isNot(contains('Notes/Case')));
     expect(folders, isNot(contains('Notes/case')));
+    expect(folders, isNot(contains('Notes/Case/Child')));
+    expect(folders, isNot(contains('Notes/case/Different')));
     expect(folders, isNot(contains('Archive')));
     expect(folders, isNot(contains('Templates')));
     expect(folders, isNot(contains('Projects')));
