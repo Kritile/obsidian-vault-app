@@ -17,8 +17,12 @@ class _Vault extends VaultController {
     },title)),modifiedAt:DateTime(2026));
     index.rebuild([...index.documents.where((item)=>item.path!=path),doc]);notifyListeners();
   }
+  VoidCallback? beforeRead;
   @override
-  Future<VaultDocument?> read(String path)async=>null;
+  Future<VaultDocument?> read(String path)async{
+    final callback=beforeRead;beforeRead=null;callback?.call();
+    return null;
+  }
 }
 class _Sync extends SyncController {
   _Sync(super.vault);
@@ -32,6 +36,35 @@ class _Sync extends SyncController {
   }
 }
 void main(){
+  testWidgets('a match arriving during path lookup requires fresh confirmation at 240px',(tester)async{
+    final vault=_Vault()..ready=true..store=EncryptedObjectStore();
+    final sync=_Sync(vault);
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),syncControllerProvider.overrideWith((ref)=>sync),
+    ],child:MaterialApp(home:Consumer(builder:(context,ref,_)=>Scaffold(
+      body:FilledButton(onPressed:()=>showAddMusic(context,ref),child:const Text('Трек')),
+    )))));
+    await tester.tap(find.text('Трек'));await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField,'Название'),'Track');
+    await tester.enterText(find.widgetWithText(TextFormField,'Исполнитель'),'Artist');
+    await tester.pumpAndSettle();
+    vault.beforeRead=()=>vault.addTrack('during','Track','Artist','Album',downloaded:true);
+    final add=find.widgetWithText(FilledButton,'Добавить');
+    await tester.tap(add);await tester.pumpAndSettle();
+    expect(sync.writes,isEmpty);
+    expect(find.textContaining('Список возможных совпадений изменился'),findsOneWidget);
+    expect(tester.widget<FilledButton>(add).onPressed,isNull);
+    final confirm=find.text('Добавить отдельную версию');
+    await tester.ensureVisible(confirm);await tester.pumpAndSettle();
+    await tester.tap(confirm);await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(add).onPressed,isNotNull);
+    await tester.tap(add);await tester.pumpAndSettle();
+    expect(sync.writes.length,1);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('music add detects live duplicate metadata and requires explicit separate-version confirmation',(tester)async{
     final vault=_Vault()..ready=true..store=EncryptedObjectStore();
     final sync=_Sync(vault);
