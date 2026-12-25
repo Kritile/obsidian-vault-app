@@ -28,11 +28,11 @@ class _CareScheduleScreenState extends ConsumerState<CareScheduleScreen>{
   };
 
   String _status(CareScheduleEntry entry){
-    if(entry.issue!=null)return switch(entry.issue!){
+    if(entry.issue!=null){return switch(entry.issue!){
       CareScheduleIssue.duplicate=>'Дубли планов: требуется проверка',
       CareScheduleIssue.missingTarget=>'Карточка недоступна офлайн или перемещена',
       CareScheduleIssue.invalidPlan=>'Некорректный план: требуется проверка',
-    };
+    };}
     return switch(entry.due!.status){
       CareCheckStatus.overdue=>'Просрочено: ${entry.due!.date}',
       CareCheckStatus.today=>'К проверке сегодня',
