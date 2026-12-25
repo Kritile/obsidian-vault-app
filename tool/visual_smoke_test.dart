@@ -47,7 +47,7 @@ Future<GlobalKey> _demo(WidgetTester tester, Size size, AppThemePreference theme
   var journal='# Демонстрация\n\n| Дата | Особь | Событие | Результат | Комментарий |\n| --- | --- | --- | --- | --- |\n';
   for (var i=0;i<ids.length;i++) {
     journal=appendCareJournal(journal,path:paths[i],id:ids[i],action:'Наблюдение',
-      at:now.subtract(Duration(hours:i+1)),comment:'Демонстрационная запись');
+      at:now.subtract(Duration(minutes:(i+1)*7)),comment:'Демонстрационная запись');
   }
   vault.index.rebuild([
     for(var i=0;i<ids.length;i++)
@@ -74,9 +74,13 @@ Future<GlobalKey> _demo(WidgetTester tester, Size size, AppThemePreference theme
 }
 
 Future<void> _capture(WidgetTester tester, GlobalKey boundary, String name) async {
+  final shadows=debugDisableShadows;
+  debugDisableShadows=false;
+  final boundaryRender=boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  boundaryRender.markNeedsPaint();
   await tester.pumpAndSettle();
   expect(tester.takeException(),isNull);
-  await tester.runAsync(() async {
+  try { await tester.runAsync(() async {
     final render=boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image=await render.toImage(pixelRatio:1);
     final bytes=await image.toByteData(format:ui.ImageByteFormat.png);
@@ -84,7 +88,7 @@ Future<void> _capture(WidgetTester tester, GlobalKey boundary, String name) asyn
     await dir.create(recursive:true);
     await File('${dir.path}/$name.png').writeAsBytes(bytes!.buffer.asUint8List());
     image.dispose();
-  });
+  }); } finally { debugDisableShadows=shadows; }
 }
 
 void main() {
@@ -92,6 +96,8 @@ void main() {
     await initializeDateFormatting('ru');
     await _loadFont('Roboto','/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf');
     await _loadFont('monospace','/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf');
+    final icons=FontLoader('MaterialIcons')..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await icons.load();
   });
   testWidgets('synthetic mobile layout and capture sheet', (tester) async {
     final boundary=await _demo(tester,const Size(420,860),AppThemePreference.dark,AppAccentPreference.typewriter);
@@ -111,6 +117,8 @@ void main() {
     final collapse=find.byTooltip('Свернуть фильтры');
     await tester.ensureVisible(collapse);
     await tester.tap(collapse);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(CustomScrollView),const Offset(0,800));
     await _capture(tester,boundary,'04-cover-compact-log');
   });
 }
