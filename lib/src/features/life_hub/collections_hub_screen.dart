@@ -689,11 +689,25 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                         final e = journalFiltered[i];
                         return Card(
                           child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                            minLeadingWidth: 32,
+                            horizontalTitleGap: 8,
                             leading: CircleAvatar(
-                              child: Icon(_sectionIcon(s.key)),
+                              radius: 16,
+                              child: Icon(_sectionIcon(s.key), size: 18),
                             ),
                             title: Text(e.title),
-                            subtitle: Text('${lifeDay(e.date)} · ${e.detail}'),
+                            subtitle: Text([
+                              e.hasTime ? lifeLocalTime(e.date).replaceFirst('T', ' ') : lifeDay(e.date),
+                              if (e.detail.isNotEmpty) e.detail,
+                            ].join(' · ')),
+                            trailing: e.sourcePath.isNotEmpty && e.sourcePath != e.path
+                                ? IconButton(
+                                    tooltip: 'Открыть запись журнала',
+                                    icon: const Icon(Icons.open_in_new),
+                                    onPressed: () => openLifeNote(context, ref, e.sourcePath),
+                                  )
+                                : null,
                             onTap: () => openLifeNote(context, ref, e.path),
                           ),
                         );
