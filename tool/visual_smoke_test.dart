@@ -122,5 +122,8 @@ void main() {
     await _capture(tester,boundary,'04-cover-compact-log');
     await tester.tap(find.byTooltip('Действия журнала'));
     await _capture(tester,boundary,'05-cover-actions-menu');
+    await tester.tap(find.text('Компактный журнал'));
+    await tester.pumpAndSettle();
+    await _capture(tester,boundary,'06-cover-compact-density');
   });
 }
