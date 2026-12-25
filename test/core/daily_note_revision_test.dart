@@ -6,6 +6,7 @@ import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/vault/daily_note_service.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
+import 'package:pavel_vault/src/core/vault/tomorrow_plan.dart';
 
 const path='Daily/24 December 2026.md';
 final date=DateTime(2026,12,24);
@@ -44,6 +45,28 @@ Future<(VaultController,_RaceSync,DailyNoteService)> fixture()async{
 }
 void main(){
   setUpAll(()=>initializeDateFormatting('ru'));
+  test('tomorrow checklist changes the selected duplicate line only, preserves CRLF and ignores examples',()async{
+    final(vault,sync,service)=await fixture();
+    final source=original.replaceFirst('### Tomorrow\nkeep',
+      '### Что нужно сделать завтра\n\n- [ ] Same\n- [ ] Same\n```md\n- [ ] Example\n```\n<!--\n- [ ] Hidden\n-->\n%%\n- [ ] Hidden 2\n%%\n    - [ ] Indented code\n2. [X] Done\n\n### Тренировки\nkeep').replaceAll('\n','\r\n');
+    final section=tomorrowPlanSection(source),tasks=tomorrowPlanTasks(section);
+    expect(tasks.map((task)=>task.text),['Same','Same','Done']);
+    expect(tasks.map((task)=>task.completed),[false,false,true]);
+    final second=tasks[1];
+    await vault.saveLocal(path,source);
+    final note=vault.index.byPath(path)!;
+    final newer=source.replaceFirst('step: 100','step: 200');
+    sync.race=newer;
+    await service.toggleTomorrowTask(date:date,original:note,task:second,completed:true,expectedStore:vault.store);
+    final expected=newer.replaceFirst('- [ ] Same\r\n- [ ] Same','- [ ] Same\r\n- [x] Same');
+    expect((await vault.read(path))!.text,expected);
+    final updated=vault.index.byPath(path)!;
+    final liveTasks=tomorrowPlanTasks(tomorrowPlanSection(updated.document.text));
+    sync.race=expected.replaceFirst('- [ ] Same','- [ ] Changed');
+    await expectLater(service.toggleTomorrowTask(date:date,original:updated,task:liveTasks.last,
+      completed:false,expectedStore:vault.store),throwsStateError);
+    expect((await vault.read(path))!.text,expected.replaceFirst('- [ ] Same','- [ ] Changed'));
+  });
   test('native daily metric patch preserves other metrics, body and concurrent edits; detects same-field conflict',()async{
     final (vault,sync,service)=await fixture();
     final source=original.replaceFirst('step: 100','step: 100\nsleep: 6.5\ncalories: 1800\nvellum_watch_import: retained');

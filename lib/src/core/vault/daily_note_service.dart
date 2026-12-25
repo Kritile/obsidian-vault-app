@@ -129,6 +129,48 @@ final class DailyNoteService extends VaultCreationService {
     throw StateError('Ежедневник меняется на другом устройстве. Повторите запись позже.');
   }
 
+  /// Direct checkbox completion in the unique, exact daily plan section.
+  Future<void> toggleTomorrowTask({
+    required DateTime date,required ParsedNote original,required TomorrowPlanTask task,
+    required bool completed,required EncryptedObjectStore expectedStore,void Function()? ensureAvailable,
+  })async{
+    if(!matchesDate(original,date))throw StateError('Дата заметки не совпадает');
+    final path=original.document.path;
+    final initial=tomorrowPlanSection(original.document.text);
+    final desired=toggleTomorrowPlanTask(original.document.text,initial,task,completed);
+    final desiredSection=tomorrowPlanSection(desired);
+    void guard(){
+      _store(expectedStore);ensureAvailable?.call();
+      final candidates=candidatesForDate(vault.index.notes,date);
+      if(candidates.length!=1||candidates.single.document.path!=path||!matchesDate(candidates.single,date)){
+        throw StateError('Ежедневная заметка не определена однозначно');
+      }
+    }
+    guard();
+    if(desired==original.document.text)return;
+    for(var attempt=0;attempt<5;attempt++){
+      guard();
+      final live=await vault.read(path);
+      guard();
+      if(live==null||live.remoteOnly||live.metadataOnly)throw StateError('Сначала загрузите ежедневную заметку');
+      if(!matchesDate(vault.parser.validate(live),date))throw StateError('Дата заметки изменилась');
+      final current=tomorrowPlanSection(live.text);
+      if(current.problem!=null)throw StateError(current.problem!);
+      if(desiredSection.sameRevision(current))return;
+      if(!initial.sameRevision(current))throw StateError('План изменился. Проверьте пункты заново.');
+      final source=toggleTomorrowPlanTask(live.text,current,task,completed);
+      final hash=live.contentHash??base64UrlEncode((await Sha256().hash(live.bytes)).bytes);
+      guard();
+      try{
+        await sync.saveEditedNoteQueued(path,source,expectedHash:hash,expectedStore:expectedStore);
+        return;
+      }on NoteRevisionChanged{
+        // Only a still-identical target section can be retried after a race.
+      }
+    }
+    throw StateError('Ежедневник меняется на другом устройстве. Повторите запись позже.');
+  }
+
   /// Only explicitly changed fields are patched. An unrelated newer edit
   /// (including work text or imported metrics) survives a revision race.
   Future<void> updateMetrics({

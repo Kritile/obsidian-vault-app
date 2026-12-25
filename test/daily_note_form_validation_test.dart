@@ -15,8 +15,57 @@ import 'package:pavel_vault/src/features/daily/daily_screen.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/features/daily/create_daily_note_screen.dart';
 
+class _ToggleVault extends VaultController{
+  void put(String path,String source){
+    final doc=VaultDocument(path:path,bytes:parser.encode(source),modifiedAt:DateTime.now(),contentHash:'revision');
+    index.rebuild([...index.documents.where((d)=>d.path!=path),doc]);notifyListeners();
+  }
+  @override Future<VaultDocument?> read(String path)async=>index.documentAt(path);
+}
+class _ToggleSync extends SyncController{
+  _ToggleSync(this.source):super(source);
+  final _ToggleVault source;
+  int writes=0;
+  @override Future<String> saveEditedNoteQueued(String path,String content,{
+    required String expectedHash,required EncryptedObjectStore expectedStore})async{
+    if(!identical(expectedStore,source.store)||expectedHash!='revision')throw StateError('Stale');
+    writes++;source.put(path,content);return 'revision';
+  }
+}
 void main(){
   setUpAll(()=>initializeDateFormatting('ru'));
+  testWidgets('native tomorrow checklist toggles an actual task locally and preserves all other Markdown',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    final now=DateTime.now(),vault=_ToggleVault()..ready=true..store=EncryptedObjectStore();
+    final path='Daily/${DateFormat('dd MMMM yyyy','en').format(now)}.md';
+    final source='---\ncreated: ${DateFormat('yyyy-MM-dd').format(now)}\n---\n# Day\n\n### Что нужно сделать завтра\n\n- [ ] First task\n- [x] Second task\n\n```md\n- [ ] Example\n```\n\n### Тренировки\nOther';
+    vault.put(path,source);
+    final credential=CredentialStore(),sync=_ToggleSync(vault);
+    final session=SessionController(credentials:credential,vault:vault,sync:sync,
+      settings:SettingsController(credential,vault),reports:ReportController(vault))
+      ..activeProfileId=localWorkspaceId..initialized=true;
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:const MaterialApp(home:Scaffold(body:DailyScreen()))));
+    await tester.pumpAndSettle();
+    final first=find.widgetWithText(CheckboxListTile,'First task');
+    for(var attempt=0;attempt<6&&first.hitTestable().evaluate().isEmpty;attempt++){
+      await tester.drag(find.byType(ListView),const Offset(0,-260));await tester.pumpAndSettle();
+    }
+    expect(first.hitTestable(),findsOneWidget);
+    expect(find.widgetWithText(CheckboxListTile,'Example'),findsNothing);
+    expect(find.text('1 из 2 выполнено'),findsOneWidget);
+    await tester.tap(first.hitTestable());await tester.pumpAndSettle();
+    expect(vault.index.byPath(path)!.document.text,source.replaceFirst('- [ ] First task','- [x] First task'));
+    expect(sync.writes,1);
+    expect(tester.widget<CheckboxListTile>(first).value,isTrue);
+    expect(find.text('2 из 2 выполнено'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('day screen edits existing factual metrics and distinguishes zero from missing on Fold',(tester)async{
     await tester.binding.setSurfaceSize(const Size(240,800));
     addTearDown(()=>tester.binding.setSurfaceSize(null));
