@@ -389,6 +389,24 @@ ${description?.trim() ?? ''}
     notifyListeners();
   }
 
+  /// Update only priority in the latest revision, never overwrite a priority
+  /// that was changed independently while the action menu was open.
+  Future<void> setPriority(TaskDefinition original,String priority) async {
+    if(!const {'high','medium','low'}.contains(priority)){
+      throw ArgumentError.value(priority,'priority','Некорректный приоритет');
+    }
+    final task=await _currentTask(original);
+    final store=_taskStore(task);
+    if(task.priority==priority)return;
+    if(task.priority!=original.priority){
+      throw StateError('Приоритет задачи изменился. Откройте актуальную карточку.');
+    }
+    final source=_vault.parser.updateFrontmatter(
+      _withPersistentId(task,task.note.document.text),['priority'],priority);
+    await _saveRevision(task.note.document,source,store);
+    if(identical(_vault.store,store))notifyListeners();
+  }
+
   Future<void> setDate(TaskDefinition task,DateTime? value)=>
       setSchedule(task,due:value,scheduled:task.scheduled);
 

@@ -75,19 +75,19 @@ void main() {
     await f.vault.saveLocal(path,_task(id:'priority',title:'Priority'));
     final original=f.controller.tasks.single;
     await f.vault.saveLocal(path,"${_task(id:'priority',title:'Priority')}\nNewer body");
-    await (f.controller as dynamic).setPriority(original,'high');
+    await f.controller.setPriority(original,'high');
     final high=f.controller.tasks.single;
     expect(high.priority,'high');
     expect(high.note.document.text,contains('Newer body'));
-    await expectLater((f.controller as dynamic).setPriority(original,'low'),throwsStateError);
+    await expectLater(f.controller.setPriority(original,'low'),throwsStateError);
     expect(f.controller.tasks.single.priority,'high');
     f.sync.raceEdit=true;
-    await expectLater((f.controller as dynamic).setPriority(high,'low'),throwsA(isA<NoteRevisionChanged>()));
+    await expectLater(f.controller.setPriority(high,'low'),throwsA(isA<NoteRevisionChanged>()));
     expect(f.controller.tasks.single.priority,'high');
     expect(f.controller.tasks.single.note.document.text,contains('Concurrent paragraph'));
-    await (f.controller as dynamic).setPriority(f.controller.tasks.single,'low');
+    await f.controller.setPriority(f.controller.tasks.single,'low');
     expect(f.controller.tasks.single.priority,'low');
-    await expectLater((f.controller as dynamic).setPriority(f.controller.tasks.single,'unsupported'),throwsArgumentError);
+    await expectLater(f.controller.setPriority(f.controller.tasks.single,'unsupported'),throwsArgumentError);
     expect(f.controller.tasks.single.priority,'low');
   });
   test('changing due alone preserves a newer plan and changing both saves one revision',()async{

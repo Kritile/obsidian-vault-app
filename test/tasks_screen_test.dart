@@ -27,6 +27,7 @@ class _PriorityTasks extends TaskController {
   _PriorityTasks(this.vault):super(vault,SyncController(vault),_Notifications());
   final _Vault vault;
   final changes=<String>[];
+  @override
   Future<void> setPriority(TaskDefinition task,String priority)async {
     changes.add('${task.id}:$priority');
     vault.replace(tasks.map((item)=>item.id==task.id
