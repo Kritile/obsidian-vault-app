@@ -7,6 +7,7 @@ import '../../app/sync_controller.dart';
 import '../../app/vault_controller.dart';
 import '../crypto/encrypted_object_store.dart';
 import 'vault_models.dart';
+import 'tomorrow_plan.dart';
 
 import '../../shared/app_log.dart';
 import 'vault_creation_support.dart';
@@ -76,6 +77,56 @@ final class DailyNoteService extends VaultCreationService {
     if (a == b) return true;
     if (metricError(key,a) != null || metricError(key,b) != null) return false;
     return _metricTyped(key,a) == _metricTyped(key,b);
+  }
+
+  /// Keep changes outside the selected plan section on a revision race.
+  Future<void> updateTomorrowPlan({
+    required DateTime date,
+    required ParsedNote original,
+    required String body,
+    required EncryptedObjectStore expectedStore,
+    void Function()? ensureAvailable,
+  })async{
+    if(!matchesDate(original,date))throw StateError('Дата заметки не совпадает');
+    final path=original.document.path;
+    final initial=tomorrowPlanSection(original.document.text);
+    if(initial.problem!=null)throw StateError(initial.problem!);
+    final desired=normalizeTomorrowBody(body);
+    final error=tomorrowBodyError(desired,initial.level);
+    if(error!=null)throw ArgumentError(error);
+    void guard(){
+      _store(expectedStore);ensureAvailable?.call();
+      final candidates=candidatesForDate(vault.index.notes,date);
+      if(candidates.length!=1||candidates.single.document.path!=path||!matchesDate(candidates.single,date)){
+        throw StateError('Ежедневная заметка не определена однозначно');
+      }
+    }
+    guard();
+    if(desired==initial.text)return;
+    for(var attempt=0;attempt<5;attempt++){
+      guard();
+      final live=await vault.read(path);
+      guard();
+      if(live==null||live.remoteOnly||live.metadataOnly)throw StateError('Сначала загрузите ежедневную заметку');
+      if(!matchesDate(vault.parser.validate(live),date))throw StateError('Дата заметки изменилась');
+      final current=tomorrowPlanSection(live.text);
+      if(current.problem!=null)throw StateError(current.problem!);
+      if(current.text==desired)return;
+      if(!initial.sameRevision(current)){
+        throw StateError('План на завтра уже изменился. Откройте форму заново.');
+      }
+      final source=writeTomorrowPlan(live.text,current,desired);
+      if(source==live.text)return;
+      final hash=live.contentHash??base64UrlEncode((await Sha256().hash(live.bytes)).bytes);
+      guard();
+      try{
+        await sync.saveEditedNoteQueued(path,source,expectedHash:hash,expectedStore:expectedStore);
+        return;
+      }on NoteRevisionChanged{
+        // Re-read and compare only the exact target section before retry.
+      }
+    }
+    throw StateError('Ежедневник меняется на другом устройстве. Повторите запись позже.');
   }
 
   /// Only explicitly changed fields are patched. An unrelated newer edit

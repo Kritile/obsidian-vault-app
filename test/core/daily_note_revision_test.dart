@@ -123,6 +123,49 @@ void main(){
     await expectLater(service.updateWorkEntry(original:legacy,description:'No',hours:2,projects:[],expectedStore:vault.store),throwsStateError);
     expect((await vault.read(path))!.text,unusual);
   });
+  test('tomorrow plan edits the unique complete section and preserves unrelated changes on race',()async{
+    final (vault,sync,service)=await fixture();
+    final source=original.replaceFirst('### Tomorrow\nkeep','### Что нужно сделать завтра\n\n- [ ] Before\n#### Details\nNested text\n\n### Тренировки\nkeep').replaceAll('\n','\r\n');
+    await vault.saveLocal(path,source);
+    final snapshot=vault.index.byPath(path)!;
+    final newer=source.replaceFirst('step: 100','step: 200').replaceFirst('- Before - 1ч','- Before - 1ч\r\n- Concurrent - 2ч');
+    sync.race=newer;
+    await service.updateTomorrowPlan(date:date,original:snapshot,
+      body:'- [ ] After\n#### Details\nNested edit',expectedStore:vault.store);
+    final saved=(await vault.read(path))!.text;
+    expect(saved,newer.replaceFirst('- [ ] Before\r\n#### Details\r\nNested text','- [ ] After\r\n#### Details\r\nNested edit'));
+    final latest=vault.index.byPath(path)!;
+    sync.race=saved.replaceFirst('Nested edit','Another edit');
+    await expectLater(service.updateTomorrowPlan(date:date,original:latest,body:'My correction',expectedStore:vault.store),throwsStateError);
+    expect((await vault.read(path))!.text,saved.replaceFirst('Nested edit','Another edit'));
+    final after=vault.index.byPath(path)!;
+    await service.updateTomorrowPlan(date:date,original:after,body:'',expectedStore:vault.store);
+    final cleared=(await vault.read(path))!.text;
+    expect(cleared,contains('### Что нужно сделать завтра\r\n'));
+    expect(cleared,isNot(contains('Another edit')));
+    expect(cleared,contains('### Тренировки\r\nkeep'));
+    expect(cleared,contains('- Concurrent - 2ч'));
+  });
+  test('tomorrow plan can append only safely, rejects duplicate headings and unsafe new Markdown',()async{
+    final (vault,_,service)=await fixture();
+    await vault.saveLocal(path,original);
+    final current=vault.index.byPath(path)!;
+    await service.updateTomorrowPlan(date:date,original:current,body:'- [ ] New plan',expectedStore:vault.store);
+    final added=(await vault.read(path))!.text;
+    expect(added,startsWith(original));
+    expect(added,contains('### Что нужно сделать завтра\n\n- [ ] New plan'));
+    final snapshot=vault.index.byPath(path)!;
+    await expectLater(service.updateTomorrowPlan(date:date,original:snapshot,body:'### Break section',expectedStore:vault.store),throwsArgumentError);
+    expect((await vault.read(path))!.text,added);
+    final duplicate='$added\n### Что нужно сделать завтра\nAnother';
+    await vault.saveLocal(path,duplicate);
+    await expectLater(service.updateTomorrowPlan(date:date,original:vault.index.byPath(path)!,body:'No',expectedStore:vault.store),throwsStateError);
+    expect((await vault.read(path))!.text,duplicate);
+    final fence='$original\n```text\nUnclosed';
+    await vault.saveLocal(path,fence);
+    await expectLater(service.updateTomorrowPlan(date:date,original:vault.index.byPath(path)!,body:'No',expectedStore:vault.store),throwsA(anything));
+    expect((await vault.read(path))!.text,fence);
+  });
   test('invalid daily health values do not create a note or queue invalid data',()async{
     final (vault,_,service)=await fixture();
     await expectLater(service.create(date:date,steps:'-1'),throwsArgumentError);
