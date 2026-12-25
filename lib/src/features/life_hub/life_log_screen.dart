@@ -130,6 +130,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
   String period = 'Последние', kind = '', query = '', mode = 'events';
   int limit = 30;
   bool compact = false;
+  bool _filtersExpanded = true;
   bool _settingsLoaded = false, _preferenceSaving = false;
   DateTimeRange? range;
   int _searchRevision = 0;
@@ -148,6 +149,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
     exclusions = [];
     limit = 30;
     compact = false;
+    _filtersExpanded = true;
     _settingsLoaded=false;
     _preferenceSaving=false;
     query = '';
@@ -446,7 +448,36 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                       }),
                     ),
                   ],
-                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: Text(
+                        _filtersExpanded ? 'Фильтры' : '$period · ${mode == 'edits' ? 'Правки' : mode == 'all' ? 'Все' : 'События'}${kind.isEmpty ? '' : ' · ${_types[kind] ?? kind}'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelLarge,
+                      )),
+                      IconButton(
+                        tooltip: _filtersExpanded ? 'Свернуть фильтры' : 'Развернуть фильтры',
+                        onPressed: () {
+                          if (_filtersExpanded) FocusManager.instance.primaryFocus?.unfocus();
+                          setState(() => _filtersExpanded = !_filtersExpanded);
+                        },
+                        icon: Icon(_filtersExpanded ? Icons.expand_less : Icons.expand_more),
+                      ),
+                    ],
+                  ),
+                  if (!_filtersExpanded && query.trim().isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('Поиск активен', style: Theme.of(context).textTheme.labelSmall),
+                    ),
+                  AnimatedSize(
+                    duration: motionDuration(context, motion, expressive: 220, balanced: 120),
+                    alignment: Alignment.topCenter,
+                    child: Visibility(
+                      visible: _filtersExpanded,
+                      maintainState: true,
+                      child: Column(children: [
                   SearchBar(
                     key: ValueKey((_settingsStore, _searchRevision)),
                     leading: const Icon(Icons.search),
@@ -536,6 +567,10 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
                         onChanged: (x) => setState(() => limit = x ?? 30),
                       ),
                     ],
+                  ),
+
+                      ]),
+                    ),
                   ),
                   Row(
                     children: [

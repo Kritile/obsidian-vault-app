@@ -84,4 +84,32 @@ void main(){
    expect(tester.takeException(),isNull);
  });
 
+
+ testWidgets('collapsing log filters preserves an active search and reopens it',(tester)async{
+   tester.view.devicePixelRatio=1;tester.view.physicalSize=const Size(420,860);
+   addTearDown(tester.view.resetDevicePixelRatio);addTearDown(tester.view.resetPhysicalSize);
+   final vault=VaultController()..ready=true..store=_PresetStore();
+   final credentials=CredentialStore(),sync=SyncController(vault);
+   final settings=SettingsController(credentials,vault);
+   final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+     settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+   await tester.pumpWidget(ProviderScope(overrides:[
+     vaultControllerProvider.overrideWith((ref)=>vault),
+     syncControllerProvider.overrideWith((ref)=>sync),
+     sessionControllerProvider.overrideWith((ref)=>session),
+   ],child:const MaterialApp(home:LifeLogScreen())));
+   await tester.pumpAndSettle();
+   final search=find.descendant(of:find.byType(SearchBar),matching:find.byType(TextField));
+   await tester.enterText(search,'Уход');
+   await tester.pumpAndSettle();
+   final collapse=find.byTooltip('Свернуть фильтры');
+   await tester.ensureVisible(collapse);
+   await tester.tap(collapse);await tester.pumpAndSettle();
+   expect(find.byType(SearchBar),findsNothing);
+   expect(find.text('Поиск активен'),findsOneWidget);
+   await tester.tap(find.byTooltip('Развернуть фильтры'));await tester.pumpAndSettle();
+   final editable=find.descendant(of:find.byType(SearchBar),matching:find.byType(EditableText));
+   expect(tester.widget<EditableText>(editable).controller.text,'Уход');
+   expect(tester.takeException(),isNull);
+ });
 }
