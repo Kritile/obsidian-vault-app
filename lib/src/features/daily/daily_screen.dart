@@ -250,8 +250,8 @@ class _DailyScreenState extends ConsumerState<DailyScreen> {
 
   Widget _tomorrow(List<ParsedNote> candidates,bool canEdit){
     final note=candidates.length==1&&DailyNoteService.matchesDate(candidates.single,_selected)?candidates.single:null;
-    if(note==null)return const _SectionCard(title:'Планы на завтра',icon:Icons.event_note_outlined,
-      empty:'Сначала выберите или создайте ежедневную заметку.',children:[]);
+    if(note==null){return const _SectionCard(title:'Планы на завтра',icon:Icons.event_note_outlined,
+      empty:'Сначала выберите или создайте ежедневную заметку.',children:[]);}
     final local=!note.document.remoteOnly&&!note.document.metadataOnly;
     final plan=local?tomorrowPlanSection(note.document.text):null;
     return _SectionCard(title:'Планы на завтра',icon:Icons.event_note_outlined,

@@ -67,7 +67,7 @@ String writeTomorrowPlan(String source,TomorrowPlanSection section,String body){
       throw StateError('Невозможно добавить раздел внутри незакрытого блока кода');
     }
     final separator=source.isEmpty?'':source.endsWith('$eol$eol')?'':source.endsWith(eol)?eol:'$eol$eol';
-    return '$source${separator}### $tomorrowHeading$eol$eol$value$eol';
+    return '$source$separator### $tomorrowHeading$eol$eol$value$eol';
   }
   final terminated=section.heading.endsWith('\n')||section.heading.endsWith('\r');
   final prefix=terminated?'':eol;
