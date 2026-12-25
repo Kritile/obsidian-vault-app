@@ -16,6 +16,57 @@ import 'package:pavel_vault/src/features/quick_capture/capture_routes.dart';
 import 'package:pavel_vault/src/features/quick_capture/capture_bridge.dart';
 
 void main() {
+  testWidgets('quick capture selects an existing ordinary folder offline and keeps shared text literal',(tester)async{
+    final fixture=_Fixture();
+    fixture.vault.seedCatalogue(['Notes/Technical/Existing.md','Archive/Old/Hidden.md','Templates/Example.md',
+      'Daily/24 December 2026.md','Areas/Книги/Book.md','Resources/Settings/Secret.md']);
+    await tester.binding.setSurfaceSize(const Size(240,800));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(fixture.app());
+    await tester.tap(find.text('Capture'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Папка заметки'));await tester.pumpAndSettle();
+    expect(find.text('Notes/Technical'),findsOneWidget);
+    expect(find.text('Archive/Old'),findsNothing);
+    expect(find.text('Templates'),findsNothing);
+    expect(find.text('Areas/Книги'),findsNothing);
+    final folderSearch=find.widgetWithText(TextField,'Найти папку');
+    await tester.enterText(folderSearch,'technical');await tester.pumpAndSettle();
+    await tester.tap(find.text('Notes/Technical'));await tester.pumpAndSettle();
+    expect(find.text('Notes/Technical'),findsOneWidget);
+    final submit=find.widgetWithText(FilledButton,'Сохранить');
+    await tester.ensureVisible(submit);await tester.tap(submit);await tester.pumpAndSettle();
+    expect(fixture.handled,isTrue);
+    final note=fixture.vault.files.values.single;
+    expect(note.path,startsWith('Notes/Technical/'));
+    expect(note.text,contains('capture_source: "android-share"'));
+    expect(note.text,contains('```text\nExternal body\n```'));
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('removed selected note folder refuses save and preserves draft until user selects fallback',(tester)async{
+    final fixture=_Fixture();
+    fixture.vault.seedCatalogue(['Notes/Technical/Existing.md']);
+    await tester.pumpWidget(fixture.app());
+    await tester.tap(find.text('Capture'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Папка заметки'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Notes/Technical'));await tester.pumpAndSettle();
+    fixture.vault.seedCatalogue([]);
+    await tester.pumpAndSettle();
+    final submit=find.widgetWithText(FilledButton,'Сохранить');
+    await tester.ensureVisible(submit);await tester.tap(submit);await tester.pumpAndSettle();
+    expect(fixture.vault.files,isEmpty);
+    expect(find.textContaining('Выбранная папка больше недоступна'),findsOneWidget);
+    expect(find.text('External body'),findsOneWidget);
+    await tester.tap(find.text('Папка заметки'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Входящие').last);await tester.pumpAndSettle();
+    await tester.ensureVisible(submit);await tester.tap(submit);await tester.pumpAndSettle();
+    expect(fixture.vault.files.keys.single,startsWith('Входящие/'));
+    expect(fixture.handled,isTrue);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
 
   testWidgets('quick capture returns after durable local save without awaiting derived sync hooks',(tester)async{
     final fixture=_Fixture();
@@ -197,6 +248,10 @@ class _MemoryVault extends VaultController {
   _MemoryVault(){ready=true;store=EncryptedObjectStore();}
   bool raceNextCreate=false;
   void replaceStore(){store=EncryptedObjectStore();notifyListeners();}
+  void seedCatalogue(List<String> paths){
+    index.rebuild(paths.map((path)=>VaultDocument(path:path,bytes:parser.encode('# Existing'),modifiedAt:DateTime(2026))));
+    notifyListeners();
+  }
   final files = <String, VaultDocument>{};
 
   @override
