@@ -10,9 +10,9 @@ import '../../core/vault/life_log_export.dart';
 typedef LifeLogCsvSaver = Future<String?> Function(Uint8List bytes);
 enum _ExportScope { visible, filtered }
 
-Future<String?> _saveLocalCsv(Uint8List bytes) => FilePicker.platform.saveFile(
-  dialogTitle: 'Сохранить Лог жизни',
-  fileName: 'vellum-life-log.csv',
+Future<String?> _saveLocalCsv(Uint8List bytes, {required String fileName, required String title}) => FilePicker.platform.saveFile(
+  dialogTitle: title,
+  fileName: fileName,
   type: FileType.custom,
   allowedExtensions: const ['csv'],
   bytes: bytes,
@@ -23,6 +23,8 @@ Future<String?> _saveLocalCsv(Uint8List bytes) => FilePicker.platform.saveFile(
 Future<void> showLifeLogExport(BuildContext context, Iterable<LifeEvent> events, {
   required int visibleCount, required bool Function() isCurrent,
   LifeLogCsvSaver? save,
+  String title = 'Экспорт Лога жизни',
+  String fileName = 'vellum-life-log.csv',
 }) async {
   final snapshot = events.toList(growable: false);
   if (snapshot.isEmpty || !isCurrent()) return;
@@ -32,7 +34,7 @@ Future<void> showLifeLogExport(BuildContext context, Iterable<LifeEvent> events,
     builder: (context) => AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
       scrollable: true,
-      title: const Text('Экспорт Лога жизни'),
+      title: Text(title),
       content: Text('CSV без шифрования может содержать личные заметки и пути файлов. '
         'Выберите локальное место сохранения.\n\n'
         '${snapshot.length} записей соответствует текущим фильтрам; на экране $visible.'),
@@ -50,7 +52,9 @@ Future<void> showLifeLogExport(BuildContext context, Iterable<LifeEvent> events,
   final selected = scope == _ExportScope.visible ? snapshot.take(visible) : snapshot;
   try {
     final bytes = Uint8List.fromList(utf8.encode('\uFEFF${lifeLogCsv(selected)}'));
-    final destination = await (save ?? _saveLocalCsv)(bytes);
+    final destination = save == null
+      ? await _saveLocalCsv(bytes, fileName: fileName, title: title)
+      : await save(bytes);
     if (destination != null && context.mounted && isCurrent()) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('CSV сохранён')));
     }

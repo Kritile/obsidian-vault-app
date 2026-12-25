@@ -18,6 +18,7 @@ import '../vault/note_screen.dart';
 import 'label_dialog.dart';
 import 'music_library_screen.dart';
 import 'life_log_screen.dart';
+import 'life_log_export_dialog.dart';
 import 'life_care_facts.dart';
 
 IconData _sectionIcon(String key) => switch (key) {
@@ -412,6 +413,23 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
   final _history=LifeHistoryCache();
   Object? _activeStore;
   String? _activeProfile;
+
+  Future<void> _exportJournal(List<LifeEvent> events) async {
+    final vault = ref.read(vaultControllerProvider);
+    final session = ref.read(sessionControllerProvider);
+    final store = _activeStore, profile = _activeProfile;
+    bool current() => mounted && store != null && vault.ready &&
+        identical(vault.store, store) && !session.locked && !session.busy &&
+        session.activeProfileId == profile;
+    if (!current()) return;
+    await showLifeLogExport(context, events,
+      visibleCount: events.length,
+      isCurrent: current,
+      title: 'Экспорт журнала коллекции',
+      fileName: 'vellum-collection-journal.csv',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final vault = ref.watch(vaultControllerProvider);
@@ -607,6 +625,12 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
                                 setState(() => journalRange = null),
                           ),
                         Text('${journalFiltered.length} событий'),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.download_outlined),
+                          label: const Text('Экспорт CSV'),
+                          onPressed: activeStore == null || journalFiltered.isEmpty
+                              ? null : () => _exportJournal(journalFiltered),
+                        ),
                       ] else ...[
                         if (s.groupKey.isNotEmpty)
                           SizedBox(width:filterWidth,child:DropdownButton<String>(
