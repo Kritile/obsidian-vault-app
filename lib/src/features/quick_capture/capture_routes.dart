@@ -361,6 +361,7 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
   late final _profile = ref.read(sessionControllerProvider).activeProfileId;
   late final _originStore = _captureStore(ref);
   DateTime? _created;
+  String _folder=quickNoteInbox;
   String? _savedPath;
   var _saving = false;
   String? _error;
@@ -372,6 +373,25 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
     super.dispose();
   }
 
+  bool _folderAvailable(String folder)=>quickNoteFolders(
+    ref.read(vaultControllerProvider).index.notes).contains(folder);
+
+  Future<void> _chooseFolder()async{
+    if(_saving||_originStore==null||!_sameWorkspace(ref,_profile,_originStore))return;
+    final folders=quickNoteFolders(ref.read(vaultControllerProvider).index.notes);
+    final selected=await showDialog<String>(context:context,
+      builder:(_)=>_QuickNoteFolderPicker(folders:folders,selected:_folder));
+    if(!mounted||selected==null||!_sameWorkspace(ref,_profile,_originStore))return;
+    if(!_folderAvailable(selected)){
+      setState(()=>_error='Выбранная папка больше недоступна. Выберите другую.');
+      return;
+    }
+    setState((){
+      if(_folder!=selected){_folder=selected;_savedPath=null;}
+      _error=null;
+    });
+  }
+
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
     if (_originStore == null || !_sameWorkspace(ref,_profile,_originStore)) return;
@@ -380,16 +400,19 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
       _error=null;
     });
     try {
+      if(!_folderAvailable(_folder))throw StateError('Выбранная папка больше недоступна. Выберите другую.');
       final draft = QuickNoteDraft(title:_title.text,body:_body.text,
-        created:_created ??= DateTime.now(),shared:widget.shared);
+        created:_created ??= DateTime.now(),shared:widget.shared,folder:_folder);
       final vault=ref.read(vaultControllerProvider);
       final sync=ref.read(syncControllerProvider);
       var path=_savedPath??draft.path;
       var suffix=2;
       for(var attempt=0;attempt<1000;attempt++){
         if(!mounted||!_sameWorkspace(ref,_profile,_originStore))return;
+        if(!_folderAvailable(draft.folder))throw StateError('Выбранная папка больше недоступна. Выберите другую.');
         final existing=await vault.read(path);
         if(!mounted||!_sameWorkspace(ref,_profile,_originStore))return;
+        if(!_folderAvailable(draft.folder))throw StateError('Выбранная папка больше недоступна. Выберите другую.');
         if(existing!=null){
           if(existing.text==draft.markdown){
             if(mounted)Navigator.of(context).pop(true);
@@ -447,9 +470,13 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          'Входящие',
-                          style: Theme.of(context).textTheme.labelLarge,
+                        ListTile(
+                          contentPadding:EdgeInsets.zero,
+                          leading:const Icon(Icons.folder_outlined),
+                          title:const Text('Папка заметки'),
+                          subtitle:Text(_folder,maxLines:2,overflow:TextOverflow.ellipsis),
+                          trailing:const Icon(Icons.chevron_right),
+                          onTap:_saving?null:_chooseFolder,
                         ),
                         const SizedBox(height: 12),
                         TextFormField(
@@ -516,5 +543,41 @@ class _QuickNoteScreenState extends ConsumerState<_QuickNoteScreen> {
         ),
       ),
     );
+  }
+}
+
+class _QuickNoteFolderPicker extends StatefulWidget {
+  const _QuickNoteFolderPicker({required this.folders,required this.selected});
+  final List<String> folders;
+  final String selected;
+  @override
+  State<_QuickNoteFolderPicker> createState()=>_QuickNoteFolderPickerState();
+}
+class _QuickNoteFolderPickerState extends State<_QuickNoteFolderPicker>{
+  String query='';
+  String _fold(String value)=>value.toLowerCase().replaceAll('ё','е');
+  @override
+  Widget build(BuildContext context){
+    final terms=_fold(query.trim()).split(RegExp(r'\s+')).where((item)=>item.isNotEmpty).toList();
+    final matches=widget.folders.where((folder)=>terms.every(_fold(folder).contains)).toList();
+    return Dialog(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:480,maxHeight:500),
+      child:Padding(padding:const EdgeInsets.all(14),child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text('Папка заметки',style:Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height:8),
+        TextField(decoration:const InputDecoration(labelText:'Найти папку',prefixIcon:Icon(Icons.search)),
+          onChanged:(value)=>setState(()=>query=value)),
+        const SizedBox(height:6),
+        Flexible(child:matches.isEmpty?const Center(child:Text('Нет подходящих папок')):
+          ListView.builder(shrinkWrap:true,itemCount:matches.length,itemBuilder:(context,index){
+            final folder=matches[index];
+            return ListTile(dense:true,contentPadding:EdgeInsets.zero,
+              title:Text(folder,maxLines:3,overflow:TextOverflow.ellipsis),
+              leading:const Icon(Icons.folder_outlined),selected:folder==widget.selected,
+              trailing:folder==widget.selected?const Icon(Icons.check):null,
+              onTap:()=>Navigator.of(context).pop(folder));
+          })),
+        Align(alignment:Alignment.centerRight,child:TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Отмена'))),
+      ])),
+    ));
   }
 }

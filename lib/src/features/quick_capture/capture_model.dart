@@ -1,5 +1,6 @@
 import '../../core/vault/life_hub.dart';
 import '../../core/vault/vault_models.dart';
+import '../../core/vault/workspace_navigation.dart';
 
 enum CaptureKind { note, task, scan, qr, error }
 
@@ -148,6 +149,59 @@ QrLookup resolveCollectionQr(
 }
 
 const quickNoteMaxTitle = 120;
+const quickNoteInbox = 'Входящие';
+
+/// Ordinary existing note folders only. A generic capture must not become
+/// a fake daily/collection/project entry or be written to a system directory.
+bool quickNoteFolderAllowed(String folder){
+  if(folder.isEmpty||folder.length>1024||folder.contains('\\'))return false;
+  final parts=folder.split('/');
+  const reserved={
+    'archive','templates','resources','attachments','projects','daily',
+    'trash','settings','scripts','excalidraw','creditinals','credentials',
+    'credential','secrets','passwords','пароли','секреты',
+  };
+  final invalid=RegExp(r'[<>:"|?*\x00-\x1f\x7f]');
+  final device=RegExp(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)',caseSensitive:false);
+  if(parts.any((part)=>part.isEmpty||part.length>255||
+      part!=part.trim()||part.startsWith('.')||part.endsWith('.')||
+      invalid.hasMatch(part)||device.hasMatch(part)||reserved.contains(part.toLowerCase()))){
+    return false;
+  }
+  if(!workspaceVisiblePath(folder)||lifeExcluded('$folder/'))return false;
+  final normalized=folder.toLowerCase();
+  final managed=[
+    for(final section in lifeSections)
+      if(section.key!='inbox')section.folder.toLowerCase(),
+    musicFolder.toLowerCase(),'areas/паукообразные',
+  ];
+  return !managed.any((path)=>normalized==path||normalized.startsWith('$path/'));
+}
+
+List<String> quickNoteFolders(Iterable<ParsedNote> notes){
+  final names=<String,Set<String>>{};
+  for(final note in notes){
+    if(!note.document.isMarkdown||!workspaceNoteVisible(note))continue;
+    final path=note.document.path;
+    if(path.contains('\\'))continue;
+    var slash=path.indexOf('/');
+    while(slash>0){
+      final folder=path.substring(0,slash);
+      if(quickNoteFolderAllowed(folder)){
+        names.putIfAbsent(folder.toLowerCase(),()=>{}).add(folder);
+      }else{
+        // A protected parent cannot have an ordinary child.
+        break;
+      }
+      slash=path.indexOf('/',slash+1);
+    }
+  }
+  final folders=names.entries.where((entry)=>entry.value.length==1&&
+      entry.key!=quickNoteInbox.toLowerCase()).map((entry)=>entry.value.single).toList()
+      ..sort((a,b)=>a.toLowerCase().compareTo(b.toLowerCase()));
+  return List.unmodifiable([quickNoteInbox,...folders]);
+}
+
 
 String normalizeCaptureTitle(String title) {
   final value = title
@@ -186,12 +240,16 @@ class QuickNoteDraft {
     required this.body,
     required this.created,
     this.shared = false,
-  }) : title = normalizeCaptureTitle(title);
+    this.folder = quickNoteInbox,
+  }) : title = normalizeCaptureTitle(title) {
+    if(!quickNoteFolderAllowed(folder))throw const FormatException('Недопустимая папка заметки');
+  }
 
   final String title;
   final String body;
   final DateTime created;
   final bool shared;
+  final String folder;
 
   String get path {
     final cleaned = title
@@ -200,7 +258,7 @@ class QuickNoteDraft {
         .replaceAll(RegExp(r'^[. ]+|[. ]+$'), '');
     final safe = String.fromCharCodes(cleaned.runes.take(60));
     final basename = safe.isEmpty ? 'Заметка' : safe;
-    return 'Входящие/$basename-${lifeNewId(created)}.md';
+    return '$folder/$basename-${lifeNewId(created)}.md';
   }
 
   String get markdown {
