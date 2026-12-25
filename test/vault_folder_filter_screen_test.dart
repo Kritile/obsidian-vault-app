@@ -84,7 +84,7 @@ void main() {
     expect(find.text('Gamma'),findsNothing);
     await tester.enterText(find.byType(SearchBar),'Beta');await tester.pumpAndSettle();
     expect(find.text('Alpha'),findsNothing);
-    expect(find.text('Beta'),findsOneWidget);
+    expect(find.descendant(of:find.byType(Card),matching:find.text('Beta')),findsOneWidget);
     await tester.enterText(find.byType(SearchBar),'');await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Очистить тег'));await tester.pumpAndSettle();
     expect(find.text('Gamma'),findsOneWidget);
