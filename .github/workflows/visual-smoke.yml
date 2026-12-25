@@ -1,0 +1,26 @@
+name: Day 3 final 0.61 visual audit (synthetic data)
+on:
+  push:
+    branches: ['diag/day3-final-061-audit']
+permissions:
+  contents: read
+jobs:
+  visual-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.7
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test tool/visual_smoke_test.dart --reporter expanded
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vellum-synthetic-visual-audit
+          path: build/visual-smoke/*.png
+          if-no-files-found: error
+          retention-days: 7
