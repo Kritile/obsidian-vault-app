@@ -155,4 +155,37 @@ void main(){
    expect(find.text('Наблюдение · LP-02'),findsOneWidget);
    expect(tester.takeException(),isNull);
  });
+
+ testWidgets('compact Fold care rows keep specimen identifier before the action',(tester)async{
+   tester.view.devicePixelRatio=1;tester.view.physicalSize=const Size(240,800);
+   addTearDown(tester.view.resetDevicePixelRatio);addTearDown(tester.view.resetPhysicalSize);
+   const a='Areas/Паукообразные/Животные/A.md';
+   final now=DateTime.now().subtract(const Duration(minutes:10));
+   VaultDocument doc(String path,String source)=>VaultDocument(
+     path:path,modifiedAt:now,bytes:Uint8List.fromList(utf8.encode(source)));
+   var journal='# Care\n\n| Дата | Особь | Событие | Результат | Комментарий |\n| --- | --- | --- | --- | --- |\n';
+   journal=appendCareJournal(journal,path:a,id:'LP-01',action:'Наблюдение',at:now);
+   final vault=VaultController()..ready=true..store=_PresetStore();
+   vault.index.rebuild([
+     doc(a,'---\ntype: specimen\nid: LP-01\nspecies: Lasiodora\n---\n# First'),
+     doc(careJournalPath,journal),
+   ]);
+   final credentials=CredentialStore(),sync=SyncController(vault);
+   final settings=SettingsController(credentials,vault);
+   final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+     settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+   await tester.pumpWidget(ProviderScope(overrides:[
+     vaultControllerProvider.overrideWith((ref)=>vault),
+     syncControllerProvider.overrideWith((ref)=>sync),
+     sessionControllerProvider.overrideWith((ref)=>session),
+   ],child:const MaterialApp(home:LifeLogScreen())));
+   await tester.pumpAndSettle();
+   await tester.tap(find.byTooltip('Действия журнала'));await tester.pumpAndSettle();
+   await tester.tap(find.text('Компактный журнал'));await tester.pumpAndSettle();
+   final collapse=find.byTooltip('Свернуть фильтры');
+   await tester.ensureVisible(collapse);await tester.tap(collapse);await tester.pumpAndSettle();
+   expect(find.text('LP-01'),findsOneWidget);
+   expect(find.text('Наблюдение'),findsOneWidget);
+   expect(tester.takeException(),isNull);
+ });
 }
