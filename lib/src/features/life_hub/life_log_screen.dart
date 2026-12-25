@@ -119,6 +119,8 @@ class _LifeLogSettingsDialogState extends State<_LifeLogSettingsDialog> {
   ));
 }
 
+enum _LogTopAction { density, export, settings }
+
 class LifeLogScreen extends ConsumerStatefulWidget {
   const LifeLogScreen({super.key, this.onOpenQuickActions});
   final VoidCallback? onOpenQuickActions;
@@ -392,10 +394,56 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
     final shown = filtered.take(limit).toList();
     final selectedDay = period == 'Сегодня' ? now :
         period == 'Период' && range?.start == range?.end ? range?.start : null;
+    final cover = MediaQuery.sizeOf(context).width < 300;
+    final actionStore = _settingsStore, actionGeneration = _settingsGeneration;
+    final session = ref.read(sessionControllerProvider), actionProfile = session.activeProfileId;
+    final canEdit = _settingsLoaded && !_preferenceSaving;
+    final canExport = filtered.isNotEmpty && actionStore != null;
+    final densityLabel = compact ? 'Развёрнутый журнал' : 'Компактный журнал';
     return Scaffold(
       appBar: AppBar(
         title: const Text('Лог жизни'),
         actions: [
+          if (cover)
+            PopupMenuButton<_LogTopAction>(
+              tooltip: 'Действия журнала',
+              onSelected: (action) {
+                if (!mounted || !identical(_settingsStore, actionStore) ||
+                    _settingsGeneration != actionGeneration ||
+                    session.activeProfileId != actionProfile || session.locked || session.busy) {
+                  return;
+                }
+                switch (action) {
+                  case _LogTopAction.density:
+                    if (canEdit) _toggleDensity();
+                    return;
+                  case _LogTopAction.export:
+                    if (canExport) _export(filtered, shown.length);
+                    return;
+                  case _LogTopAction.settings:
+                    if (canEdit) _settings();
+                    return;
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: _LogTopAction.density,
+                  enabled: canEdit,
+                  child: Text(densityLabel),
+                ),
+                PopupMenuItem(
+                  value: _LogTopAction.export,
+                  enabled: canExport,
+                  child: const Text('Экспорт CSV'),
+                ),
+                PopupMenuItem(
+                  value: _LogTopAction.settings,
+                  enabled: canEdit,
+                  child: const Text('Исключения и настройки'),
+                ),
+              ],
+            )
+          else ...[
           IconButton(
             tooltip: compact?'Развёрнутый журнал':'Компактный журнал',
             icon: Icon(compact?Icons.view_agenda_outlined:Icons.view_list_outlined),
@@ -411,6 +459,7 @@ class _LifeLogState extends ConsumerState<LifeLogScreen> {
             icon: const Icon(Icons.tune),
             onPressed: !_settingsLoaded||_preferenceSaving ? null : _settings,
           ),
+          ],
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
