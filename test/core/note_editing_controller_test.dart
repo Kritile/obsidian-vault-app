@@ -13,28 +13,38 @@ void main() {
     final editor=NoteEditingController(path:'note.md',source:source,baseHash:null,store:null);
     final first=source.indexOf('Needle'),second=source.indexOf('needle'),last=source.indexOf('NEEDLE');
     editor.text.selection=const TextSelection.collapsed(offset:0);
-    final matches=(editor as dynamic).searchMatches('needle');
+    final matches=editor.searchMatches('needle');
     expect(matches.map((range)=>range.start),[first,second,last]);
     expect(editor.findNext('needle'),first);
-    expect((editor as dynamic).searchCurrentIndex('needle'),1);
+    expect(editor.searchCurrentIndex('needle'),1);
     expect(editor.findNext('needle'),second);
-    expect((editor as dynamic).findPrevious('needle'),first);
-    expect((editor as dynamic).findPrevious('needle'),last);
+    expect(editor.findPrevious('needle'),first);
+    expect(editor.findPrevious('needle'),last);
     expect(editor.text.selection.textInside(source),'NEEDLE');
     expect(editor.canUndo,isFalse);
     expect(editor.dirty,isFalse);
-    expect((editor as dynamic).replaceCurrent('needle','No',caseSensitive:true),isFalse);
+    expect(editor.replaceCurrent('needle','No',caseSensitive:true),isFalse);
     expect(editor.findNext('needle',caseSensitive:true),second);
-    expect((editor as dynamic).searchCurrentIndex('needle',caseSensitive:true),1);
+    expect(editor.searchCurrentIndex('needle',caseSensitive:true),1);
     expect(editor.replaceAll('.',r'$1'),2);
     expect(editor.text.text,source.replaceAll('.',r'$1'));
-    expect((editor as dynamic).searchMatches('.'),isEmpty);
+    expect(editor.searchMatches('.'),isEmpty);
     editor.undo();
     expect(editor.text.text,source);
-    expect((editor as dynamic).searchMatches('.'),hasLength(2));
+    expect(editor.searchMatches('.'),hasLength(2));
     editor.dispose();
   });
 
+  test('match enumeration and replacement agree on non-overlapping literal occurrences',(){
+    final editor=NoteEditingController(path:'note.md',source:'banana (x) (x)',baseHash:null,store:null);
+    expect(editor.searchMatches('ana'),hasLength(1));
+    expect(editor.replaceAll('ana','X'),1);
+    expect(editor.text.text,'bXna (x) (x)');
+    expect(editor.searchMatches('(x)'),hasLength(2));
+    expect(editor.replaceAll('(x)',r'$2'),2);
+    expect(editor.text.text,r'bXna $2 $2');
+    editor.dispose();
+  });
   test('caret navigation and finding text do not create undo or clear redo',(){
     final editor=NoteEditingController(path:'note.md',source:'# First\n# Second',baseHash:null,store:null);
     editor.text.selection=const TextSelection.collapsed(offset:8);

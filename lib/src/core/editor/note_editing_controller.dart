@@ -40,7 +40,9 @@ class NoteEditingController extends ChangeNotifier {
   String? recoveredSource;
   bool get recoveredIsStale => recoveredSource != null &&
       (_recoveredBaseHash == null || _recoveredBaseHash != _baseHash);
-  int _searchOffset = -1;
+  String? _matchSource,_matchQuery;
+  bool _matchCase=false;
+  List<TextRange> _matchRanges=const [];
 
   String get _draftKey => '__draft_v1__:$path';
   bool get dirty => text.text != _savedSource;
@@ -133,60 +135,78 @@ class NoteEditingController extends ChangeNotifier {
     replaceValue(value, recordUndo: false);
   }
 
-  int findNext(String query, {bool caseSensitive = false}) {
-    if (query.isEmpty) return -1;
-    final source = caseSensitive ? text.text : text.text.toLowerCase();
-    final needle = caseSensitive ? query : query.toLowerCase();
-    var offset = source.indexOf(needle, _searchOffset + 1);
-    if (offset < 0) offset = source.indexOf(needle);
-    if (offset >= 0) {
-      _searchOffset = offset;
-      text.selection = TextSelection(
-        baseOffset: offset,
-        extentOffset: offset + query.length,
-      );
-    }
-    return offset;
+  /// Literal, non-overlapping matches in the original UTF-16 source.
+  /// Never derive source offsets from a lower-cased copy of Unicode text.
+  List<TextRange> searchMatches(String query,{bool caseSensitive=false}){
+    if(query.isEmpty)return const [];
+    final source=text.text;
+    if(_matchSource==source&&_matchQuery==query&&_matchCase==caseSensitive)return _matchRanges;
+    final expression=RegExp(RegExp.escape(query),caseSensitive:caseSensitive,unicode:true);
+    _matchRanges=List.unmodifiable(expression.allMatches(source)
+        .map((match)=>TextRange(start:match.start,end:match.end)));
+    _matchSource=source;_matchQuery=query;_matchCase=caseSensitive;
+    return _matchRanges;
   }
 
-  bool replaceCurrent(String query, String replacement) {
-    final selection = text.selection;
-    if (!selection.isValid || selection.isCollapsed) return false;
-    final selected = selection.textInside(text.text);
-    if (selected.toLowerCase() != query.toLowerCase()) return false;
-    final source = text.text.replaceRange(
-      selection.start,
-      selection.end,
-      replacement,
-    );
-    replaceValue(
-      TextEditingValue(
-        text: source,
-        selection: TextSelection.collapsed(
-          offset: selection.start + replacement.length,
-        ),
-      ),
-    );
+  int _selectedMatch(List<TextRange> matches){
+    final selection=text.selection;
+    if(!selection.isValid||selection.isCollapsed)return -1;
+    return matches.indexWhere((range)=>range.start==selection.start&&range.end==selection.end);
+  }
+
+  int searchCurrentIndex(String query,{bool caseSensitive=false})=>
+      _selectedMatch(searchMatches(query,caseSensitive:caseSensitive))+1;
+
+  int findNext(String query,{bool caseSensitive=false})=>
+      _find(query,caseSensitive:caseSensitive,previous:false);
+
+  int findPrevious(String query,{bool caseSensitive=false})=>
+      _find(query,caseSensitive:caseSensitive,previous:true);
+
+  int _find(String query,{required bool caseSensitive,required bool previous}){
+    final matches=searchMatches(query,caseSensitive:caseSensitive);
+    if(matches.isEmpty)return -1;
+    final current=_selectedMatch(matches);
+    final selection=text.selection;
+    int index;
+    if(current>=0){
+      index=(current+(previous?-1:1)+matches.length)%matches.length;
+    }else if(previous){
+      index=selection.isValid?matches.lastIndexWhere((range)=>range.end<=selection.start):-1;
+      if(index<0)index=matches.length-1;
+    }else{
+      index=selection.isValid?matches.indexWhere((range)=>range.start>=selection.end):-1;
+      if(index<0)index=0;
+    }
+    final range=matches[index];
+    text.selection=TextSelection(baseOffset:range.start,extentOffset:range.end);
+    return range.start;
+  }
+
+  bool replaceCurrent(String query,String replacement,{bool caseSensitive=false}){
+    final matches=searchMatches(query,caseSensitive:caseSensitive);
+    final current=_selectedMatch(matches);
+    if(current<0)return false;
+    final range=matches[current];
+    final source=text.text.replaceRange(range.start,range.end,replacement);
+    replaceValue(TextEditingValue(text:source,selection:TextSelection.collapsed(offset:range.start+replacement.length)));
     return true;
   }
 
-  int replaceAll(
-    String query,
-    String replacement, {
-    bool caseSensitive = false,
-  }) {
-    if (query.isEmpty) return 0;
-    final expression = RegExp(
-      RegExp.escape(query),
-      caseSensitive: caseSensitive,
-    );
-    final count = expression.allMatches(text.text).length;
-    if (count > 0) {
-      replaceValue(
-        TextEditingValue(text: text.text.replaceAll(expression, replacement)),
-      );
+  int replaceAll(String query,String replacement,{bool caseSensitive=false}){
+    final matches=searchMatches(query,caseSensitive:caseSensitive);
+    if(matches.isEmpty)return 0;
+    final source=text.text;
+    final result=StringBuffer();
+    var offset=0;
+    for(final range in matches){
+      result.write(source.substring(offset,range.start));
+      result.write(replacement);
+      offset=range.end;
     }
-    return count;
+    result.write(source.substring(offset));
+    replaceValue(TextEditingValue(text:result.toString()));
+    return matches.length;
   }
 
   String? get wikiQuery {

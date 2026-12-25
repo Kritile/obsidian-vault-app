@@ -22,6 +22,31 @@ class _LocalStore extends EncryptedObjectStore{
   @override Future<void> remove(String key)async{values.remove(key);}
 }
 void main(){
+ testWidgets('note find and source are hidden when the session is locked',(tester)async{
+   final local=_LocalStore(),vault=VaultController()..ready=true..store=local;
+   final note=vault.parser.parse(VaultDocument(path:'Notes/Private.md',
+     bytes:vault.parser.encode('# Synthetic private note\n\nPrivate phrase'),modifiedAt:DateTime.utc(2026,12,25)));
+   final credentials=CredentialStore(),sync=SyncController(vault);
+   final settings=SettingsController(credentials,vault);
+   final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+     settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+   await tester.pumpWidget(ProviderScope(overrides:[
+     vaultControllerProvider.overrideWith((ref)=>vault),
+     syncControllerProvider.overrideWith((ref)=>sync),
+     sessionControllerProvider.overrideWith((ref)=>session),
+   ],child:MaterialApp(home:NoteScreen(note:note))));
+   await tester.pumpAndSettle();
+   await tester.tap(find.byTooltip('Действия заметки'));await tester.pumpAndSettle();
+   await tester.tap(find.text('Найти в заметке'));await tester.pumpAndSettle();
+   await tester.enterText(find.widgetWithText(TextField,'Найти'),'Private phrase');await tester.pumpAndSettle();
+   session.lock();await tester.pumpAndSettle();
+   expect(find.text('Private phrase'),findsNothing);
+   expect(find.text('Хранилище закрыто или переключено'),findsOneWidget);
+   expect(find.byType(EditableText),findsNothing);
+   expect(tester.takeException(),isNull);
+   await tester.pumpWidget(const SizedBox.shrink());
+ });
+
  testWidgets('note find opens from reading view, counts and navigates to visible exact matches without editing on Fold',(tester)async{
    await tester.binding.setSurfaceSize(const Size(240,800));
    addTearDown(()=>tester.binding.setSurfaceSize(null));
