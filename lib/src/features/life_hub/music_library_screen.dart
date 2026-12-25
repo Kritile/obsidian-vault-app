@@ -10,6 +10,7 @@ import '../../core/vault/vault_models.dart';
 import '../../core/vault/music_download_queue.dart';
 import '../../core/vault/music_status_service.dart';
 import '../../core/vault/music_duplicates.dart';
+import '../../core/vault/music_metadata_service.dart';
 import 'music_status_dialog.dart';
 import 'music_library_filters.dart';
 import '../../shared/app_motion.dart';
@@ -29,6 +30,8 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final vault = ref.watch(vaultControllerProvider);
+    final session=ref.watch(sessionControllerProvider);
+    if(session.locked)return const SizedBox.shrink();
     final store = vault.ready ? vault.store : null;
     if(!identical(store,_profileStore)){
       _profileStore=store;
@@ -256,21 +259,7 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
                                     : Icons.download_outlined,
                               ),
                             ),
-                            onTap: () => showDialog<void>(
-                              context: context,
-                              builder: (c) => AlertDialog(
-                                title: Text(t.title),
-                                content: Text(
-                                  '${t.artist}\n${t.album}\n${t.genre}\n${t.downloaded ? 'Загружено' : 'К загрузке'}',
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(c),
-                                    child: const Text('Закрыть'),
-                                  ),
-                                ],
-                              ),
-                            ),
+                            onTap: () => showMusicTrackDetails(context,ref,t),
                           ),
                         );
                       },
@@ -333,6 +322,61 @@ class _MusicLibraryState extends ConsumerState<MusicLibraryScreen> {
   }
 }
 
+
+/// Track details, including the native edit action for manual notes only.
+Future<void> showMusicTrackDetails(BuildContext context,WidgetRef ref,MusicTrack track)async{
+  final vault=ref.read(vaultControllerProvider),session=ref.read(sessionControllerProvider);
+  final sync=ref.read(syncControllerProvider);
+  final store=vault.ready?vault.store:null,profile=session.activeProfileId;
+  bool current()=>context.mounted&&!session.locked&&!session.busy&&
+    identical(vault.ready?vault.store:null,store)&&session.activeProfileId==profile;
+  if(!current())return;
+  final service=MusicMetadataService(vault,sync);
+  final edit=await showDialog<bool>(context:context,builder:(dialogContext)=>_MusicProfileGuard(
+    store:store,profile:profile,child:AlertDialog(
+      title:Text(track.title),
+      content:SingleChildScrollView(child:Text(
+        '${track.artist}\n${track.album}\n${track.genre}\n${track.downloaded?'Загружено':'К загрузке'}')),
+      actions:[
+        TextButton(onPressed:()=>Navigator.of(dialogContext).pop(false),child:const Text('Закрыть')),
+        if(store!=null&&service.canEdit(track))
+          FilledButton(onPressed:()=>Navigator.of(dialogContext).pop(true),child:const Text('Изменить метаданные')),
+      ],
+    )));
+  if(edit!=true||!current()||store==null)return;
+  final updated=await showDialog<String>(context:context,barrierDismissible:false,
+    builder:(_)=>_MusicProfileGuard(store:store,profile:profile,child:_MusicAddDialog(
+      initial:musicMetadata(track),changes:vault,
+      matches:(title,artist,album)=>current()?service.matches(track,
+        (title:title,artist:artist,album:album,genre:track.genre)):const [],
+      save:(title,artist,album,genre,confirmed)async{
+        await service.save(track,(title:title,artist:artist,album:album,genre:genre),
+          expectedStore:store,sessionCurrent:current,confirmed:confirmed);
+        return track.path!;
+      },
+    )));
+  if(updated!=null&&current()){
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('Метаданные сохранены')));
+  }
+}
+
+class _MusicProfileGuard extends ConsumerWidget{
+  const _MusicProfileGuard({required this.store,required this.profile,required this.child});
+  final Object? store;
+  final String? profile;
+  final Widget child;
+  @override
+  Widget build(BuildContext context,WidgetRef ref){
+    final vault=ref.watch(vaultControllerProvider),session=ref.watch(sessionControllerProvider);
+    if(session.locked||!identical(vault.ready?vault.store:null,store)||session.activeProfileId!=profile){
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        if(context.mounted&&ModalRoute.of(context)?.isCurrent==true)Navigator.of(context).pop();
+      });
+      return const SizedBox.shrink();
+    }
+    return child;
+  }
+}
 
 enum _QueueExport { copy, csv }
 
@@ -466,7 +510,8 @@ Future<void> showAddMusic(BuildContext context, WidgetRef ref) async {
 }
 
 class _MusicAddDialog extends StatefulWidget {
-  const _MusicAddDialog({required this.save,required this.matches,required this.changes});
+  const _MusicAddDialog({required this.save,required this.matches,required this.changes,this.initial});
+  final MusicMetadata? initial;
   final Future<String> Function(String title,String artist,String album,String genre,String confirmed) save;
   final List<MusicMatch> Function(String title,String artist,String album) matches;
   final Listenable changes;
@@ -479,6 +524,15 @@ class _MusicAddDialogState extends State<_MusicAddDialog>{
   bool saving=false;
   String? error;
   String confirmed='';
+  bool get editing=>widget.initial!=null;
+  @override
+  void initState(){
+    super.initState();
+    final initial=widget.initial;
+    if(initial!=null){
+      title.text=initial.title;artist.text=initial.artist;album.text=initial.album;genre.text=initial.genre;
+    }
+  }
   @override
   void dispose(){
     title.dispose();artist.dispose();album.dispose();genre.dispose();super.dispose();
@@ -490,7 +544,7 @@ class _MusicAddDialogState extends State<_MusicAddDialog>{
     if(saving||!form.currentState!.validate())return;
     final token=tokenFor(widget.matches(title.text,artist.text,album.text));
     if(token.isNotEmpty&&token!=confirmed){
-      setState(()=>error='Подтвердите добавление отдельной версии.');
+      setState(()=>error=editing?'Подтвердите сохранение отдельной версии.':'Подтвердите добавление отдельной версии.');
       return;
     }
     setState((){saving=true;error=null;});
@@ -505,14 +559,14 @@ class _MusicAddDialogState extends State<_MusicAddDialog>{
     final token=tokenFor(matches);
     final allowed=token.isEmpty||token==confirmed;
     return PopScope(canPop:!saving,child:AlertDialog(
-      title:const Text('Новый трек · К загрузке'),
+      title:Text(editing?'Изменить метаданные':'Новый трек · К загрузке'),
       content:SizedBox(width:420,child:SingleChildScrollView(child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
         TextFormField(controller:title,enabled:!saving,onChanged:changed,decoration:const InputDecoration(labelText:'Название'),
           validator:(value)=>value==null||value.trim().isEmpty?'Введите название':null),
         TextFormField(controller:artist,enabled:!saving,onChanged:changed,decoration:const InputDecoration(labelText:'Исполнитель'),
           validator:(value)=>value==null||value.trim().isEmpty?'Введите исполнителя':null),
         TextField(controller:album,enabled:!saving,onChanged:changed,decoration:const InputDecoration(labelText:'Альбом')),
-        TextField(controller:genre,enabled:!saving,decoration:const InputDecoration(labelText:'Жанр')),
+        TextField(controller:genre,enabled:!saving,onChanged:changed,decoration:const InputDecoration(labelText:'Жанр')),
         if(matches.isNotEmpty)...[
           const SizedBox(height:12),
           Align(alignment:Alignment.centerLeft,child:Text('Возможное совпадение · ${matches.length}',
@@ -528,7 +582,7 @@ class _MusicAddDialogState extends State<_MusicAddDialog>{
             CheckboxListTile(
               value:allowed,contentPadding:EdgeInsets.zero,dense:true,
               controlAffinity:ListTileControlAffinity.leading,
-              title:const Text('Добавить отдельную версию'),
+              title:Text(editing?'Сохранить как отдельную версию':'Добавить отдельную версию'),
               onChanged:saving?null:(value)=>setState(()=>confirmed=value==true?token:''),
             ),
           ]else const Text('Указан другой альбом — это может быть отдельное издание.'),
@@ -537,7 +591,7 @@ class _MusicAddDialogState extends State<_MusicAddDialog>{
       ])))),
       actions:[
         TextButton(onPressed:saving?null:()=>Navigator.pop(context),child:const Text('Отмена')),
-        FilledButton(onPressed:saving||!allowed?null:submit,child:Text(saving?'Сохранение…':'Добавить')),
+        FilledButton(onPressed:saving||!allowed?null:submit,child:Text(saving?'Сохранение…':editing?'Сохранить':'Добавить')),
       ],
     ));
   });
