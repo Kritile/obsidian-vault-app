@@ -1,12 +1,49 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pavel_vault/src/app/providers.dart';
+import 'package:pavel_vault/src/app/report_controller.dart';
+import 'package:pavel_vault/src/app/session_controller.dart';
+import 'package:pavel_vault/src/app/settings_controller.dart';
+import 'package:pavel_vault/src/app/sync_controller.dart';
+import 'package:pavel_vault/src/core/crypto/credential_store.dart';
+import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/app/vault_controller.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 import 'package:pavel_vault/src/features/vault/vault_browser_screen.dart';
 
+class _LocalStore extends EncryptedObjectStore{
+  final values=<String,Uint8List>{};
+  @override Future<Uint8List?> read(String key)async=>values[key];
+  @override Future<void> write(String key,Uint8List bytes)async{values[key]=Uint8List.fromList(bytes);}
+  @override Future<void> remove(String key)async{values.remove(key);}
+}
 void main() {
+  testWidgets('tag snapshot and source list disappear on session lock',(tester)async{
+    final vault=VaultController()..ready=true..store=_LocalStore();
+    vault.index.rebuild([VaultDocument(path:'Notes/Fixture.md',
+      bytes:vault.parser.encode('---\ntags: [personal-fixture]\n---\n# Personal fixture'),modifiedAt:DateTime(2026,12,25))]);
+    final credentials=CredentialStore(),sync=SyncController(vault);
+    final settings=SettingsController(credentials,vault);
+    final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+      settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>sync),
+      sessionControllerProvider.overrideWith((ref)=>session),
+    ],child:const MaterialApp(home:Scaffold(body:VaultBrowserScreen()))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Теги'));await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile,'#personal-fixture'),findsOneWidget);
+    session.lock();await tester.pumpAndSettle();
+    expect(find.text('#personal-fixture'),findsNothing);
+    expect(find.text('Personal fixture'),findsNothing);
+    expect(find.byType(TextField),findsNothing);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('tag scope combines exact/nested tags with search and hides private discovery at 240px',(tester)async{
     final vault=VaultController();
     VaultDocument doc(String path,String content)=>VaultDocument(path:path,bytes:vault.parser.encode(content),modifiedAt:DateTime(2026,12,24));
