@@ -22,6 +22,44 @@ class _LocalStore extends EncryptedObjectStore{
   @override Future<void> remove(String key)async{values.remove(key);}
 }
 void main(){
+ testWidgets('outlining actual duplicate headings opens source editor at exact location without modifying text',(tester)async{
+   await tester.binding.setSurfaceSize(const Size(240,720));
+   addTearDown(()=>tester.binding.setSurfaceSize(null));
+   final local=_LocalStore(),vault=VaultController();
+   vault.ready=true;vault.store=local;
+   final long=List.generate(45,(i)=>'Paragraph $i with more text.').join('\n\n');
+   final source='---\ntags: [demo]\n# YAML hidden\n---\n# Top\n\n## Repeat\n\n$long\n\n```md\n## Code hidden\n```\n\n## Repeat\n\nEnd.';
+   final note=vault.parser.parse(VaultDocument(path:'Notes/Outline.md',
+     bytes:vault.parser.encode(source),modifiedAt:DateTime.utc(2026,12,25)));
+   final credentials=CredentialStore(),sync=SyncController(vault);
+   final settings=SettingsController(credentials,vault);
+   final session=SessionController(credentials:credentials,vault:vault,sync:sync,
+     settings:settings,reports:ReportController(vault))..activeProfileId=localWorkspaceId..initialized=true;
+   await tester.pumpWidget(ProviderScope(overrides:[
+     vaultControllerProvider.overrideWith((ref)=>vault),
+     syncControllerProvider.overrideWith((ref)=>sync),
+     sessionControllerProvider.overrideWith((ref)=>session),
+   ],child:MaterialApp(home:NoteScreen(note:note))));
+   await tester.pumpAndSettle();
+   await tester.tap(find.byTooltip('Действия заметки'));await tester.pumpAndSettle();
+   await tester.tap(find.text('Оглавление'));await tester.pumpAndSettle();
+   final dialog=find.byType(Dialog);
+   expect(find.descendant(of:dialog,matching:find.text('Repeat')),findsNWidgets(2));
+   expect(find.descendant(of:dialog,matching:find.text('Code hidden')),findsNothing);
+   expect(find.descendant(of:dialog,matching:find.text('YAML hidden')),findsNothing);
+   await tester.tap(find.descendant(of:dialog,matching:find.text('Repeat')).last);
+   await tester.pumpAndSettle();
+   final editor=find.byType(EditableText);
+   expect(editor,findsOneWidget);
+   final state=tester.state<EditableTextState>(editor);
+   final offset=source.lastIndexOf('## Repeat');
+   expect(state.widget.controller.text,source);
+   expect(state.widget.controller.selection.baseOffset,offset);
+   final caret=state.renderEditable.getLocalRectForCaret(TextPosition(offset:offset));
+   expect(caret.top,greaterThanOrEqualTo(-4));
+   expect(caret.bottom,lessThanOrEqualTo(state.renderEditable.size.height+4));
+   expect(tester.takeException(),isNull);
+ });
  testWidgets('opening notes records exact recent paths locally and excludes private notes',(tester)async{
    final local=_LocalStore();
    final vault=VaultController()..ready=true..store=local;

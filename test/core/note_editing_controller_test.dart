@@ -8,6 +8,24 @@ import 'package:pavel_vault/src/core/crypto/encrypted_object_store.dart';
 import 'package:pavel_vault/src/core/editor/note_editing_controller.dart';
 
 void main() {
+  test('caret navigation and finding text do not create undo or clear redo',(){
+    final editor=NoteEditingController(path:'note.md',source:'# First\n# Second',baseHash:null,store:null);
+    editor.text.selection=const TextSelection.collapsed(offset:8);
+    expect(editor.canUndo,isFalse);
+    expect(editor.dirty,isFalse);
+    editor.text.text='# Changed\n# Second';
+    expect(editor.canUndo,isTrue);
+    editor.undo();
+    expect(editor.text.text,'# First\n# Second');
+    expect(editor.canRedo,isTrue);
+    editor.text.selection=const TextSelection.collapsed(offset:2);
+    expect(editor.canRedo,isTrue);
+    expect(editor.findNext('Second'),10);
+    expect(editor.canRedo,isTrue);
+    editor.redo();
+    expect(editor.text.text,'# Changed\n# Second');
+    editor.dispose();
+  });
   test('recovered draft retains old base revision when current note changed', () async {
     final store=_MemoryStore();
     final first=NoteEditingController(path:'Note.md',source:'# Old',baseHash:'old-hash',store:store);
