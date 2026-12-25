@@ -38,8 +38,8 @@ class _FilmWatchScreenState extends ConsumerState<FilmWatchScreen>{
   void _open(String path){
     if(!_current())return;
     final note=ref.read(vaultControllerProvider).index.byPath(path);
-    if(note!=null)Navigator.of(context).push(MaterialPageRoute(builder:(_)=>NoteScreen(note:note)));
-    else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Исходная запись недоступна офлайн.')));
+    if(note!=null){Navigator.of(context).push(MaterialPageRoute(builder:(_)=>NoteScreen(note:note)));}
+    else {ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Исходная запись недоступна офлайн.')));}
   }
   Future<void> _record(FilmWatchFact fact,String action)async{
     if(!_current())return;

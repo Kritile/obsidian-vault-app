@@ -38,7 +38,7 @@ List<FilmWatchFact> filmWatchFacts(Iterable<ParsedNote> notes,Iterable<LifeEvent
   final seen=<({String path,String source,String title,int time,bool precise})>{};
   for(final event in events){
     if(!films.containsKey(event.path)||_action(event)==null||
-        event.date.isAfter(now.add(const Duration(minutes:1))))continue;
+        event.date.isAfter(now.add(const Duration(minutes:1)))){continue;}
     final key=(path:event.path,source:event.sourcePath,title:event.title,time:event.date.microsecondsSinceEpoch,precise:event.hasTime);
     if(seen.add(key))byPath.putIfAbsent(event.path,()=>[]).add(event);
   }
