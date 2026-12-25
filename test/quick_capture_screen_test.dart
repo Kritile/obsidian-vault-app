@@ -61,8 +61,9 @@ void main() {
     expect(tester.widget<ListTile>(find.widgetWithText(ListTile,'Dynamic')).onTap,isNull);
     await tester.enterText(find.widgetWithText(TextField,'Найти шаблон'),'Meeting');
     await tester.pumpAndSettle();
-    expect(find.text('Meeting'),findsOneWidget);
-    await tester.tap(find.text('Meeting'));await tester.pumpAndSettle();
+    final meeting=find.widgetWithText(ListTile,'Meeting');
+    expect(meeting.hitTestable(),findsOneWidget);
+    await tester.tap(meeting.hitTestable());await tester.pumpAndSettle();
     expect(find.text('Предпросмотр шаблона'),findsOneWidget);
     expect(find.textContaining('## План'),findsOneWidget);
     await tester.tap(find.text('Вставить в заметку'));await tester.pumpAndSettle();
