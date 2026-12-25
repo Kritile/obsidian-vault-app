@@ -23,8 +23,8 @@ List<MarkdownHeading> markdownOutline(String source){
     if(bodyStart==0)return const [];
   }
   var masked=markdownWithoutFenceContent(source.substring(bodyStart));
-  masked=masked.replaceAllMapped(RegExp(r'^ {0,3}<!--[\s\S]*?(?:-->|$)',multiLine:true),(m)=>_mask(m.group(0)!));
-  masked=masked.replaceAllMapped(RegExp(r'^ {0,3}%%[\s\S]*?(?:%%|$)',multiLine:true),(m)=>_mask(m.group(0)!));
+  masked=masked.replaceAllMapped(RegExp(r'^ {0,3}<!--[\s\S]*?(?:-->|(?![\s\S]))',multiLine:true),(m)=>_mask(m.group(0)!));
+  masked=masked.replaceAllMapped(RegExp(r'^ {0,3}%%[\s\S]*?(?:%%|(?![\s\S]))',multiLine:true),(m)=>_mask(m.group(0)!));
   final atx=RegExp(r'^ {0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*$)');
   final setext=RegExp(r'^ {0,3}(=+|-+)[ \t]*$');
   final block=RegExp(r'^(?: {4}|\t| {0,3}(?:>|[-+*][ \t]+|[0-9]+[.)][ \t]+|<|\||\[[^\]]+\]:))');
