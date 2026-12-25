@@ -157,11 +157,11 @@ Future<void> editCareCheckPlan(
   try {
     await CarePlanService(vault,sync).save(result,target:target,
       expectedPlan:existing?.$1,expectedStore:store,current:current);
-    if(current()){
+    if(context.mounted&&current()){
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content:Text('План сохранён локально')));
     }
   } catch (e) {
-    if (current()) {
+    if (context.mounted&&current()) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось сохранить план: $e')));
     }
   }
