@@ -9,6 +9,7 @@ import '../../core/vault/life_hub.dart';
 import '../../core/vault/vault_models.dart';
 import '../../core/vault/music_download_queue.dart';
 import '../../core/vault/music_status_service.dart';
+import '../../core/vault/music_duplicates.dart';
 import 'music_status_dialog.dart';
 import 'music_library_filters.dart';
 import '../../shared/app_motion.dart';
@@ -416,17 +417,35 @@ Future<void> showAddMusic(BuildContext context, WidgetRef ref) async {
   final store=vault.store,profile=session.activeProfileId;
   bool current()=>context.mounted&&vault.ready&&identical(vault.store,store)&&
       !session.locked&&!session.busy&&session.activeProfileId==profile;
+  var cachedRevision=-1;
+  List<MusicTrack> cachedTracks=const [];
+  List<MusicMatch> matches(String title,String artist,String album){
+    if(!current())return const [];
+    final index=vault.index;
+    if(index.revision!=cachedRevision){
+      cachedTracks=loadMusicLibrary(index.documents,index.notes);
+      cachedRevision=index.revision;
+    }
+    return musicMatches(cachedTracks,title:title,artist:artist,album:album);
+  }
+  void verify(String title,String artist,String album,String confirmed){
+    if(!current())throw StateError('Хранилище было переключено. Откройте форму заново.');
+    final token=musicMatchConfirmation(matches(title,artist,album),title:title,artist:artist,album:album);
+    if(token.isNotEmpty && token!=confirmed){
+      throw StateError('Список возможных совпадений изменился. Подтвердите отдельную версию.');
+    }
+  }
   final saved=await showDialog<String>(
     context:context,barrierDismissible:false,
-    builder:(_)=>_MusicAddDialog(save:(title,artist,album,genre)async{
-      if(!current())throw StateError('Хранилище было переключено. Откройте форму заново.');
+    builder:(_)=>_MusicAddDialog(changes:vault,matches:matches,save:(title,artist,album,genre,confirmed)async{
+      verify(title,artist,album,confirmed);
       final now=DateTime.now(),baseId=lifeNewId(now,prefix:'manual-');
       for(var index=1;index<=1000;index++){
         if(!current())throw StateError('Хранилище было переключено');
         final id=index==1?baseId:'$baseId-$index';
         final path='$musicFolder/Треки/$id.md';
         if(await vault.read(path)!=null)continue;
-        if(!current())throw StateError('Хранилище было переключено');
+        verify(title,artist,album,confirmed);
         try{
           await sync.saveNewNoteQueued(path,lifeMarkdown({
             'type':'music-track','track_id':id,'title':title.trim(),
@@ -447,8 +466,10 @@ Future<void> showAddMusic(BuildContext context, WidgetRef ref) async {
 }
 
 class _MusicAddDialog extends StatefulWidget {
-  const _MusicAddDialog({required this.save});
-  final Future<String> Function(String title,String artist,String album,String genre) save;
+  const _MusicAddDialog({required this.save,required this.matches,required this.changes});
+  final Future<String> Function(String title,String artist,String album,String genre,String confirmed) save;
+  final List<MusicMatch> Function(String title,String artist,String album) matches;
+  final Listenable changes;
   @override
   State<_MusicAddDialog> createState()=>_MusicAddDialogState();
 }
@@ -457,33 +478,67 @@ class _MusicAddDialogState extends State<_MusicAddDialog>{
   final form=GlobalKey<FormState>();
   bool saving=false;
   String? error;
+  String confirmed='';
   @override
   void dispose(){
     title.dispose();artist.dispose();album.dispose();genre.dispose();super.dispose();
   }
+  void changed(String _)=>setState((){confirmed='';error=null;});
+  String tokenFor(List<MusicMatch> matches)=>musicMatchConfirmation(matches,
+    title:title.text,artist:artist.text,album:album.text);
   Future<void> submit()async{
     if(saving||!form.currentState!.validate())return;
+    final token=tokenFor(widget.matches(title.text,artist.text,album.text));
+    if(token.isNotEmpty&&token!=confirmed){
+      setState(()=>error='Подтвердите добавление отдельной версии.');
+      return;
+    }
     setState((){saving=true;error=null;});
     try{
-      final path=await widget.save(title.text,artist.text,album.text,genre.text);
+      final path=await widget.save(title.text,artist.text,album.text,genre.text,confirmed);
       if(mounted){setState(()=>saving=false);Navigator.pop(context,path);}
     }catch(e){if(mounted)setState((){saving=false;error=e.toString();});}
   }
   @override
-  Widget build(BuildContext context)=>PopScope(canPop:!saving,child:AlertDialog(
-    title:const Text('Новый трек · К загрузке'),
-    content:SizedBox(width:420,child:SingleChildScrollView(child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
-      TextFormField(controller:title,enabled:!saving,decoration:const InputDecoration(labelText:'Название'),
-        validator:(value)=>value==null||value.trim().isEmpty?'Введите название':null),
-      TextFormField(controller:artist,enabled:!saving,decoration:const InputDecoration(labelText:'Исполнитель'),
-        validator:(value)=>value==null||value.trim().isEmpty?'Введите исполнителя':null),
-      TextField(controller:album,enabled:!saving,decoration:const InputDecoration(labelText:'Альбом')),
-      TextField(controller:genre,enabled:!saving,decoration:const InputDecoration(labelText:'Жанр')),
-      if(error!=null)Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
-    ])))),
-    actions:[
-      TextButton(onPressed:saving?null:()=>Navigator.pop(context),child:const Text('Отмена')),
-      FilledButton(onPressed:saving?null:submit,child:Text(saving?'Сохранение…':'Добавить')),
-    ],
-  ));
+  Widget build(BuildContext context)=>AnimatedBuilder(animation:widget.changes,builder:(context,_){
+    final matches=widget.matches(title.text,artist.text,album.text);
+    final token=tokenFor(matches);
+    final allowed=token.isEmpty||token==confirmed;
+    return PopScope(canPop:!saving,child:AlertDialog(
+      title:const Text('Новый трек · К загрузке'),
+      content:SizedBox(width:420,child:SingleChildScrollView(child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
+        TextFormField(controller:title,enabled:!saving,onChanged:changed,decoration:const InputDecoration(labelText:'Название'),
+          validator:(value)=>value==null||value.trim().isEmpty?'Введите название':null),
+        TextFormField(controller:artist,enabled:!saving,onChanged:changed,decoration:const InputDecoration(labelText:'Исполнитель'),
+          validator:(value)=>value==null||value.trim().isEmpty?'Введите исполнителя':null),
+        TextField(controller:album,enabled:!saving,onChanged:changed,decoration:const InputDecoration(labelText:'Альбом')),
+        TextField(controller:genre,enabled:!saving,decoration:const InputDecoration(labelText:'Жанр')),
+        if(matches.isNotEmpty)...[
+          const SizedBox(height:12),
+          Align(alignment:Alignment.centerLeft,child:Text('Возможное совпадение · ${matches.length}',
+            style:Theme.of(context).textTheme.titleSmall)),
+          const SizedBox(height:4),
+          for(final match in matches.take(5))
+            Padding(padding:const EdgeInsets.only(bottom:6),child:Align(alignment:Alignment.centerLeft,
+              child:Text('${match.track.album.trim().isEmpty?'Альбом не указан':match.track.album} · ${match.track.downloaded?'Загружено':'К загрузке'}',
+                style:Theme.of(context).textTheme.bodySmall))),
+          if(matches.length>5)Text('Ещё ${matches.length-5} совпадений'),
+          if(token.isNotEmpty)...[
+            const Text('Совпадают название и исполнитель, альбом совпадает или не указан. Существующие записи останутся без изменений.'),
+            CheckboxListTile(
+              value:allowed,contentPadding:EdgeInsets.zero,dense:true,
+              controlAffinity:ListTileControlAffinity.leading,
+              title:const Text('Добавить отдельную версию'),
+              onChanged:saving?null:(value)=>setState(()=>confirmed=value==true?token:''),
+            ),
+          ]else const Text('Указан другой альбом — это может быть отдельное издание.'),
+        ],
+        if(error!=null)Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+      ])))),
+      actions:[
+        TextButton(onPressed:saving?null:()=>Navigator.pop(context),child:const Text('Отмена')),
+        FilledButton(onPressed:saving||!allowed?null:submit,child:Text(saving?'Сохранение…':'Добавить')),
+      ],
+    ));
+  });
 }
