@@ -16,11 +16,9 @@ void main() {
     final nav=WorkspaceNavigation(documents.map(parser.parse),documents);
     var clears=0;
     await tester.pumpWidget(MaterialApp(home:Builder(builder:(context)=>Scaffold(body:TextButton(onPressed:()async{
-      await Function.apply(showCommandPalette,[context],{
-        #navigation:nav,#pins:WorkspacePins(['A/One.md']),#onPinsChanged:(_)async=>true,
-        #recentPaths:['A/One.md','B/Two.md','Archive/Old.md','Missing.md'],
-        #onClearRecents:()async{clears++;return true;},
-      }) as Future<WorkspaceSelection?>;
+      await showCommandPalette(context,navigation:nav,pins:WorkspacePins(['A/One.md']),onPinsChanged:(_)async=>true,
+        recentPaths:['A/One.md','B/Two.md','Archive/Old.md','Missing.md'],
+        onClearRecents:()async{clears++;return true;});
     },child:const Text('Open history'))))));
     await tester.tap(find.text('Open history'));await tester.pumpAndSettle();
     expect(find.text('Избранное'),findsOneWidget);

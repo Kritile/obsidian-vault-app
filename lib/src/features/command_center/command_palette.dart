@@ -44,19 +44,24 @@ Future<WorkspaceSelection?> showCommandPalette(
   required WorkspaceNavigation navigation,
   required WorkspacePins pins,
   required Future<bool> Function(WorkspacePins) onPinsChanged,
+  List<String> recentPaths=const [],
+  Future<bool> Function()? onClearRecents,
 }) => showDialog<WorkspaceSelection>(
   context: context,
   builder: (context) => _CommandPalette(
     navigation: navigation, pins: pins, onPinsChanged: onPinsChanged,
+    recentPaths:recentPaths,onClearRecents:onClearRecents,
   ),
 );
 
 class _CommandPalette extends StatefulWidget {
   const _CommandPalette({required this.navigation, required this.pins,
-    required this.onPinsChanged});
+    required this.onPinsChanged,required this.recentPaths,this.onClearRecents});
   final WorkspaceNavigation navigation;
   final WorkspacePins pins;
   final Future<bool> Function(WorkspacePins) onPinsChanged;
+  final List<String> recentPaths;
+  final Future<bool> Function()? onClearRecents;
 
   @override
   State<_CommandPalette> createState() => _CommandPaletteState();
@@ -71,6 +76,7 @@ class _CommandPaletteState extends State<_CommandPalette> {
   bool _submitted=false;
   Timer? _debounce;
   late WorkspacePins _pins = widget.pins;
+  late List<String> _recentPaths=List.of(widget.recentPaths.toSet());
   String _value = '';
   String? _error;
   bool _saving = false;
@@ -98,9 +104,17 @@ class _CommandPaletteState extends State<_CommandPalette> {
     });
   }
 
+  List<WorkspaceHit> get _favoriteHits=>[
+    for(final path in _pins.paths)if(widget.navigation.noteAt(path)!=null)
+      WorkspaceHit(widget.navigation.noteAt(path)!,0,''),
+  ];
+  List<WorkspaceHit> get _recentHits=>[
+    for(final path in _recentPaths)
+      if(!_pins.paths.contains(path)&&widget.navigation.noteAt(path)!=null)
+        WorkspaceHit(widget.navigation.noteAt(path)!,0,''),
+  ];
   List<WorkspaceHit> get _hits=>_value.trim().isEmpty
-      ? [for(final path in _pins.paths)if(widget.navigation.noteAt(path)!=null)
-          WorkspaceHit(widget.navigation.noteAt(path)!,0,'')]
+      ? [..._favoriteHits,..._recentHits]
       : widget.navigation.search(_value);
 
   void _flushQuery(String value){
@@ -166,13 +180,26 @@ class _CommandPaletteState extends State<_CommandPalette> {
     });
   }
 
+  Future<void> _clearRecents()async{
+    final clear=widget.onClearRecents;
+    if(_saving||clear==null)return;
+    setState((){_saving=true;_error=null;});
+    var ok=false;
+    try{ok=await clear();}catch(_){}
+    if(!mounted)return;
+    setState((){
+      _saving=false;
+      if(ok){_recentPaths=[];_selected=0;}else{_error='Не удалось очистить историю открытий';}
+    });
+  }
+
   Widget _noteRow(WorkspaceHit hit,bool selected) {
     final note = hit.note, path = hit.note.document.path;
     final pinned = _pins.paths.contains(path);
     return ListTile(
       key:selected?_selectedKey:ValueKey(path),
       selected:selected,
-      leading: Icon(pinned ? Icons.push_pin_outlined : Icons.description_outlined),
+      leading: Icon(pinned ? Icons.push_pin_outlined : _value.trim().isEmpty?Icons.history:Icons.description_outlined),
       title: Text(note.title, maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text(hit.context.isEmpty ? path : '$path\n${hit.context}',
           maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -195,9 +222,23 @@ class _CommandPaletteState extends State<_CommandPalette> {
     final narrow = MediaQuery.sizeOf(context).width < 440;
     final hits=_hits,commands=_matchedCommands,count=hits.length+commands.length;
     _selected=count==0?0:_selected.clamp(0,count-1).toInt();
+    final emptyQuery=_value.trim().isEmpty;
+    final favoriteCount=emptyQuery?_favoriteHits.length:0;
     final rows = <Widget>[
-      if (hits.isNotEmpty) _heading(_value.trim().isEmpty ? 'Избранное' : 'Заметки'),
-      for(var i=0;i<hits.length;i++)_noteRow(hits[i],i==_selected),
+      if(emptyQuery)...[
+        if(favoriteCount>0)_heading('Избранное'),
+        for(var i=0;i<favoriteCount;i++)_noteRow(hits[i],i==_selected),
+        if(_recentPaths.isNotEmpty)Row(children:[
+          Expanded(child:_heading('Недавно открыты')),
+          if(widget.onClearRecents!=null)IconButton(
+            tooltip:'Очистить историю открытий',icon:const Icon(Icons.clear_all),
+            onPressed:_saving?null:()=>_clearRecents()),
+        ]),
+        for(var i=favoriteCount;i<hits.length;i++)_noteRow(hits[i],i==_selected),
+      ]else...[
+        if(hits.isNotEmpty)_heading('Заметки'),
+        for(var i=0;i<hits.length;i++)_noteRow(hits[i],i==_selected),
+      ],
       if (commands.isNotEmpty) _heading('Команды'),
       for(var i=0;i<commands.length;i++)
         ListTile(

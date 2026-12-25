@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/vault/workspace_navigation.dart';
+import '../core/vault/workspace_recent_history.dart';
 import '../features/command_center/command_palette.dart';
 import '../features/command_center/vault_diagnostics_screen.dart';
 import '../features/daily/daily_screen.dart';
@@ -174,10 +175,17 @@ class _AppShellState extends ConsumerState<AppShell>
       } catch (_) {
         return;
       }
+      final history=WorkspaceRecentHistory(store);
+      List<String> recentPaths=const [];
+      try {recentPaths=(await history.read()).paths;}catch(_){/* local history must not block search */}
       if (!available() || !mounted) return;
       final navigation = WorkspaceNavigation(vault.index.notes, vault.index.documents);
       final result = await showCommandPalette(
-        context, navigation: navigation, pins: pins,
+        context, navigation: navigation, pins: pins,recentPaths:recentPaths,
+        onClearRecents:()async{
+          if(!available())return false;
+          try{await history.clear(current:available);return available();}catch(_){return false;}
+        },
         onPinsChanged: (next) async {
           if (!available()) return false;
           try {
