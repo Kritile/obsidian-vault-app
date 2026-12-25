@@ -5,6 +5,34 @@ import 'package:pavel_vault/src/core/vault/vault_index.dart';
 import 'package:pavel_vault/src/core/vault/vault_models.dart';
 
 void main() {
+  test('project workspace scopes real task/material records, search and completion; rejects ambiguous project names',(){
+    final parser=ObsidianParser();
+    final index=VaultIndex(parser,WorkEntryCodec())..rebuild([
+      _document(parser,'Projects/Alpha/_Project.md','---\ntype: project\nproject: Alpha\n---\n# Alpha'),
+      _document(parser,'Projects/Beta/_Project.md','---\ntype: project\nproject: Beta\n---\n# Beta'),
+      _document(parser,'Projects/Alpha/A.md','---\ntype: task\nproject: Alpha\ncomplete: false\nstatus: todo\n---\n# Открытая задача\nЁлка на столе'),
+      _document(parser,'Projects/Alpha/B.md','---\ntype: task\nproject: Alpha\ncomplete: true\nstatus: done\n---\n# Готовая задача\nЁлка в комнате'),
+      _document(parser,'Projects/Alpha/Doc.md','---\ntype: project-note\nproject: Alpha\nnote_type: general\n---\n# Материал\nЁлка на столе'),
+      _document(parser,'Projects/Beta/A.md','---\ntype: task\nproject: Beta\n---\n# Чужая задача\nЁлка на столе'),
+      _document(parser,'Projects/Alpha/NotRelated.md','---\ntype: project-note\nproject: Beta\n---\n# Чужой материал'),
+    ]);
+    final projectPath='Projects/Alpha/_Project.md';
+    final scope=index.projectWorkspace(projectPath);
+    expect(scope.ambiguous,isFalse);
+    expect(scope.tasks,hasLength(2));
+    expect(scope.materials,hasLength(1));
+    expect(scope.completedCount,1);
+    expect(scope.filteredTasks('елка столе',filter:'open').single.title,'Открытая задача');
+    expect(scope.filteredTasks('елка',filter:'done').single.title,'Готовая задача');
+    expect(scope.filteredMaterials('елка столе').single.title,'Материал');
+    index.rebuild([...index.documents,_document(parser,'Archive/Alpha/_Project.md','---\ntype: project\nproject: Alpha\n---\n# Alpha')]);
+    final ambiguous=index.projectWorkspace(projectPath);
+    expect(ambiguous.ambiguous,isTrue);
+    expect(ambiguous.tasks,isEmpty);
+    expect(ambiguous.materials,isEmpty);
+    expect(index.projectWorkspace('Missing.md').project,isNull);
+  });
+
   test('browser search includes note paths, aliases and Russian е/ё without stale revisions',(){
     final parser=ObsidianParser();
     final index=VaultIndex(parser,WorkEntryCodec())..rebuild([

@@ -7,6 +7,8 @@ import '../../core/vault/vault_models.dart';
 import '../../shared/page_scaffold.dart';
 import '../vault/note_screen.dart';
 import 'project_forms.dart';
+import 'project_workspace_screen.dart';
+import '../../core/vault/project_workspace.dart';
 
 class ProjectsScreen extends ConsumerStatefulWidget {
   const ProjectsScreen({super.key});
@@ -45,7 +47,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
               : (_archived(a) ? 1 : -1),
       },
     );
-    final projectNames = all.map(_name).toList(growable: false);
+    final projectNames = all.where((note)=>controller.index.projectWorkspace(note.document.path).canCreate).map(_name).toList(growable:false);
     final tasks = [...controller.index.tasks]
       ..sort((a, b) {
         final aDone =
@@ -59,6 +61,49 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
             : (aDone ? 1 : -1);
       });
     final narrow = MediaQuery.sizeOf(context).width < 380;
+    Widget buildProjectCard(BuildContext context,int index){
+                  final project=projects[index];
+                  final scope=controller.index.projectWorkspace(project.document.path);
+                  return _ProjectCard(
+                  project: project,
+                  tasks: scope.tasks,
+                  ambiguous:scope.ambiguous,
+                  onOpen: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ProjectWorkspaceScreen(path:project.document.path),
+                    ),
+                  ),
+                  onTask: !scope.canCreate?null:() => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => CreateTaskScreen(
+                        projects: [scope.name],
+                        initialProject: scope.name,
+                        expectedProjectPath:project.document.path,
+                      ),
+                    ),
+                  ),
+                  onNote: !scope.canCreate?null:() => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => CreateProjectNoteScreen(
+                        projects: [scope.name],
+                        initialProject: scope.name,
+                        expectedProjectPath:project.document.path,
+                      ),
+                    ),
+                  ),
+                  onArchive: () async {
+                    try {
+                      if (store == null || !controller.ready || !identical(controller.store, store)) {
+                        throw StateError('Хранилище было переключено');
+                      }
+                      await projectService.setArchived(project, !_archived(project), expectedStore: store);
+                    } catch (error) {
+                      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось изменить проект: $error')));
+                    }
+                  },
+                );
+
+    }
     return PageScaffold(
       title: 'Проекты',
       subtitle:
@@ -222,56 +267,13 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                 narrow ? 8 : 16,
                 28,
               ),
-              sliver: SliverGrid.builder(
-                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: narrow ? 500 : 420,
-                  mainAxisExtent: 205,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 10,
-                ),
-                itemCount: projects.length,
-                itemBuilder: (context, index) => _ProjectCard(
-                  project: projects[index],
-                  tasks: controller.index.tasks
-                      .where(
-                        (task) =>
-                            task.frontmatter['project']?.toString() ==
-                            _name(projects[index]),
-                      )
-                      .toList(),
-                  onOpen: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => NoteScreen(note: projects[index]),
-                    ),
+              sliver: narrow || MediaQuery.textScalerOf(context).scale(16)>20
+                  ? SliverList.builder(itemCount:projects.length,itemBuilder:buildProjectCard)
+                  : SliverGrid.builder(
+                    gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent:420,mainAxisExtent:240,crossAxisSpacing:10,mainAxisSpacing:10,
+                    ),itemCount:projects.length,itemBuilder:buildProjectCard,
                   ),
-                  onTask: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => CreateTaskScreen(
-                        projects: projectNames,
-                        initialProject: _name(projects[index]),
-                      ),
-                    ),
-                  ),
-                  onNote: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => CreateProjectNoteScreen(
-                        projects: projectNames,
-                        initialProject: _name(projects[index]),
-                      ),
-                    ),
-                  ),
-                  onArchive: () async {
-                    try {
-                      if (store == null || !controller.ready || !identical(controller.store, store)) {
-                        throw StateError('Хранилище было переключено');
-                      }
-                      await projectService.setArchived(projects[index], !_archived(projects[index]), expectedStore: store);
-                    } catch (error) {
-                      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось изменить проект: $error')));
-                    }
-                  },
-                ),
-              ),
             ),
         ],
       ),
@@ -468,12 +470,14 @@ class _ProjectCard extends StatelessWidget {
     required this.onTask,
     required this.onNote,
     required this.onArchive,
+    required this.ambiguous,
   });
   final ParsedNote project;
   final List<ParsedNote> tasks;
   final VoidCallback onOpen;
-  final VoidCallback onTask;
-  final VoidCallback onNote;
+  final VoidCallback? onTask;
+  final VoidCallback? onNote;
+  final bool ambiguous;
   final VoidCallback onArchive;
 
   @override
@@ -482,19 +486,13 @@ class _ProjectCard extends StatelessWidget {
         project.frontmatter['archived'] == true ||
         project.frontmatter['status'] == 'archived' ||
         project.document.path.startsWith('Archive/');
-    final done = tasks
-        .where(
-          (task) =>
-              task.frontmatter['complete'] == true ||
-              task.frontmatter['status'] == 'done',
-        )
-        .length;
+    final done = tasks.where(ProjectWorkspace.complete).length;
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTap: onOpen,
         child: Padding(
-          padding: const EdgeInsets.all(17),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -508,14 +506,15 @@ class _ProjectCard extends StatelessWidget {
                     ),
                   ),
                   const Spacer(),
-                  Chip(
+                  Flexible(child:Chip(
                     label: Text(
                       archived
                           ? 'Архив'
                           : project.frontmatter['status']?.toString() ??
                                 'Активный',
+                      maxLines:1,overflow:TextOverflow.ellipsis,
                     ),
-                  ),
+                  )),
                 ],
               ),
               const SizedBox(height: 10),
@@ -526,20 +525,22 @@ class _ProjectCard extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 5),
-              Text('Задачи: ${tasks.length} · готово: $done'),
+              Text(ambiguous?'Неоднозначное имя проекта':'Задачи: ${tasks.length} · готово: $done',maxLines:2,overflow:TextOverflow.ellipsis),
               const SizedBox(height: 7),
               LinearProgressIndicator(
                 value: tasks.isEmpty ? 0 : done / tasks.length,
               ),
-              const Spacer(),
+              const SizedBox(height:8),
               Row(
                 children: [
                   IconButton(
+                    constraints:const BoxConstraints.tightFor(width:40,height:40),padding:EdgeInsets.zero,
                     tooltip: 'Добавить задачу',
                     onPressed: onTask,
                     icon: const Icon(Icons.add_task),
                   ),
                   IconButton(
+                    constraints:const BoxConstraints.tightFor(width:40,height:40),padding:EdgeInsets.zero,
                     tooltip: 'Добавить материал',
                     onPressed: onNote,
                     icon: const Icon(Icons.note_add_outlined),
@@ -547,6 +548,7 @@ class _ProjectCard extends StatelessWidget {
                   const Spacer(),
                   if (!archived)
                     IconButton(
+                      constraints:const BoxConstraints.tightFor(width:40,height:40),padding:EdgeInsets.zero,
                       tooltip: 'Архивировать',
                       onPressed: onArchive,
                       icon: const Icon(Icons.archive_outlined),

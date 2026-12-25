@@ -135,12 +135,14 @@ class CreateTaskScreen extends ConsumerStatefulWidget {
     this.initialProject,
     this.initialTitle,
     this.source,
+    this.expectedProjectPath,
     super.key,
   });
   final List<String> projects;
   final String? initialProject;
   final String? initialTitle;
   final String? source;
+  final String? expectedProjectPath;
   @override
   ConsumerState<CreateTaskScreen> createState() => _CreateTaskScreenState();
 }
@@ -390,6 +392,10 @@ class _CreateTaskScreenState extends ConsumerState<CreateTaskScreen> with _Works
       if (_project != null && !_projects.contains(_project)) {
         throw StateError('Проект недоступен');
       }
+      if (widget.expectedProjectPath != null) {
+        final scope=ref.read(vaultControllerProvider).index.projectWorkspace(widget.expectedProjectPath!);
+        if(!scope.canCreate || scope.name!=_project) throw StateError('Исходный проект изменился или имя неоднозначно');
+      }
       await ref
           .read(taskControllerProvider)
           .create(
@@ -464,11 +470,13 @@ class CreateProjectNoteScreen extends ConsumerStatefulWidget {
     required this.projects,
     this.initialProject,
     this.initialType = 'general',
+    this.expectedProjectPath,
     super.key,
   });
   final List<String> projects;
   final String? initialProject;
   final String initialType;
+  final String? expectedProjectPath;
 
   @override
   ConsumerState<CreateProjectNoteScreen> createState() =>
@@ -609,6 +617,10 @@ class _CreateProjectNoteScreenState
     await _submit(() async {
       if (_project == null || !_projects.contains(_project)) {
         throw StateError('Проект недоступен');
+      }
+      if (widget.expectedProjectPath != null) {
+        final scope=ref.read(vaultControllerProvider).index.projectWorkspace(widget.expectedProjectPath!);
+        if(!scope.canCreate || scope.name!=_project) throw StateError('Исходный проект изменился или имя неоднозначно');
       }
       await ref
           .read(projectServiceProvider)

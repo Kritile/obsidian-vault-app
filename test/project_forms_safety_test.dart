@@ -21,6 +21,27 @@ class _FormSync extends SyncController {
 }
 
 void main() {
+  testWidgets('scoped project task form refuses a name collision introduced after opening',(tester)async{
+    final vault=_FormVault()..ready=true..store=EncryptedObjectStore();
+    final sync=_FormSync(vault);
+    VaultDocument project(String path)=>VaultDocument(path:path,bytes:vault.parser.encode('---\ntype: project\nproject: Alpha\n---\n# Alpha'),modifiedAt:DateTime(2026));
+    const path='Projects/Alpha/_Project.md';
+    vault.index.rebuild([project(path)]);
+    await tester.pumpWidget(ProviderScope(overrides:[
+      vaultControllerProvider.overrideWith((ref)=>vault),
+      syncControllerProvider.overrideWith((ref)=>sync),
+    ],child:const MaterialApp(home:CreateTaskScreen(projects:['Alpha'],initialProject:'Alpha',expectedProjectPath:path))));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField,'Задача'),'New task');
+    vault.index.rebuild([project(path),project('Archive/Alpha/_Project.md')]);
+    final save=find.widgetWithText(FilledButton,'Создать задачу');
+    await tester.scrollUntilVisible(save,180,scrollable:find.byType(Scrollable).first);
+    await tester.ensureVisible(save);await tester.pumpAndSettle();
+    await tester.tap(save);await tester.pumpAndSettle();
+    expect(sync.writes,isEmpty);
+    expect(find.textContaining('Исходный проект изменился'),findsOneWidget);
+  });
+
   testWidgets('task form tolerates duplicate and unavailable project choices', (tester) async {
     final vault = _FormVault()..ready = true..store = EncryptedObjectStore();
     final sync = _FormSync(vault);
