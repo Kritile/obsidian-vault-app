@@ -11,6 +11,7 @@ import '../../core/vault/care_check_plan.dart';
 import '../../core/vault/reading_progress.dart';
 import 'book_progress_dialog.dart';
 import 'care_check_dialog.dart';
+import 'care_schedule_screen.dart';
 import '../../core/vault/vault_models.dart';
 import '../../shared/app_motion.dart';
 import '../../shared/cached_vault_image.dart';
@@ -223,11 +224,18 @@ class _CollectionsHubState extends ConsumerState<CollectionsHubScreen>{
                         'Живые каталоги · ${idx.notes.length} заметок · офлайн',
                       ),
                       const SizedBox(height: 12),
-                      FilledButton.tonalIcon(
-                        icon: const Icon(Icons.add),
-                        label: const Text('Добавить событие'),
-                        onPressed: () => showLifeCapture(context, ref),
-                      ),
+                      Wrap(spacing:8,runSpacing:6,children:[
+                        FilledButton.tonalIcon(
+                          icon: const Icon(Icons.add),
+                          label: const Text('Добавить событие'),
+                          onPressed: () => showLifeCapture(context, ref),
+                        ),
+                        OutlinedButton.icon(
+                          icon:const Icon(Icons.event_note_outlined),
+                          label:const Text('График ухода'),
+                          onPressed:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const CareScheduleScreen())),
+                        ),
+                      ]),
                     ],
                   ),
                 ),
@@ -920,9 +928,10 @@ class _LifeSectionState extends ConsumerState<LifeSectionScreen> {
 
 Future<void> showCollectionAction(
   BuildContext context, WidgetRef ref, LifeSection s, ParsedNote note,
+  {String? initialAction}
 ) async {
   final actions = s.key == 'arachnids' ? careActions : s.actions;
-  if (actions.isEmpty) return;
+  if (actions.isEmpty||initialAction!=null&&!actions.contains(initialAction)) return;
   final vault = ref.read(vaultControllerProvider);
   final session = ref.read(sessionControllerProvider);
   final sync = ref.read(syncControllerProvider);
@@ -931,7 +940,7 @@ Future<void> showCollectionAction(
   final profile = session.activeProfileId;
   bool current() => context.mounted && vault.ready && identical(vault.store, store) &&
       !session.locked && !session.busy && session.activeProfileId == profile;
-  final choice = await showModalBottomSheet<String>(
+  final choice = initialAction??await showModalBottomSheet<String>(
     context: context, showDragHandle: true,
     builder: (c) => SafeArea(child: ListView(shrinkWrap: true, children: [
       Text('  ${lifeTitle(note)}', style: Theme.of(c).textTheme.titleLarge),
