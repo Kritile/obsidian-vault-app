@@ -1,6 +1,7 @@
 import '../markdown/obsidian_parser.dart';
 import '../markdown/work_entry_codec.dart';
 import 'vault_models.dart';
+import 'project_workspace.dart';
 import 'markdown_fences.dart';
 import 'workspace_navigation.dart';
 import '../../shared/app_log.dart';
@@ -149,6 +150,19 @@ class VaultIndex {
     }
     result.sort((a, b) => b.date.compareTo(a.date));
     return result;
+  }
+
+  ProjectWorkspace projectWorkspace(String path){
+    final project=byPath(path);
+    if(project==null||project.type!=VaultEntityType.project){
+      return ProjectWorkspace(project:null,name:'');
+    }
+    final name=ProjectWorkspace.nameOf(project);
+    final ambiguous=name.trim().isEmpty||
+        projects.where((note)=>ProjectWorkspace.nameOf(note)==name).length!=1;
+    return ProjectWorkspace(project:project,name:name,ambiguous:ambiguous,
+      tasks:ambiguous?const []:tasks.where((note)=>note.frontmatter['project']==name),
+      materials:ambiguous?const []:projectNotes.where((note)=>note.frontmatter['project']==name));
   }
 
   ParsedNote? byPath(String path) => _notesByPath[path];

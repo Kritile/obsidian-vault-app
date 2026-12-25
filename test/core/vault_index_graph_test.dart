@@ -17,7 +17,7 @@ void main() {
       _document(parser,'Projects/Alpha/NotRelated.md','---\ntype: project-note\nproject: Beta\n---\n# Чужой материал'),
     ]);
     final projectPath='Projects/Alpha/_Project.md';
-    final scope=(index as dynamic).projectWorkspace(projectPath);
+    final scope=index.projectWorkspace(projectPath);
     expect(scope.ambiguous,isFalse);
     expect(scope.tasks,hasLength(2));
     expect(scope.materials,hasLength(1));
@@ -26,11 +26,11 @@ void main() {
     expect(scope.filteredTasks('елка',filter:'done').single.title,'Готовая задача');
     expect(scope.filteredMaterials('елка столе').single.title,'Материал');
     index.rebuild([...index.documents,_document(parser,'Archive/Alpha/_Project.md','---\ntype: project\nproject: Alpha\n---\n# Alpha')]);
-    final ambiguous=(index as dynamic).projectWorkspace(projectPath);
+    final ambiguous=index.projectWorkspace(projectPath);
     expect(ambiguous.ambiguous,isTrue);
     expect(ambiguous.tasks,isEmpty);
     expect(ambiguous.materials,isEmpty);
-    expect((index as dynamic).projectWorkspace('Missing.md').project,isNull);
+    expect(index.projectWorkspace('Missing.md').project,isNull);
   });
 
   test('browser search includes note paths, aliases and Russian е/ё without stale revisions',(){

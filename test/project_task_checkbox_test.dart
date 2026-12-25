@@ -66,6 +66,11 @@ void main(){
     expect(find.text('Open needle'),findsOneWidget);
     expect(find.text('Completed other'),findsNothing);
     expect(find.text('Foreign needle'),findsNothing);
+    final taskCheckbox=find.descendant(of:find.widgetWithText(ListTile,'Open needle'),matching:find.byType(Checkbox));
+    await tester.tap(taskCheckbox);await tester.pumpAndSettle();
+    expect(vault.saved,contains('Projects/Alpha/One.md'));
+    expect(controller.tasks.singleWhere((task)=>task.note.document.path=='Projects/Alpha/One.md').completed,isTrue);
+    final writes=vault.saved.length;
     await tester.tap(find.text('Материалы'));await tester.pumpAndSettle();
     expect(find.text('Material needle'),findsOneWidget);
     expect(find.text('Open needle'),findsNothing);
@@ -73,7 +78,7 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.textContaining('Несколько проектов с таким именем'),findsOneWidget);
     expect(find.text('Material needle'),findsNothing);
-    expect(vault.saved,isEmpty);
+    expect(vault.saved.length,writes);
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
